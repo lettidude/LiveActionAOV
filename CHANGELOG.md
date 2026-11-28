@@ -90,6 +90,8 @@ uses [semantic versioning](https://semver.org/).
 - With a lossy delivery the lossless Cryptomatte file is now `<shot>_v001.crypto.####.exr`
   (`{pass}` = `crypto`) instead of `<shot>_v001.utility.####.crypto.exr`, so it follows the naming
   template. The comp script points at the new name.
+- The licence stamp on LiveActionAOV's own passes (Chroma Key, Screen Pull, Cryptomatte) now says
+  `BUSL-1.1`, was `MIT`. Nothing else changes: they still run for paid work without asking.
 
 ### Fixed
 - **Gaussian splat: one frame could come out washed out** while the others were fine. Fixed; the
