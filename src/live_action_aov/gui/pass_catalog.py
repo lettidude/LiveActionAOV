@@ -146,7 +146,7 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
         ModelEntry(
             "sam3_rvm",
             "SAM3 + RVM",
-            "SAM-License / MIT",
+            "SAM-License / GPL-3.0",
             True,
             ("sam3_matte", "rvm_refiner"),
             hidden=True,

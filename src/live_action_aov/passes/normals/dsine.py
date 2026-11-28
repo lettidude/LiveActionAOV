@@ -3,9 +3,9 @@
 # Developed with Claude (Anthropic)
 # License: BUSL-1.1 (see LICENSE)
 
-"""DSINE normals pass (commercial-safe fallback, spec §13.1 Phase 2).
+"""DSINE normals pass (non-commercial, spec §13.1 Phase 2).
 
-Backend: Baegwang-Bin DSINE (MIT weights). Loaded via `torch.hub.load`
+Backend: Baegwang-Bin DSINE (Imperial College London licence, non-commercial). Loaded via `torch.hub.load`
 (`baegwangbin/DSINE`, entry `DSINE`), which fetches + caches weights on first
 use. `_load_model` is intentionally isolated so tests can monkeypatch a fake
 model that returns known-shape tensors without downloading anything.
