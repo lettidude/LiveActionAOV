@@ -14,6 +14,15 @@ commercial licence.
   person: bugs get fixed, but with no guaranteed response time.
 - Upgrading to the next major version is optional.
 
+## What it does not cover
+
+A LiveActionAOV licence covers LiveActionAOV only. The AI models it downloads
+keep their own licences (see
+[Models, licences and thanks](README.md#models-licences-and-thanks)). For
+example, the LTX matte refiner (LTX-2.5, run in your own ComfyUI) is free for
+organisations under USD 10M of yearly revenue; above that you need a licence
+from Lightricks.
+
 ## Price
 
 One-off, per major version, priced on the size of the company or studio:
