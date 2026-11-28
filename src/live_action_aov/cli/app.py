@@ -323,8 +323,9 @@ def run_shot(
         str,
         typer.Option(
             "--refiner",
-            help="Refiner for the semantic `matte` pass. `rvm_refiner` (MIT, "
-            "commercial-safe default) or `matanyone2` (NTU-S-Lab-1.0, NC).",
+            help="Refiner for the semantic `matte` pass. `rvm_refiner` (GPL-3.0: "
+            "its mattes can be delivered; default) or `matanyone2` "
+            "(NTU-S-Lab-1.0, NC).",
         ),
     ] = "rvm_refiner",
     allow_noncommercial: Annotated[
