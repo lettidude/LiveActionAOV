@@ -200,9 +200,9 @@ uses [semantic versioning](https://semver.org/).
 
 ### Changed
 - **License: MIT -> Business Source License 1.1** from 30 October 2026.
-  Free for individuals, freelancers, studios under 10 people and
-  non-commercial use; larger studios buy a one-off license per major version
-  (COMMERCIAL.md). Each version becomes Apache-2.0 after four years. Code
+  Free for individuals, freelancers, companies and studios under 10 people
+  and non-commercial use; companies and studios of 10 or more people buy a
+  one-off license per major version (COMMERCIAL.md). Each version becomes Apache-2.0 after four years. Code
   published before the change stays MIT; vendored third-party code keeps its
   own license.
 - **A camera solve that fails no longer kills the run.** The camera (and the splat) are skipped, the
