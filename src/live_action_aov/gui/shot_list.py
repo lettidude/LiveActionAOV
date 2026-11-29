@@ -299,7 +299,8 @@ def seed_exposure(shot: ShotState, pixels: np.ndarray) -> ShotState:
     One frame keeps the add step fast and is good enough for the first look;
     the user can refine it with the slider.
     """
-    auto = _seed_auto_exposure(pixels, shot.detected.detected)
+    colorspace = shot.detected.detected if shot.detected is not None else "lin_rec709"
+    auto = _seed_auto_exposure(pixels, colorspace)
     shot.auto_ev = auto.get("ev")
     shot.auto_ev_source = str(auto.get("source", ""))
     shot.sampled_luma = auto.get("sampled_luma")
