@@ -60,7 +60,7 @@ dependencies = [
     # version-coupled — an older/newer build silently random-inits the SAM 3
     # text encoder (empty/black matte). Pin to the tested-good window.
     "huggingface-hub>=0.23",
-    "transformers>=5.5.4,<6",
+    "transformers>=5.5.4,<5.11",
     # GUI
     "PySide6>=6.6",
     # Misc
