@@ -206,14 +206,6 @@ class ShotListPanel(QWidget):
 
         detected = detect_colorspace(attrs, sample_pixels=pixels)
 
-        # Seed auto-exposure from the first frame so the preview lands
-        # on a sensible look without the user touching the slider. This
-        # mirrors what the executor's display transform computes at
-        # submit time — sampling more frames would be more accurate
-        # but also slow the add step; one-frame seed is good enough for
-        # first-view and the user can refine live via the slider.
-        auto = _seed_auto_exposure(pixels, detected.detected)
-
         shot = ShotState(
             name=folder.name,
             folder=folder,
@@ -223,13 +215,8 @@ class ShotListPanel(QWidget):
             pixel_aspect=pixel_aspect,
             detected=detected,
             current_frame=frame_range[0],
-            auto_ev=auto.get("ev"),
-            auto_ev_source=str(auto.get("source", "")),
-            sampled_luma=auto.get("sampled_luma"),
-            # Seed the slider with the auto value so the first render is
-            # already in the right exposure neighbourhood.
-            exposure_ev=float(auto.get("ev") or 0.0),
         )
+        seed_exposure(shot, pixels)
         existing = self._registry.shots()
         if existing:
             _inherit_session_settings(shot, existing[-1])
@@ -299,6 +286,25 @@ class ShotListPanel(QWidget):
     ) -> None:
         shot = current.data(Qt.ItemDataRole.UserRole) if current else None
         self._registry.set_current(shot)
+
+
+def seed_exposure(shot: ShotState, pixels: np.ndarray) -> ShotState:
+    """Seed a shot's exposure from one sampled frame, exactly as "Add folder" does.
+
+    Fills `auto_ev`, `auto_ev_source`, `sampled_luma` and sets `exposure_ev`
+    (the value the passes will see at submit) to the auto value. Anything that
+    builds a `ShotState` outside the shot list (scripts, batch runners) should
+    call this too; otherwise the shot is submitted at 0 EV.
+
+    One frame keeps the add step fast and is good enough for the first look;
+    the user can refine it with the slider.
+    """
+    auto = _seed_auto_exposure(pixels, shot.detected.detected)
+    shot.auto_ev = auto.get("ev")
+    shot.auto_ev_source = str(auto.get("source", ""))
+    shot.sampled_luma = auto.get("sampled_luma")
+    shot.exposure_ev = float(auto.get("ev") or 0.0)
+    return shot
 
 
 def _seed_auto_exposure(pixels: np.ndarray, colorspace: str) -> dict:
