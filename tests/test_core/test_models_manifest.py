@@ -1,0 +1,336 @@
+"""models_manifest.json + the model manager (list / verify / licence gate / pack).
+
+No network: the pack round trip runs on a fake manifest over tiny files in a
+temp cache. The real manifest is only read.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from importlib.metadata import entry_points
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from live_action_aov.core.pass_base import UtilityPass
+from live_action_aov.core.registry import get_registry
+from live_action_aov.models import manager as mm
+
+runner = CliRunner()
+
+
+def _real_passes() -> list[str]:
+    return sorted(ep.name for ep in entry_points(group="live_action_aov.passes"))
+
+
+def _loads_weights(cls: type) -> bool:
+    return any(
+        ("_load_model" in c.__dict__ or "prefetch_weights" in c.__dict__)
+        for c in cls.__mro__
+        if c is not UtilityPass
+    )
+
+
+# ---------------------------------------------------------------- real manifest
+
+
+def test_manifest_loads_and_is_well_formed() -> None:
+    m = mm.load_manifest()
+    assert m.models, "empty manifest"
+    assert len(set(m.ids())) == len(m.ids()), "duplicate model ids"
+    for s in m.models:
+        assert s.passes, s.id
+        if s.kind == "hf" and s.pinned:
+            assert re.fullmatch(r"[0-9a-f]{40}", s.revision), f"{s.id}: revision not pinned"
+        if s.pinned and s.kind in ("hf", "torch_checkpoint"):
+            assert s.files, s.id
+            for f in s.files:
+                assert f.bytes and f.bytes > 0, (s.id, f.path)
+                assert f.sha256 and re.fullmatch(r"[0-9a-f]{64}", f.sha256), (s.id, f.path)
+        if s.kind == "torch_checkpoint":
+            assert str(s.source.get("url", "")).startswith("https://"), s.id
+
+
+def test_every_weight_loading_pass_has_a_manifest_entry() -> None:
+    """A pass that loads weights must be listed (or declared weight-free), so
+    `models verify / export` never miss what an offline run needs."""
+    m = mm.load_manifest()
+    covered = m.covered_passes()
+    registry = get_registry()
+    missing = [
+        n for n in _real_passes() if _loads_weights(registry.get_pass(n)) and n not in covered
+    ]
+    assert not missing, (
+        f"Passes that load weights but have no entry in models_manifest.json: {missing}. "
+        "Add them to scripts/build_models_manifest.py and rebuild."
+    )
+
+
+def test_manifest_names_only_registered_passes() -> None:
+    real = set(_real_passes())
+    m = mm.load_manifest()
+    for s in m.models:
+        assert set(s.passes) <= real, (s.id, set(s.passes) - real)
+    assert set(m.no_weights) <= real
+
+
+def test_licences_agree_with_the_passes() -> None:
+    """A model may not be more permissive than the pass that runs it."""
+    registry = get_registry()
+    for s in mm.load_manifest().models:
+        for p in s.passes:
+            lic = registry.get_pass(p).declared_license()
+            if not lic.commercial_use:
+                assert not s.licence.commercial, (s.id, p)
+            if lic.spdx.upper().startswith("GPL"):
+                assert s.licence.copyleft, (s.id, p)
+
+
+def test_default_set_is_commercial_safe_and_covers_prefetch_default() -> None:
+    from live_action_aov.cli.app import _DEFAULT_PREFETCH
+
+    m = mm.load_manifest()
+    for s in m.default_set():
+        assert not s.licence.restricted, s.id
+        assert s.downloadable, s.id
+    default_passes = {p for s in m.default_set() for p in s.passes}
+    assert set(_DEFAULT_PREFETCH) <= default_passes, set(_DEFAULT_PREFETCH) - default_passes
+
+
+def test_restricted_models_are_counted() -> None:
+    m = mm.load_manifest()
+    restricted = {s.id for s in m.models if s.licence.restricted}
+    assert {"dsine", "rvm_mobilenetv3", "depthcrafter", "normalcrafter"} <= restricted
+    assert not ({"sam3", "moge3_vitl", "raft_large"} & restricted)
+
+
+# ---------------------------------------------------------------- licence gate
+
+
+def test_restricted_model_needs_explicit_yes() -> None:
+    m = mm.load_manifest()
+    dsine = m.get("dsine")
+    rvm = m.get("rvm_mobilenetv3")
+    assert not mm.is_accepted(dsine, [])
+    assert not mm.is_accepted(rvm, ["dsine"])
+    assert mm.is_accepted(dsine, ["dsine"])
+    assert mm.is_accepted(dsine, [dsine.licence.id])
+    assert mm.is_accepted(rvm, ["ALL"])
+    assert mm.is_accepted(m.get("sam3"), [])
+    with pytest.raises(mm.LicenceNotAcceptedError):
+        mm.check_accepted([dsine, m.get("sam3")], [])
+
+
+def test_download_refuses_restricted_before_any_network(tmp_path: Path) -> None:
+    dsine = mm.load_manifest().get("dsine")
+    with pytest.raises(mm.LicenceNotAcceptedError):
+        mm.download(dsine, mm.CacheDirs.from_root(tmp_path), accepted=[])
+    assert not any(tmp_path.rglob("*")), "nothing may be written before the licence yes"
+
+
+def test_cli_download_refuses_without_flag(tmp_path: Path) -> None:
+    from live_action_aov.cli.app import app
+
+    r = runner.invoke(app, ["models", "download", "dsine", "--root", str(tmp_path)])
+    assert r.exit_code == 2, r.stdout
+    assert "Licence" in r.stdout and "--accept-licence" in r.stdout
+    assert not any(tmp_path.rglob("*"))
+
+
+def test_cli_download_with_flag_still_refuses_offline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from live_action_aov.cli.app import app
+
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    r = runner.invoke(
+        app,
+        ["models", "download", "dsine", "--accept-licence", "dsine", "--root", str(tmp_path)],
+    )
+    assert r.exit_code == 1
+    assert "Offline mode" in r.stdout
+
+
+def test_prefetch_all_skips_noncommercial_and_gpl() -> None:
+    from live_action_aov.cli.app import _restricted_licence
+
+    registry = get_registry()
+    restricted = {n for n in _real_passes() if _restricted_licence(registry.get_pass(n))}
+    assert {"dsine", "rvm_refiner", "depthcrafter", "normalcrafter"} <= restricted
+    assert not ({"sam3_matte", "moge3", "flow"} & restricted)
+
+
+def test_cli_models_list_runs(tmp_path: Path) -> None:
+    from live_action_aov.cli.app import app
+
+    r = runner.invoke(app, ["models", "list", "--root", str(tmp_path)])
+    assert r.exit_code == 0, r.stdout
+    assert "missing" in r.stdout and "non-commercial" in r.stdout
+
+
+# ---------------------------------------------------------------- pack round trip
+
+
+def _sha(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+REV = "a" * 40
+HF_BYTES = b"fake safetensors"
+CKPT_BYTES = b"fake checkpoint"
+NC_BYTES = b"fake nc weights"
+
+
+def _fake_manifest() -> mm.Manifest:
+    return mm.parse_manifest(
+        {
+            "generated": "2026-11-30",
+            "licences": {
+                "MIT": {"name": "MIT", "url": "u", "commercial": True, "copyleft": False},
+                "NC": {"name": "NC", "url": "u", "commercial": False, "copyleft": False},
+            },
+            "models": [
+                {
+                    "id": "hfm",
+                    "passes": ["p1"],
+                    "licence": "MIT",
+                    "default_set": True,
+                    "source": {"kind": "hf", "repo": "org/model", "revision": REV},
+                    "files": [
+                        {
+                            "path": "sub/w.safetensors",
+                            "bytes": len(HF_BYTES),
+                            "sha256": _sha(HF_BYTES),
+                        }
+                    ],
+                },
+                {
+                    "id": "ckpt",
+                    "passes": ["p2"],
+                    "licence": "MIT",
+                    "default_set": True,
+                    "source": {"kind": "torch_checkpoint", "url": "https://example.invalid/c.pth"},
+                    "files": [
+                        {"path": "c.pth", "bytes": len(CKPT_BYTES), "sha256": _sha(CKPT_BYTES)}
+                    ],
+                },
+                {
+                    "id": "ncm",
+                    "passes": ["p3"],
+                    "licence": "NC",
+                    "default_set": False,
+                    "source": {"kind": "torch_checkpoint", "url": "https://example.invalid/n.pth"},
+                    "files": [{"path": "n.pth", "bytes": len(NC_BYTES), "sha256": _sha(NC_BYTES)}],
+                },
+            ],
+        }
+    )
+
+
+@pytest.fixture
+def fake(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[mm.Manifest, mm.CacheDirs]:
+    man = _fake_manifest()
+    monkeypatch.setattr(mm, "load_manifest", lambda: man)
+    dirs = mm.CacheDirs.from_root(tmp_path / "cache")
+    snap = dirs.hf_hub / "models--org--model" / "snapshots" / REV / "sub"
+    snap.mkdir(parents=True)
+    (snap / "w.safetensors").write_bytes(HF_BYTES)
+    (dirs.hf_hub / "models--org--model" / "refs").mkdir()
+    (dirs.hf_hub / "models--org--model" / "refs" / "main").write_text(REV)
+    ck = dirs.torch_hub / "checkpoints"
+    ck.mkdir(parents=True)
+    (ck / "c.pth").write_bytes(CKPT_BYTES)
+    (ck / "n.pth").write_bytes(NC_BYTES)
+    return man, dirs
+
+
+def test_status_and_verify(fake: tuple[mm.Manifest, mm.CacheDirs]) -> None:
+    man, dirs = fake
+    sts = {s.spec.id: s for s in mm.statuses(man.models, dirs, deep=True)}
+    assert sts["hfm"].state == "verified"
+    assert sts["ckpt"].state == "verified"
+    (dirs.torch_hub / "checkpoints" / "c.pth").write_bytes(b"X" * len(CKPT_BYTES))
+    assert mm.model_status(man.get("ckpt"), dirs, deep=True).state == "broken"
+    assert mm.model_status(man.get("ckpt"), dirs, deep=False).state == "installed"
+
+
+def test_export_import_round_trip(fake: tuple[mm.Manifest, mm.CacheDirs], tmp_path: Path) -> None:
+    man, dirs = fake
+    pack = tmp_path / "pack"
+    # A suite file already in the pack (level-3 layout) must survive.
+    pack.mkdir()
+    (pack / "loras").mkdir()
+    (pack / "loras" / "x.safetensors").write_bytes(b"suite")
+    (pack / "MANIFEST.json").write_text(
+        json.dumps(
+            {
+                "files": [
+                    {
+                        "path": "loras/x.safetensors",
+                        "name": "x.safetensors",
+                        "bytes": 5,
+                        "sha256": _sha(b"suite"),
+                    }
+                ]
+            }
+        )
+    )
+    with pytest.raises(mm.LicenceNotAcceptedError):
+        mm.export_pack(list(man.models), pack, dirs, accepted=[])
+    rep = mm.export_pack(list(man.models), pack, dirs, accepted=["ncm"])
+    assert not rep.refused, rep.refused
+    data = json.loads((pack / "MANIFEST.json").read_text())
+    paths = {e["path"]: e for e in data["files"]}
+    assert "loras/x.safetensors" in paths
+    hf_rel = f"laov/huggingface/hub/models--org--model/snapshots/{REV}/sub/w.safetensors"
+    assert paths[hf_rel]["sha256"] == _sha(HF_BYTES)
+    assert paths[hf_rel]["licence"] == "MIT" and paths[hf_rel]["name"] == "w.safetensors"
+    assert (pack / "laov/huggingface/hub/models--org--model/refs/main").read_text() == REV
+    assert (pack / "LICENSES" / "laov_NC.txt").is_file()
+    assert "NO (non-commercial)" in (pack / "LICENSES" / "laov_NC.txt").read_text()
+
+    # Import into an empty folder: same files, same hashes.
+    empty = mm.CacheDirs.from_root(tmp_path / "empty")
+    with pytest.raises(mm.LicenceNotAcceptedError):
+        mm.import_pack(pack, empty, accepted=[])
+    rep = mm.import_pack(pack, empty, ids=["hfm", "ckpt"], accepted=[])
+    assert not rep.refused, rep.refused
+    assert len(rep.copied) == 2
+    for s in ("hfm", "ckpt"):
+        assert mm.model_status(man.get(s), empty, deep=True).state == "verified"
+    assert (empty.hf_hub / "models--org--model" / "refs" / "main").read_text() == REV
+    assert not (empty.torch_hub / "checkpoints" / "n.pth").exists()
+
+    # Again: nothing copied; a file with other content is left alone.
+    (empty.torch_hub / "checkpoints" / "c.pth").write_bytes(b"other content!!")
+    rep = mm.import_pack(pack, empty, ids=["hfm", "ckpt"], accepted=[])
+    assert rep.skipped and not rep.copied
+    assert any("left as is" in r for r in rep.refused)
+    assert (empty.torch_hub / "checkpoints" / "c.pth").read_bytes() == b"other content!!"
+
+
+def test_import_refuses_files_of_another_version(
+    fake: tuple[mm.Manifest, mm.CacheDirs], tmp_path: Path
+) -> None:
+    man, dirs = fake
+    pack = tmp_path / "pack"
+    mm.export_pack([man.get("ckpt")], pack, dirs)
+    data = json.loads((pack / "MANIFEST.json").read_text())
+    for e in data["files"]:
+        e["sha256"] = "0" * 64
+    (pack / "MANIFEST.json").write_text(json.dumps(data))
+    rep = mm.import_pack(pack, mm.CacheDirs.from_root(tmp_path / "e"), ids=["ckpt"])
+    assert rep.refused and not rep.copied
+
+
+def test_export_refuses_missing_models(
+    fake: tuple[mm.Manifest, mm.CacheDirs], tmp_path: Path
+) -> None:
+    man, _dirs = fake
+    rep = mm.export_pack(
+        [man.get("hfm")], tmp_path / "p", mm.CacheDirs.from_root(tmp_path / "nothing")
+    )
+    assert rep.refused and not rep.copied

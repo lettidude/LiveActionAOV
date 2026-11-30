@@ -284,10 +284,18 @@ class MainWindow(QMainWindow):
         # Models & network — app-level machinery, so it lives in the menu
         # bar (field feedback: it is not a per-shot output setting).
         models_menu = self.menuBar().addMenu("&Models")
+        manage_action = QAction("&Models...", self)
+        manage_action.setToolTip(
+            "Every model file: here or missing, size, licence. Download, verify, "
+            "export a pack for an offline machine, import a pack."
+        )
+        manage_action.triggered.connect(self._on_models_window)
+        models_menu.addAction(manage_action)
         prefetch_action = QAction("&Download all models (prefetch)", self)
         prefetch_action.setToolTip(
-            "Warm the whole model cache while online (background, CPU only). "
-            "Afterwards the tool can run fully offline."
+            "Warm the model cache while online (background, CPU only). Non-commercial "
+            "and GPL models are skipped: get them from Models... after reading their "
+            "licence. Afterwards the tool can run fully offline."
         )
         prefetch_action.triggered.connect(self._on_prefetch_models)
         models_menu.addAction(prefetch_action)
@@ -353,6 +361,15 @@ class MainWindow(QMainWindow):
 
         ComfyDialog(self).exec()
         self._inspector.refresh_engine_note()
+
+    def _on_models_window(self) -> None:
+        from live_action_aov.gui.models_dialog import ModelsDialog
+
+        dlg = ModelsDialog(self)
+        dlg.noncommercial_toggled.connect(
+            lambda _on: self._inspector.apply_noncommercial_visibility()
+        )
+        dlg.exec()
 
     def _on_offline_mode_toggled(self, checked: bool) -> None:
         """Forbid the cache-miss network fallback (TPN posture). Loads are

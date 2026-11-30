@@ -52,8 +52,12 @@ stored once. Total size depends on which passes you use:
 
 - Default commercial-safe set (MoGe-3, Depth Anything V2 Small, SAM 3,
   ViTMatte, BiRefNet): a few GB.
-- Everything (`liveaov prefetch --all`, incl. DepthCrafter / NormalCrafter
-  which pull Stable Video Diffusion): **~30–40 GB**.
+- Everything commercial-safe (`liveaov prefetch --all`): more, depending on
+  the backends. Non-commercial and GPL models (DepthCrafter, NormalCrafter,
+  DSINE, RVM) are never fetched by `--all`: see *Models window* below.
+
+`liveaov models list` shows every model file with its size, licence and
+whether it is on this machine; the GUI shows the same in *Models > Models...*.
 
 **Default location is your user profile on C:** —
 `%USERPROFILE%\.cache\huggingface\hub` (Hugging Face) and
@@ -419,13 +423,39 @@ already on disk**. Two mitigations:
   liveaov prefetch                 # download every default model (CPU-only,
                                    # no VRAM) — incl. secondary repos like
                                    # NormalCrafter/DepthCrafter -> SVD
-  liveaov prefetch --all           # or: every registered backend
+  liveaov prefetch --all           # or: every commercial-safe backend
+                                   # (--include-restricted adds NC + GPL)
   liveaov --offline run-shot <folder> --passes ...   # never touches the network
   ```
 
   `prefetch` is a "dummy preload": it loads each model once purely to trigger
   the downloads. After it, `liveaov --offline` (or `HF_HUB_OFFLINE=1`) runs
   entirely from the local cache — a network blip can't abort a job.
+
+## Models window: verify, download, move to an offline machine
+
+*Models > Models...* in the GUI, or `liveaov models` on the command line:
+
+```bash
+liveaov models list                       # every model: size, licence, here or not
+liveaov models verify                     # checksum of every file that is here
+liveaov models download sam3              # one model, at a fixed revision; licence first
+liveaov models download dsine --accept-licence dsine   # non-commercial / GPL: explicit yes
+liveaov models export D:\pack            # default set -> a pack folder
+liveaov models import D:\pack            # pack -> this machine's cache, every file checked
+```
+
+A pack is one folder: `MANIFEST.json` (every file with its size and sha256),
+`LICENSES/`, and the app's models under `laov/`. It is the same layout as
+the Nuke tools' offline models folder, so a studio keeps one folder for both.
+Import never overwrites a file that differs. To use another folder instead
+of the usual cache, add `--root <folder>` and run with
+`HF_HOME=<folder>\huggingface` and `TORCH_HOME=<folder>	orch`.
+
+**Show non-commercial models** (Models window, off by default): while off,
+non-commercial models are hidden from the Passes list and the Models window.
+Non-commercial and GPL models always need a tick (GUI) or `--accept-licence`
+(CLI) before they are downloaded, exported or imported.
 
 ## Portable build for studios without internet (TPN)
 
@@ -437,7 +467,7 @@ online, put it on the file server, and let each artist copy it locally:
 # on the online machine, in the repo (after install.bat):
 uv run python scripts/build_portable.py --out D:\deploy\LiveActionAOV
 #   --models default   commercial-safe set (default)
-#   --models all       every backend (incl. NC ones, much bigger)
+#   --models all       every commercial-safe backend (NC and GPL ones are skipped)
 #   --models none      code only (update without touching models\)
 ```
 
