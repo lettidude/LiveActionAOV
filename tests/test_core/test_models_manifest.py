@@ -334,3 +334,75 @@ def test_export_refuses_missing_models(
         [man.get("hfm")], tmp_path / "p", mm.CacheDirs.from_root(tmp_path / "nothing")
     )
     assert rep.refused and not rep.copied
+
+
+# ---------------------------------------------------------------- hub code in packs
+
+
+def _hub_manifest() -> mm.Manifest:
+    return mm.parse_manifest(
+        {
+            "licences": {"MIT": {"name": "MIT", "url": "u", "commercial": True}},
+            "models": [
+                {
+                    "id": "hubm",
+                    "passes": ["p"],
+                    "licence": "MIT",
+                    "source": {
+                        "kind": "torch_checkpoint",
+                        "url": "https://example.invalid/h.pth",
+                        "hub_repo": "own/repo",
+                        "hub_ref": "main",
+                    },
+                    "files": [
+                        {"path": "h.pth", "bytes": len(CKPT_BYTES), "sha256": _sha(CKPT_BYTES)}
+                    ],
+                }
+            ],
+        }
+    )
+
+
+@pytest.fixture
+def hub_pack(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[mm.Manifest, Path]:
+    man = _hub_manifest()
+    monkeypatch.setattr(mm, "load_manifest", lambda: man)
+    dirs = mm.CacheDirs.from_root(tmp_path / "cache")
+    (dirs.torch_hub / "checkpoints").mkdir(parents=True)
+    (dirs.torch_hub / "checkpoints" / "h.pth").write_bytes(CKPT_BYTES)
+    (dirs.torch_hub / "own_repo_main").mkdir()
+    (dirs.torch_hub / "own_repo_main" / "hubconf.py").write_text("PACK = 1\n")
+    pack = tmp_path / "pack"
+    rep = mm.export_pack([man.get("hubm")], pack, dirs)
+    assert not rep.refused and "laov/torch/hub/own_repo_main/hubconf.py" in rep.copied
+    return man, pack
+
+
+def test_import_rejects_hub_code_paths_that_leave_the_cache(
+    hub_pack: tuple[mm.Manifest, Path], tmp_path: Path
+) -> None:
+    _man, pack = hub_pack
+    evil_rel = "laov/torch/hub/own_repo_main/../../../../../evil.txt"
+    payload = pack / "evil.txt"
+    payload.write_text("x")
+    data = json.loads((pack / "MANIFEST.json").read_text())
+    data["files"].append(
+        {"path": evil_rel, "bytes": 1, "sha256": _sha(b"x"), "model": "hubm", "app": "laov"}
+    )
+    (pack / "MANIFEST.json").write_text(json.dumps(data))
+    root = tmp_path / "deep" / "import"
+    rep = mm.import_pack(pack, mm.CacheDirs.from_root(root), ids=["hubm"])
+    assert any("leaves" in r for r in rep.refused)
+    assert not list(tmp_path.glob("deep/**/evil.txt")) and not (tmp_path / "evil.txt").exists()
+    assert (root / "torch" / "hub" / "own_repo_main" / "hubconf.py").read_text() == "PACK = 1\n"
+
+
+def test_import_reports_stale_hub_code(hub_pack: tuple[mm.Manifest, Path], tmp_path: Path) -> None:
+    _man, pack = hub_pack
+    empty = mm.CacheDirs.from_root(tmp_path / "e")
+    (empty.torch_hub / "own_repo_main").mkdir(parents=True)
+    (empty.torch_hub / "own_repo_main" / "hubconf.py").write_text("OLD = 1\n")
+    rep = mm.import_pack(pack, empty, ids=["hubm"])
+    assert any("other content" in r for r in rep.refused)
+    assert "laov/torch/hub/own_repo_main/hubconf.py" not in rep.skipped
+    assert (empty.torch_hub / "own_repo_main" / "hubconf.py").read_text() == "OLD = 1\n"

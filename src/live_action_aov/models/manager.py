@@ -775,6 +775,17 @@ def pack_models(pack: Path | str) -> list[str]:
     return sorted({e["model"] for e in data["files"] if e.get("app") == "laov" and e.get("model")})
 
 
+def _inside(root: Path, rel: str) -> Path | None:
+    """`root / rel` when it stays inside `root` (no `..`, no absolute or drive
+    path), else None. Pack paths are data from another machine."""
+    parts = Path(rel.replace("\\", "/")).parts
+    if not rel or Path(rel).is_absolute() or Path(rel).drive or ".." in parts:
+        return None
+    out = (root / rel).resolve()
+    base = root.resolve()
+    return out if out == base or base in out.parents else None
+
+
 def import_pack(
     pack: Path | str,
     dirs: CacheDirs | None = None,
@@ -827,15 +838,29 @@ def import_pack(
         code = _hub_code_dir_name(spec)
         if code:
             prefix = f"{PACK_PREFIX}/torch/hub/{code}/"
+            code_root = dirs.torch_hub / code
             for e in entries:
-                if e["path"].startswith(prefix) and e.get("model") == spec.id:
-                    dest = dirs.torch_hub / code / e["path"][len(prefix) :]
-                    if dest.is_file():
+                if not (e["path"].startswith(prefix) and e.get("model") == spec.id):
+                    continue
+                source = _inside(src, e["path"])
+                code_dest = _inside(code_root, e["path"][len(prefix) :])
+                if source is None or code_dest is None:
+                    report.refused.append(f"{e['path']}: path leaves the pack or the cache")
+                    continue
+                if not e.get("sha256") or not source.is_file():
+                    report.refused.append(f"{e['path']}: not in the pack, or no sha256")
+                    continue
+                if code_dest.is_file():
+                    if sha256_file(code_dest) == e["sha256"]:
                         report.skipped.append(e["path"])
-                        continue
-                    _copy_checked(src / e["path"], dest, e.get("sha256"))
-                    report.copied.append(e["path"])
-                    report.bytes_copied += dest.stat().st_size
+                    else:
+                        report.refused.append(
+                            f"{code_dest}: already there with other content, left as is"
+                        )
+                    continue
+                _copy_checked(source, code_dest, e["sha256"])
+                report.copied.append(e["path"])
+                report.bytes_copied += code_dest.stat().st_size
     return report
 
 
