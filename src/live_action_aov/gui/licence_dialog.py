@@ -37,11 +37,10 @@ class LicenceDialog(QDialog):
         message.setVisible(bool(note))
 
         form = QFormLayout()
-        if st.holder:
+        if st.kind == "commercial":
             holder = QLabel(st.holder)
             holder.setTextFormat(Qt.TextFormat.PlainText)
             form.addRow("Licensed to:", holder)
-        if st.kind == "commercial":
             form.addRow("Seats:", QLabel(str(st.seats) if st.seats else "Whole company / studio"))
             expires = QLabel(st.expires or "Never (perpetual)")
             expires.setTextFormat(Qt.TextFormat.PlainText)

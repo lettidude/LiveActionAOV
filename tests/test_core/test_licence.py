@@ -148,3 +148,19 @@ def test_run_log_header_has_licence_kind(tmp_path: Path, monkeypatch: pytest.Mon
         logging.getLogger("live_action_aov").info("hello")
     text = paths.per_run.read_text(encoding="utf-8")
     assert "  licence    : free" in text
+
+
+def test_expired_commercial_reads_as_free(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import date
+
+    monkeypatch.setattr(licence, "_today", lambda: date(2027, 6, 1))
+    p = tmp_path / "licence.lic"
+    _write(p, {"kind": "commercial", "holder": "A", "expires": "2027-05-31"})
+    st = licence_status(p)
+    assert st.kind == "free"
+    assert st.holder == "A"
+    assert st.message.startswith(FREE_USE_TEXT)
+    assert "ended on 2027-05-31" in st.message
+    for still_ok in ("2027-06-01", "2030-01-01", "", "someday"):
+        _write(p, {"kind": "commercial", "holder": "A", "expires": still_ok})
+        assert licence_status(p).kind == "commercial", still_ok

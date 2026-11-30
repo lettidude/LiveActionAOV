@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Any, Literal
 
@@ -94,6 +95,18 @@ def _as_seats(value: Any) -> int | None:
     return None
 
 
+def _today() -> date:
+    return date.today()
+
+
+def _parse_date(value: str) -> date | None:
+    """ISO date (YYYY-MM-DD) or None when empty / not a date."""
+    try:
+        return date.fromisoformat(value[:10]) if value else None
+    except ValueError:
+        return None
+
+
 def licence_status(path: Path | None = None) -> LicenceStatus:
     """Return what this install is licensed as. Never raises.
 
@@ -128,6 +141,15 @@ def _read_status(path: Path) -> LicenceStatus:
     expires = str(data.get("expires") or "").strip()
 
     if kind == "commercial" and holder:
+        ended = _parse_date(expires)
+        if ended is not None and ended < _today():
+            return LicenceStatus(
+                kind="free",
+                holder=holder,
+                expires=expires,
+                source=path,
+                message=f"{FREE_USE_TEXT}\nThe commercial licence for {holder} ended on {expires}.",
+            )
         return LicenceStatus(
             kind="commercial",
             holder=holder,
