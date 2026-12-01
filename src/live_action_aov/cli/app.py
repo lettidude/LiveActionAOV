@@ -412,8 +412,21 @@ def run_shot(
             "pass; reads the written EXRs again. The EXRs do not change.",
         ),
     ] = False,
+    flow_confidence: Annotated[
+        str,
+        typer.Option(
+            "--flow-confidence",
+            help="Flow confidence test: `absolute` (default) = fixed pixel tolerance; "
+            "`relative` = tolerance grows with the motion, pixels moving out of frame "
+            "are marked unreliable. Also used by the temporal smoothing.",
+        ),
+    ] = "absolute",
 ) -> None:
     """Run passes on the EXR sequence in `folder` and write sidecar EXRs."""
+    fb_mode = flow_confidence.strip().lower()
+    if fb_mode not in ("absolute", "relative"):
+        console.print("[red]--flow-confidence wants `absolute` or `relative`.[/red]")
+        raise typer.Exit(code=2)
     raw_names = [p.strip() for p in passes.split(",") if p.strip()]
     pass_names = _resolve_semantic_passes(
         raw_names,
@@ -506,13 +519,15 @@ def run_shot(
         console.print(f"[red]{e}[/red]")
         raise typer.Exit(code=2) from None
     moge3 = _moge3_outputs(raw_names, depth_backend=depth_backend, normals_backend=normals_backend)
-    job = Job(
-        shot=shot,
-        passes=[
-            PassConfig(name=n, params=moge3) if n == "moge3" else PassConfig(name=n)
-            for n in pass_names
-        ],
-    )
+
+    def _pass_config(n: str) -> PassConfig:
+        if n == "moge3":
+            return PassConfig(name=n, params=moge3)
+        if n in _FLOW_PASSES and fb_mode != "absolute":
+            return PassConfig(name=n, params={"fb_mode": fb_mode})
+        return PassConfig(name=n)
+
+    job = Job(shot=shot, passes=[_pass_config(n) for n in pass_names])
 
     console.print(
         f"[cyan]Running[/cyan] {shot.name} frames {frame_range[0]}..{frame_range[1]} "
@@ -769,6 +784,9 @@ _SEMANTIC_ALIASES: dict[str, str] = {
     # (detector provides, refiner requires sam3_hard_masks + sam3_instances).
     "matte": "matte_detector+refiner",
 }
+
+
+_FLOW_PASSES = ("flow", "flow_megaflow")
 
 
 def _resolve_semantic_passes(

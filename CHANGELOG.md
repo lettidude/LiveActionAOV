@@ -7,6 +7,12 @@ uses [semantic versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Relative flow confidence** (`fb_mode: relative` on the flow passes, CLI `--flow-confidence relative`;
+  default stays `absolute`, output unchanged). The forward-backward check that makes `flow.confidence`
+  and `flow.occlusion` now has a mode whose tolerance grows with the motion, so fast-moving subjects
+  are not marked unreliable just for moving fast, and pixels whose motion leaves the frame are
+  marked unreliable (confidence 0). The automatic temporal smoothing uses the same check as the
+  flow pass it reads.
 - **Steady depth in metres, now the default depth.** *Video Depth Anything, metres (steady, softer)*
   (`video_depth_steady`): the depth holds still from frame to frame like Video Depth Anything's,
   and is in metres like MoGe-3's, so `P` stays in metres too and matches `Z`. **Use the recommended
