@@ -96,6 +96,7 @@ uses [semantic versioning](https://semver.org/).
   template. The comp script points at the new name.
 - The licence stamp on LiveActionAOV's own passes (Chroma Key, Screen Pull, Cryptomatte) now says
   `BUSL-1.1`, was `MIT`. Nothing else changes: they still run for paid work without asking.
+- transformers 5.5.4 -> 5.10.4 (security alerts).
 
 ### Fixed
 - **Gaussian splat: one frame could come out washed out** while the others were fine. Fixed; the
