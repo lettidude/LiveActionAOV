@@ -21,6 +21,10 @@ uses [semantic versioning](https://semver.org/).
   Models window until you turn it on and tick that you understand. Non-commercial and GPL models
   are never downloaded, exported or imported without an explicit yes (a tick in the GUI,
   `--accept-licence` on the command line).
+- **Help > Licence.** Shows whether this install runs under the free use terms (individuals,
+  freelancers, companies and studios under 10 people, and non-commercial use) or a commercial
+  licence, with a button that opens the folder where a commercial licence file goes. It only
+  reports: nothing is ever blocked, nothing is sent anywhere. Each run log notes the licence kind.
 - **Steady depth in metres, now the default depth.** *Video Depth Anything, metres (steady, softer)*
   (`video_depth_steady`): the depth holds still from frame to frame like Video Depth Anything's,
   and is in metres like MoGe-3's, so `P` stays in metres too and matches `Z`. **Use the recommended
