@@ -1,0 +1,80 @@
+"""Models window + the "Show non-commercial models" setting (offscreen, no network)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("PySide6")
+
+from PySide6.QtWidgets import QApplication
+
+from live_action_aov.gui import models_dialog as md
+from live_action_aov.models import manager as mm
+
+
+@pytest.fixture(scope="module")
+def qapp() -> QApplication:
+    return QApplication.instance() or QApplication([])  # type: ignore[return-value]
+
+
+def _ids_in_table(dlg: md.ModelsDialog) -> list[str]:
+    from PySide6.QtCore import Qt
+
+    return [
+        str(dlg._table.item(r, 0).data(Qt.ItemDataRole.UserRole))
+        for r in range(dlg._table.rowCount())
+    ]
+
+
+def test_noncommercial_hidden_by_default(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(md, "show_noncommercial", lambda: False)
+    dlg = md.ModelsDialog(dirs=mm.CacheDirs.from_root(tmp_path))
+    ids = _ids_in_table(dlg)
+    assert "sam3" in ids and "rvm_mobilenetv3" in ids  # GPL is shown (outputs OK)
+    assert "dsine" not in ids and "normalcrafter" not in ids
+    dlg._select_default()
+    assert set(dlg.selected_ids()) == {m.id for m in mm.load_manifest().default_set()}
+
+
+def test_noncommercial_shown_when_setting_on(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(md, "show_noncommercial", lambda: True)
+    dlg = md.ModelsDialog(dirs=mm.CacheDirs.from_root(tmp_path))
+    assert "dsine" in _ids_in_table(dlg)
+
+
+def test_licence_dialog_needs_the_tick(qapp: QApplication) -> None:
+    from PySide6.QtWidgets import QDialogButtonBox
+
+    m = mm.load_manifest()
+    dlg = md.LicenceDialog([m.get("dsine"), m.get("sam3")], "t")
+    ok = dlg.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok)
+    assert not ok.isEnabled()
+    assert dlg.accepted_ids() == []
+    assert dlg._tick is not None
+    dlg._tick.setChecked(True)
+    assert ok.isEnabled()
+    assert dlg.accepted_ids() == ["all"]
+    # Commercial-only: no tick needed.
+    plain = md.LicenceDialog([m.get("sam3")], "t")
+    assert plain._tick is None
+
+
+def test_inspector_hides_noncommercial_passes(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from live_action_aov.gui.inspector import InspectorPanel
+    from live_action_aov.gui.shot_state import ShotRegistry
+
+    monkeypatch.setattr(md, "show_noncommercial", lambda: False)
+    panel = InspectorPanel(ShotRegistry())
+    assert panel._model_rows["dsine"].isHidden()
+    assert not panel._model_rows["moge3_normals"].isHidden()
+    monkeypatch.setattr(md, "show_noncommercial", lambda: True)
+    panel.apply_noncommercial_visibility()
+    assert not panel._model_rows["dsine"].isHidden()
