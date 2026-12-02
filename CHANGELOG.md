@@ -27,6 +27,25 @@ uses [semantic versioning](https://semver.org/).
   how much the delivered depth moves from frame to frame, on still background and on depth edges,
   both as a relative change and as a share of the shot's depth range, plus whole-frame pumping.
   Needs the flow pass and reads the written EXRs again; the EXRs themselves do not change.
+- **Camera track: three opt-in options** (`camera_pycolmap`, all off by default; off, the camera is
+  the same as before):
+  - `mask_moving_objects`: masks the SAM objects that move on their own, whatever their label, and
+    keeps the still ones (a parked car, a building) as texture for the solve. Labels in
+    `mask_labels` stay masked whether they move or not, and so do people and animals
+    (`mask_always_labels`). The run log lists what was masked and why.
+  - `focal_from_metadata`: when the plate header has the lens focal length and the sensor size
+    (OpenEXR camera attributes, or an ARRI camera with its source width), the solve starts from the
+    lens, the Nuke camera gets the real film back, and a solved focal far from the lens
+    (`focal_tolerance`) is solved again with the focal locked to the lens; the camera check keeps
+    the better camera and a warning says when the focal disagrees. Without a sensor size in the
+    header, a film back typed in `haperture_mm` is used. The log says
+    `focal prior from metadata: X mm (clamp a..b mm)`.
+  - The CPU solve without the GPU: `release_gpu_before_sfm` gives cached GPU memory back before
+    COLMAP and logs what the run still holds; `split_step: masks` saves the solve's masks next to
+    the camera (`camera/<shot>_sfm_masks/`) and stops, and a later camera-only run with `masks_dir`
+    pointing at that folder does the solve, so the GPU is free for other work meanwhile (that run
+    only touches the GPU if it falls back to the depth-anchored PnP solve; `pnp_fallback: false`
+    keeps it on the CPU).
 - Video Depth Anything can use its metric Small weights (`metric: true`, Apache-2.0): `Z` in metres.
 - **Camera as USD.** Each camera solve also writes `camera/<shot>_v###.camera.usda` with the camera
   and a coloured point cloud, for Houdini, Maya, Blender, Unreal and Nuke's USD 3D system.
