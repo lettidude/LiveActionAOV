@@ -315,6 +315,9 @@ class MainWindow(QMainWindow):
         )
         open_logs.triggered.connect(self._open_log_folder)
         help_menu.addAction(open_logs)
+        licence_action = QAction("&Licence...", self)
+        licence_action.triggered.connect(self._show_licence)
+        help_menu.addAction(licence_action)
         help_menu.addSeparator()
         about = QAction("&About", self)
         about.triggered.connect(self._show_about)
@@ -500,6 +503,11 @@ class MainWindow(QMainWindow):
         )
         if resp == QMessageBox.StandardButton.Yes:
             self._adopt_loaded_shots(shots, warnings, source="autosave")
+
+    def _show_licence(self) -> None:
+        from live_action_aov.gui.licence_dialog import LicenceDialog
+
+        LicenceDialog(self).exec()
 
     def _show_about(self) -> None:
         QMessageBox.about(

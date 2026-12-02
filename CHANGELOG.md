@@ -7,6 +7,10 @@ uses [semantic versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Help > Licence.** Shows whether this install runs under the free use terms (individuals,
+  freelancers, companies and studios under 10 people, and non-commercial use) or a commercial
+  licence, with a button that opens the folder where a commercial licence file goes. It only
+  reports: nothing is ever blocked, nothing is sent anywhere. Each run log notes the licence kind.
 - **Steady depth in metres, now the default depth.** *Video Depth Anything, metres (steady, softer)*
   (`video_depth_steady`): the depth holds still from frame to frame like Video Depth Anything's,
   and is in metres like MoGe-3's, so `P` stays in metres too and matches `Z`. **Use the recommended
@@ -23,6 +27,25 @@ uses [semantic versioning](https://semver.org/).
   how much the delivered depth moves from frame to frame, on still background and on depth edges,
   both as a relative change and as a share of the shot's depth range, plus whole-frame pumping.
   Needs the flow pass and reads the written EXRs again; the EXRs themselves do not change.
+- **Camera track: three opt-in options** (`camera_pycolmap`, all off by default; off, the camera is
+  the same as before):
+  - `mask_moving_objects`: masks the SAM objects that move on their own, whatever their label, and
+    keeps the still ones (a parked car, a building) as texture for the solve. Labels in
+    `mask_labels` stay masked whether they move or not, and so do people and animals
+    (`mask_always_labels`). The run log lists what was masked and why.
+  - `focal_from_metadata`: when the plate header has the lens focal length and the sensor size
+    (OpenEXR camera attributes, or an ARRI camera with its source width), the solve starts from the
+    lens, the Nuke camera gets the real film back, and a solved focal far from the lens
+    (`focal_tolerance`) is solved again with the focal locked to the lens; the camera check keeps
+    the better camera and a warning says when the focal disagrees. Without a sensor size in the
+    header, a film back typed in `haperture_mm` is used. The log says
+    `focal prior from metadata: X mm (clamp a..b mm)`.
+  - The CPU solve without the GPU: `release_gpu_before_sfm` gives cached GPU memory back before
+    COLMAP and logs what the run still holds; `split_step: masks` saves the solve's masks next to
+    the camera (`camera/<shot>_sfm_masks/`) and stops, and a later camera-only run with `masks_dir`
+    pointing at that folder does the solve, so the GPU is free for other work meanwhile (that run
+    only touches the GPU if it falls back to the depth-anchored PnP solve; `pnp_fallback: false`
+    keeps it on the CPU).
 - Video Depth Anything can use its metric Small weights (`metric: true`, Apache-2.0): `Z` in metres.
 - **Camera as USD.** Each camera solve also writes `camera/<shot>_v###.camera.usda` with the camera
   and a coloured point cloud, for Houdini, Maya, Blender, Unreal and Nuke's USD 3D system.
@@ -90,6 +113,8 @@ uses [semantic versioning](https://semver.org/).
 - With a lossy delivery the lossless Cryptomatte file is now `<shot>_v001.crypto.####.exr`
   (`{pass}` = `crypto`) instead of `<shot>_v001.utility.####.crypto.exr`, so it follows the naming
   template. The comp script points at the new name.
+- The licence stamp on LiveActionAOV's own passes (Chroma Key, Screen Pull, Cryptomatte) now says
+  `BUSL-1.1`, was `MIT`. Nothing else changes: they still run for paid work without asking.
 
 ### Fixed
 - **Gaussian splat: one frame could come out washed out** while the others were fine. Fixed; the
@@ -198,9 +223,9 @@ uses [semantic versioning](https://semver.org/).
 
 ### Changed
 - **License: MIT -> Business Source License 1.1** from 30 October 2026.
-  Free for individuals, freelancers, studios under 10 people and
-  non-commercial use; larger studios buy a one-off license per major version
-  (COMMERCIAL.md). Each version becomes Apache-2.0 after four years. Code
+  Free for individuals, freelancers, companies and studios under 10 people
+  and non-commercial use; companies and studios of 10 or more people buy a
+  one-off license per major version (COMMERCIAL.md). Each version becomes Apache-2.0 after four years. Code
   published before the change stays MIT; vendored third-party code keeps its
   own license.
 - **A camera solve that fails no longer kills the run.** The camera (and the splat) are skipped, the

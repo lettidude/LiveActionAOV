@@ -69,7 +69,7 @@ class ScreenPullPass(UtilityPass):
     name = "screen_pull"
     version = "0.1.0"
     license = License(
-        spdx="MIT",
+        spdx="BUSL-1.1",
         commercial_use=True,
         commercial_tool_resale=True,
         notes=(
