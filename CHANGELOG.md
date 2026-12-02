@@ -7,6 +7,10 @@ uses [semantic versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Help > Licence.** Shows whether this install runs under the free use terms (individuals,
+  freelancers, companies and studios under 10 people, and non-commercial use) or a commercial
+  licence, with a button that opens the folder where a commercial licence file goes. It only
+  reports: nothing is ever blocked, nothing is sent anywhere. Each run log notes the licence kind.
 - **Steady depth in metres, now the default depth.** *Video Depth Anything, metres (steady, softer)*
   (`video_depth_steady`): the depth holds still from frame to frame like Video Depth Anything's,
   and is in metres like MoGe-3's, so `P` stays in metres too and matches `Z`. **Use the recommended
