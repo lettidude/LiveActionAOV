@@ -20,7 +20,7 @@ import os
 import re
 import signal
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 from rich.console import Console
@@ -439,6 +439,32 @@ def run_shot(
             "that many frames; `off` = always one go.",
         ),
     ] = "auto",
+    desqueeze: Annotated[
+        bool | None,
+        typer.Option(
+            "--desqueeze/--no-desqueeze",
+            help="Anamorphic plates (pixel aspect from the EXR header): run the passes "
+            "on square pixels and write them back at the plate's squeeze (default on; "
+            "--no-desqueeze keeps the plate's pixels). No effect on square pixels; skipped "
+            "when a camera solve or a splat is in the run.",
+        ),
+    ] = None,
+    tracker_proxy: Annotated[
+        bool,
+        typer.Option(
+            "--tracker-proxy",
+            help="Also write a quarter-size EXR per frame for trackers (`passes/tracker/`): "
+            "flow, its forward-backward error, Z and the mattes. Vectors in plate pixels.",
+        ),
+    ] = False,
+    flow_fb_error: Annotated[
+        bool,
+        typer.Option(
+            "--flow-fb-error",
+            help="The flow pass also writes its forward-backward error "
+            "(`motion_fb.x/y`, `back_fb.x/y`, plate pixels; 0 = reliable).",
+        ),
+    ] = False,
     stability_qc: Annotated[
         bool,
         typer.Option(
@@ -550,20 +576,17 @@ def run_shot(
             ),
             naming=naming or "",
             crop=crop_box,
+            tracker_proxy=tracker_proxy,
+            desqueeze=_default_desqueeze() if desqueeze is None else desqueeze,
         )
     except ValueError as e:
         console.print(f"[red]{e}[/red]")
         raise typer.Exit(code=2) from None
     moge3 = _moge3_outputs(raw_names, depth_backend=depth_backend, normals_backend=normals_backend)
-
-    def _pass_config(n: str) -> PassConfig:
-        if n == "moge3":
-            return PassConfig(name=n, params=moge3)
-        if n in _FLOW_PASSES and fb_mode != "absolute":
-            return PassConfig(name=n, params={"fb_mode": fb_mode})
-        return PassConfig(name=n)
-
-    job = Job(shot=shot, passes=[_pass_config(n) for n in pass_names])
+    job = Job(
+        shot=shot,
+        passes=[_pass_config(n, moge3, flow_fb_error, fb_mode) for n in pass_names],
+    )
 
     console.print(
         f"[cyan]Running[/cyan] {shot.name} frames {frame_range[0]}..{frame_range[1]} "
@@ -875,6 +898,28 @@ def _moge3_outputs(
         "emit_depth": "depth" in raw_names and depth_backend == "moge3",
         "emit_normals": "normals" in raw_names and normals_backend == "moge3",
     }
+
+
+def _default_desqueeze() -> bool:
+    """`Shot.desqueeze` default (one source of truth for the CLI and the GUI)."""
+    return bool(Shot.model_fields["desqueeze"].default)
+
+
+def _pass_config(
+    name: str, moge3: dict[str, Any], flow_fb_error: bool, fb_mode: str = "absolute"
+) -> PassConfig:
+    """The run-shot PassConfig of one pass: MoGe-3's outputs; the flow's
+    confidence test and its FB error channels."""
+    if name == "moge3":
+        return PassConfig(name=name, params=moge3)
+    if name in _FLOW_PASSES:
+        params: dict[str, Any] = {}
+        if fb_mode != "absolute":
+            params["fb_mode"] = fb_mode
+        if flow_fb_error:
+            params["fb_residual"] = True
+        return PassConfig(name=name, params=params)
+    return PassConfig(name=name)
 
 
 def _sniff_sequence(folder: Path) -> tuple[str, tuple[int, int], tuple[int, int], float]:
