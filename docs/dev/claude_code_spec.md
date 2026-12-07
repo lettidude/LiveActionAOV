@@ -1,5 +1,8 @@
 # Utility Passes — Claude Code Implementation Specification (v1)
 
+> **Historical design document**, written before the first release. LiveActionAOV is now under the
+> Business Source License 1.1: see [LICENSE](../../LICENSE) and [COMMERCIAL.md](../../COMMERCIAL.md).
+
 **Status**: ready for implementation
 **Companion**: `design_notes.md` — the design record (the "why"). This spec is the "what and how." When in doubt about a design decision, consult the design record.
 **Target hardware**: Linux/Windows workstation with NVIDIA GPU (Titan-class, ~24GB VRAM for dev). macOS Apple Silicon supported via MPS but slow.
