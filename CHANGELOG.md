@@ -14,6 +14,11 @@ uses [semantic versioning](https://semver.org/).
   shot (slower); a search that SAM 3.1 fails on is skipped instead of stopping the run. One person
   found twice stays one object. `sam31_tiles` `on` adds a zoomed tile search (opt-in).
   `small_objects` `off` gives exactly the previous result.
+- **SAM 3.1 Max: one ID per person, and a GPU check first.** A merge that would put two people in one
+  ID (a track that read them as one, in smoke or motion blur) is refused, and the log names each
+  refused merge; `sam31_split_frames` and `sam31_split_share` set how strict it is. Before a Max run,
+  the log warns when other jobs hold the GPU's memory, which makes SAM 3.1 many times slower;
+  `sam31_max_vram_check` `refuse` uses SAM 3 for the shot instead.
 - **Models window and `liveaov models`.** Every model file the passes use is now listed with its
   size, licence, whether it is in the default (commercial-safe) set, and whether it is on this
   machine (menu *Models > Models...*, or `liveaov models list`). *Verify* (`liveaov models verify`)
@@ -106,6 +111,8 @@ uses [semantic versioning](https://semver.org/).
   detail.
 
 ### Changed
+- **`detector: auto` picks SAM 3.1 only on a card with at least 24 GB** (was 22); smaller cards use
+  SAM 3, and the log says why.
 - *Models > Download all models (prefetch)* and `liveaov prefetch --all` no longer fetch the
   non-commercial and GPL models; they list them instead. Get them from the Models window, with
   `liveaov models download <id> --accept-licence <id>`, or with `prefetch --all --include-restricted`.
