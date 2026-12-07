@@ -77,6 +77,12 @@ from live_action_aov.io.camera_schema import (
 )
 from live_action_aov.io.writers.nuke_script import render_nuke_camera_script
 from live_action_aov.io.writers.usd import write_usd
+from live_action_aov.passes.camera.lens_prior import LensPrior, focal_range_mm, lens_prior
+from live_action_aov.passes.camera.moving_objects import (
+    ObjectMotion,
+    is_moving,
+    measure_object_motion,
+)
 
 _log = logging.getLogger(__name__)
 
@@ -147,6 +153,39 @@ class PyColmapCameraPass(UtilityPass):
         "mask_objects": True,
         "mask_labels": [],
         "mask_dilate_frac": 0.01,  # of the long edge, per side
+        # Mask the SAM objects that MOVE (their flow against the motion the
+        # camera predicts around them), whatever their label, plus every
+        # label in `mask_labels` and `mask_always_labels` (masked moving or
+        # not): a car driving through is masked, a parked car or a building
+        # stays as texture for the solve. People and animals are never rigid
+        # texture, and one walking along the camera's own path looks still
+        # to the motion test, so they stay masked. An object too small to
+        # measure is masked. Off = `mask_labels` alone (empty = every object).
+        "mask_moving_objects": False,
+        "mask_always_labels": ["person", "animal"],
+        "moving_threshold": 0.004,  # residual motion, fraction of the long edge
+        "moving_min_fraction": 0.2,  # of the frame pairs the object is in
+        # Focal prior from the plate's lens metadata (focal length + sensor
+        # size; without a sensor size in the header, the film back typed in
+        # `haperture_mm`): COLMAP starts from the lens, the Nuke camera gets
+        # the real film back, and a solved focal outside lens / (1 + t) ..
+        # lens x (1 + t) is solved again with the focal locked to the lens -
+        # the referee keeps the better of the two cameras. No metadata =
+        # unchanged.
+        "focal_from_metadata": False,
+        "focal_tolerance": 0.25,
+        # COLMAP runs on the CPU: release the GPU memory torch still caches
+        # before it starts, and log what this run holds while it runs.
+        "release_gpu_before_sfm": False,
+        # Camera in two runs, so the CPU solve does not hold the GPU:
+        # "masks" = the run with SAM saves the solve's masks next to the
+        # camera (`camera/<shot>_sfm_masks/`) and stops before COLMAP; a
+        # later camera-only run with `masks_dir` set to that folder solves.
+        # That run stays on the CPU unless SfM and the nodal solve both fail:
+        # the depth-anchored PnP fallback loads MoGe-3 (`pnp_fallback: False`
+        # keeps it CPU-only).
+        "split_step": "off",
+        "masks_dir": None,
         # Nuke film back (mm). Focal in mm is derived from this; the
         # vertical aperture follows the plate aspect.
         "haperture_mm": 24.892,
@@ -199,9 +238,18 @@ class PyColmapCameraPass(UtilityPass):
 
     def __init__(self, params: dict[str, Any] | None = None) -> None:
         super().__init__(params)
+        # A film back the artist typed (not the Nuke default) counts as a
+        # sensor size for the lens prior.
+        self._user_haperture = (params or {}).get("haperture_mm")
         for k, v in self.DEFAULT_PARAMS.items():
             self.params.setdefault(k, v)
         self._solve: CameraSolve | None = None
+        self._first_attrs: dict[str, Any] = {}
+        self._lens_prior: LensPrior | None = None
+        self._motion: dict[int, ObjectMotion] = {}
+        self._split_masks: Path | None = None
+        self._split = False
+        self._static_labels: list[str] = []
         self._hard_masks: dict[int, dict[str, Any]] = {}
         self._workdir: Path | None = None
         self._sparse_dir: Path | None = None
@@ -263,11 +311,34 @@ class PyColmapCameraPass(UtilityPass):
         frame_list, plate_wh, solve_wh = self._export_frames(reader, frame_range, image_dir)
         if len(frame_list) < 3:
             raise RuntimeError(f"Camera track needs at least 3 frames; got {len(frame_list)}.")
+        if self.params.get("focal_from_metadata"):
+            self._setup_lens_prior(plate_wh)
         mask_dir = self._export_masks(frame_list, solve_wh)
+        if str(self.params.get("split_step", "off")).lower() == "masks":
+            # First half of a split camera: the masks go next to the camera
+            # (emit_sidecars), the CPU solve runs later in its own run.
+            self._split, self._split_masks = True, mask_dir
+            self._route_why = "split step: masks saved for a camera-only run (masks_dir)"
+            _log.info(
+                "Camera solve: split step - %s, COLMAP not run here. Solve in a camera-only "
+                "run with masks_dir set to this shot's camera/<shot>_sfm_masks folder.",
+                f"masks of {', '.join(self._masked_labels)} saved"
+                if mask_dir is not None
+                else "no SAM object to mask",
+            )
+            return {}
+        if self.params.get("release_gpu_before_sfm"):
+            release_gpu_for_cpu_step("COLMAP")
         min_frac = float(self.params.get("min_registered_fraction", 0.5))
         failure: RuntimeError | None = None
         try:
-            rec = self._solve_colmap(self._workdir, image_dir, mask_dir, frame_list)
+            solve_args = (self._workdir, image_dir, mask_dir, frame_list)
+            prior_extra = self._colmap_lens_params(solve_wh, locked=False)
+            rec = (
+                self._solve_colmap(*solve_args, prior_extra)
+                if prior_extra
+                else self._solve_colmap(*solve_args)
+            )
             self._solve = build_solve_from_reconstruction(
                 rec,
                 frame_list=frame_list,
@@ -276,6 +347,10 @@ class PyColmapCameraPass(UtilityPass):
                 masked_labels=self._masked_labels,
                 verdict=self._referee_sfm(rec, frame_list, solve_wh, image_dir, mask_dir),
             )
+            if self._lens_prior is not None:
+                self._solve = self._check_lens(
+                    self._solve, frame_list, plate_wh, solve_wh, image_dir, mask_dir
+                )
         except RuntimeError as e:
             failure, self._solve = e, None
         short = (
@@ -312,7 +387,10 @@ class PyColmapCameraPass(UtilityPass):
             # COLMAP's focal from a partial solve beats MoGe-3's single-frame
             # FOV (often 20-35 % wide on real plates) - when it is a lens.
             self._pnp_fov_hint, self._pnp_fov_rejected = sfm_fov, None
-            if bad_lens:
+            if self._lens_prior is not None:  # the lens itself beats both
+                self._pnp_fov_hint = self._lens_prior.fov_x_deg()
+                self._pnp_fov_hint_from = "the lens metadata"
+            elif bad_lens:
                 self._pnp_fov_hint, self._pnp_fov_rejected = None, sfm_fov
                 _log.warning(
                     "Camera solve: the partial solve's focal is not handed to PnP; "
@@ -358,6 +436,8 @@ class PyColmapCameraPass(UtilityPass):
 
     def emit_sidecars(self, shot: Any) -> dict[str, Path]:
         if self._solve is None:
+            if self._split:
+                return self._emit_split_masks(shot)
             return {}
         self._solve.shot = ShotRef(
             name=shot.name,
@@ -438,6 +518,7 @@ class PyColmapCameraPass(UtilityPass):
                 "no_pose_frames": [list(g) for g in gaps],
                 "focal_px": round(float(s.intrinsics.fx_px), 2),
                 "masked_labels": list(s.backend.masked_labels),
+                **self._option_summary(s),
             },
             "needs_human": [
                 {
@@ -460,6 +541,19 @@ class PyColmapCameraPass(UtilityPass):
                     "expected": True,
                 }
             ]
+        return out
+
+    def _option_summary(self, s: CameraSolve) -> dict[str, Any]:
+        """Run-report lines of the opt-in options (nothing when they are off)."""
+        out: dict[str, Any] = {}
+        if self._lens_prior is not None:
+            p = self._lens_prior
+            out["lens_focal_mm"] = p.focal_mm
+            out["solved_focal_mm"] = round(
+                s.intrinsics.fx_px / max(s.intrinsics.width_px, 1) * p.sensor_width_mm, 2
+            )
+        if self.params.get("mask_moving_objects") and self._hard_masks:
+            out["static_unmasked_labels"] = list(self._static_labels)
         return out
 
     def _drop_workdir(self) -> None:
@@ -499,6 +593,7 @@ class PyColmapCameraPass(UtilityPass):
             arr, attrs = read(f)
             if f == frame_range[0]:
                 self._lens_mm = lens_focal_mm(attrs)
+                self._first_attrs = dict(attrs or {})
             arr = np.nan_to_num(np.asarray(arr, dtype=np.float32), nan=0.0, posinf=1.0, neginf=0.0)
             if arr.ndim == 3 and arr.shape[-1] >= 3:
                 grey = 0.2126 * arr[..., 0] + 0.7152 * arr[..., 1] + 0.0722 * arr[..., 2]
@@ -529,16 +624,22 @@ class PyColmapCameraPass(UtilityPass):
     ) -> Path | None:
         """Union of SAM 3 object masks per frame -> COLMAP masks (0 = ignore)."""
         self._masked_labels = []
+        if self.params.get("masks_dir"):
+            return self._import_split_masks(frame_list, solve_wh)
         if not self.params.get("mask_objects", True) or not self._hard_masks:
             return None
         import cv2
 
         wanted = {str(x).lower() for x in (self.params.get("mask_labels") or [])}
-        tracks = [
-            t
-            for t in self._hard_masks.values()
-            if not wanted or str(t.get("label", "")).lower() in wanted
-        ]
+        if self.params.get("mask_moving_objects"):
+            always = {str(x).lower() for x in (self.params.get("mask_always_labels") or [])}
+            tracks = self._moving_tracks(frame_list, wanted | always)
+        else:
+            tracks = [
+                t
+                for t in self._hard_masks.values()
+                if not wanted or str(t.get("label", "")).lower() in wanted
+            ]
         if not tracks:
             return None
         self._masked_labels = sorted({str(t.get("label", "")) for t in tracks})
@@ -574,24 +675,251 @@ class PyColmapCameraPass(UtilityPass):
         image_dir: Path,
         mask_dir: Path | None,
         frame_list: list[tuple[int, str]],
+        extra: dict[str, Any] | None = None,
     ) -> Any:
         """COLMAP reconstruction (pycolmap `Reconstruction`); sets
-        `_sparse_dir`. In a child process unless `colmap_subprocess` is off."""
+        `_sparse_dir`. In a child process unless `colmap_subprocess` is off.
+        `extra` = COLMAP-only params on top of the pass's (lens prior)."""
         names = [n for _, n in frame_list]
+        params = {**self.params, **extra} if extra else self.params
         if not self.params.get("colmap_subprocess", True):
-            rec, self._sparse_dir = run_colmap(workdir, image_dir, mask_dir, names, self.params)
+            rec, self._sparse_dir = run_colmap(workdir, image_dir, mask_dir, names, params)
             return rec
         model_dir = run_colmap_subprocess(
             workdir,
             image_dir,
             mask_dir,
             names,
-            self.params,
+            params,
             timeout_s=float(self.params.get("colmap_timeout_s", 0) or 0),
         )
         pycolmap: Any = importlib.import_module("pycolmap")
         self._sparse_dir = model_dir
         return pycolmap.Reconstruction(str(model_dir))
+
+    # --- moving-object masks, lens prior, split step (all opt-in) ---
+    def _moving_tracks(
+        self, frame_list: list[tuple[int, str]], wanted: set[str]
+    ) -> list[dict[str, Any]]:
+        """SAM tracks to mask: every listed label, every object that moves,
+        every object too small to measure. Static ones stay as texture."""
+        assert self._workdir is not None
+        self._motion = measure_object_motion(
+            self._workdir / "images",
+            frame_list,
+            self._hard_masks,
+            threshold=float(self.params.get("moving_threshold", 0.004)),
+        )
+        min_frac = float(self.params.get("moving_min_fraction", 0.2))
+        masked: list[dict[str, Any]] = []
+        shown: list[str] = []
+        static: list[str] = []
+        for tid, t in self._hard_masks.items():
+            label = str(t.get("label", ""))
+            m = self._motion.get(int(tid))
+            moving = is_moving(m, min_frac) if m is not None else None
+            listed = label.lower() in wanted
+            if listed or moving is None or moving:
+                masked.append(t)
+                why = (
+                    "listed"
+                    if listed
+                    else "too small to measure"
+                    if moving is None or m is None
+                    else f"moves on {m.fraction:.0%} of the frames"
+                )
+                shown.append(f"{label} #{tid} ({why})")
+            else:
+                static.append(f"{label} #{tid}")
+        self._static_labels = sorted({s.split(" #")[0] for s in static})
+        _log.info(
+            "Camera solve: moving-object masks - masked: %s; static, kept for the solve: %s",
+            ", ".join(shown) or "none",
+            ", ".join(static) or "none",
+        )
+        return masked
+
+    def _import_split_masks(
+        self, frame_list: list[tuple[int, str]], solve_wh: tuple[int, int]
+    ) -> Path | None:
+        """Second half of a split camera: the masks a first run saved
+        (`split_step: masks`), resized to this run's solve images."""
+        import cv2
+
+        src = Path(str(self.params["masks_dir"]))
+        if not src.is_dir():
+            raise RuntimeError(f"Camera track: masks_dir {src} is not a folder.")
+        info_path = src / "masks.json"
+        info = json.loads(info_path.read_text(encoding="utf-8")) if info_path.is_file() else {}
+        assert self._workdir is not None
+        mask_dir = self._workdir / "masks"
+        mask_dir.mkdir(exist_ok=True)
+        sw, sh = solve_wh
+        found = 0
+        for _f, name in frame_list:
+            p = src / f"{name}.png"
+            m = cv2.imread(str(p), cv2.IMREAD_GRAYSCALE) if p.is_file() else None
+            if m is None:
+                m = np.full((sh, sw), 255, np.uint8)  # nothing saved: keep the whole frame
+            else:
+                found += 1
+                if m.shape != (sh, sw):
+                    m = cv2.resize(m, (sw, sh), interpolation=cv2.INTER_NEAREST)
+            cv2.imwrite(str(mask_dir / f"{name}.png"), m)
+        if not found:
+            _log.warning("Camera solve: masks_dir %s has no mask for these frames.", src)
+            return None
+        self._masked_labels = [str(x) for x in info.get("masked_labels", [])]
+        _log.info(
+            "Camera solve: masks from the split step %s (%d/%d frames; %s)",
+            src,
+            found,
+            len(frame_list),
+            ", ".join(self._masked_labels) or "labels not recorded",
+        )
+        return mask_dir
+
+    def _emit_split_masks(self, shot: Any) -> dict[str, Path]:
+        dst = sub_dir(shot, CAMERA_DIR) / f"{run_stem(shot)}_sfm_masks"
+        dst.mkdir(parents=True, exist_ok=True)
+        names: list[str] = []
+        if self._split_masks is not None and self._split_masks.is_dir():
+            for p in sorted(self._split_masks.glob("*.png")):
+                shutil.copy2(p, dst / p.name)
+                names.append(p.name)
+        (dst / "masks.json").write_text(
+            json.dumps({"masked_labels": self._masked_labels, "frames": names}, indent=1),
+            encoding="utf-8",
+        )
+        self._drop_workdir()
+        return {"camera_sfm_masks": dst}
+
+    def _setup_lens_prior(self, plate_wh: tuple[int, int]) -> None:
+        prior, why = lens_prior(self._first_attrs, plate_wh, self._user_haperture)
+        if prior is None:
+            _log.info("Camera solve: no focal prior (%s); the focal is solved freely.", why)
+            return
+        self._lens_prior = prior
+        lo, hi = focal_range_mm(prior.focal_mm, float(self.params.get("focal_tolerance", 0.25)))
+        _log.info(
+            "Camera solve: focal prior from metadata: %.1f mm (clamp %.1f..%.1f mm), "
+            "sensor %.2f mm wide from %s",
+            prior.focal_mm,
+            lo,
+            hi,
+            prior.sensor_width_mm,
+            prior.source,
+        )
+        if self._user_haperture is None:
+            # The Nuke camera gets the real film back: its focal reads in lens mm.
+            self.params["haperture_mm"] = prior.sensor_width_mm
+
+    def _colmap_lens_params(self, solve_wh: tuple[int, int], locked: bool) -> dict[str, Any] | None:
+        if self._lens_prior is None:
+            return None
+        return {
+            "focal_prior_px": self._lens_prior.focal_px(solve_wh[0]),
+            "focal_fixed": bool(locked),
+            "sparse_name": "sparse_lens" if locked else "sparse",
+        }
+
+    def _check_lens(
+        self,
+        solve: CameraSolve,
+        frame_list: list[tuple[int, str]],
+        plate_wh: tuple[int, int],
+        solve_wh: tuple[int, int],
+        image_dir: Path,
+        mask_dir: Path | None,
+    ) -> CameraSolve:
+        """A solved focal outside the lens range: solve again with the focal
+        locked to the lens; the referee's verdict picks the camera."""
+        prior = self._lens_prior
+        assert prior is not None and self._workdir is not None
+        lo, hi = focal_range_mm(prior.focal_mm, float(self.params.get("focal_tolerance", 0.25)))
+        solved_mm = (
+            solve.intrinsics.fx_px / max(solve.intrinsics.width_px, 1) * prior.sensor_width_mm
+        )
+        if lo <= solved_mm <= hi:
+            _log.info(
+                "Camera solve: solved focal %.1f mm agrees with the lens (%.1f mm).",
+                solved_mm,
+                prior.focal_mm,
+            )
+            return solve
+        q = solve.quality
+        if q.registered_frame_count < float(self.params.get("min_registered_fraction", 0.5)) * max(
+            q.total_frame_count, 1
+        ):
+            # Too few frames for a camera anyway: the nodal / PnP fallbacks
+            # come next and start from the lens themselves.
+            _log.info(
+                "Camera solve: %d/%d frames, focal %.1f mm vs lens %.1f mm - not solved again; "
+                "the fallbacks use the lens.",
+                q.registered_frame_count,
+                q.total_frame_count,
+                solved_mm,
+                prior.focal_mm,
+            )
+            return solve
+        _log.warning(
+            "Camera solve: registered %d/%d frames, held-out %s, but focal %.1f mm vs nominal "
+            "%.1f mm (outside %.1f..%.1f): solving again with the focal locked to the lens.",
+            q.registered_frame_count,
+            q.total_frame_count,
+            f"{q.heldout_error_px:.2f} px ({q.verdict})"
+            if q.heldout_error_px is not None
+            else "n/a",
+            solved_mm,
+            prior.focal_mm,
+            lo,
+            hi,
+        )
+        free_sparse = self._sparse_dir
+        locked: CameraSolve | None = None
+        try:
+            rec = self._solve_colmap(
+                self._workdir,
+                image_dir,
+                mask_dir,
+                frame_list,
+                self._colmap_lens_params(solve_wh, locked=True),
+            )
+            locked = build_solve_from_reconstruction(
+                rec,
+                frame_list=frame_list,
+                plate_wh=plate_wh,
+                params=self.params,
+                masked_labels=self._masked_labels,
+                verdict=self._referee_sfm(rec, frame_list, solve_wh, image_dir, mask_dir),
+            )
+        except RuntimeError as e:
+            _log.info("Camera solve: the lens-locked solve did not work either (%s).", e)
+        gap = (
+            f"the free solve's focal was {solved_mm:.0f} mm against a {prior.focal_mm:g} mm lens "
+            f"(outside {lo:.0f}-{hi:.0f} mm)"
+        )
+        if locked is not None and _solve_rank(locked) < _solve_rank(solve):
+            lq = locked.quality
+            _log.info(
+                "Camera solve: lens-locked camera kept: %d/%d frames, held-out %s (free: %s).",
+                lq.registered_frame_count,
+                lq.total_frame_count,
+                f"{lq.heldout_error_px:.2f} px" if lq.heldout_error_px is not None else "n/a",
+                q.verdict or "no verdict",
+            )
+            lq.warnings.insert(
+                1 if lq.verdict and lq.warnings else 0,
+                f"Focal locked to the lens metadata ({prior.focal_mm:g} mm): {gap}.",
+            )
+            return locked
+        self._sparse_dir = free_sparse
+        q.warnings.insert(
+            1 if q.verdict and q.warnings else 0,
+            f"Check the focal: {gap}"
+            + ("; locking it to the lens did not check better." if locked is not None else "."),
+        )
+        return solve
 
     def _solve_nodal(
         self,
@@ -1145,7 +1473,7 @@ class PyColmapCameraPass(UtilityPass):
         self._pnp_fov_source = f"FOV {float(r['fov_x']):.1f} deg " + (
             "from pnp_fov_x_deg"
             if fov_param is not None
-            else "from COLMAP's partial solve"
+            else "from " + getattr(self, "_pnp_fov_hint_from", "COLMAP's partial solve")
             if hint is not None
             else "estimated by MoGe-3"
         )
@@ -1158,6 +1486,9 @@ class PyColmapCameraPass(UtilityPass):
 
 _COLMAP_PARAMS = (
     "camera_model",
+    "focal_prior_px",
+    "focal_fixed",
+    "sparse_name",
     "sift_num_threads",
     "sift_max_features",
     "sift_peak_threshold",
@@ -1185,11 +1516,15 @@ def run_colmap(
     reader_opts.camera_model = str(params["camera_model"]).upper()
     if mask_dir is not None:
         reader_opts.mask_path = str(mask_dir)
+    w, h = _image_size(image_dir / image_names[0])
+    prior = params.get("focal_prior_px")
+    if prior:
+        # Lens metadata: COLMAP starts from this focal (and knows it has one).
+        reader_opts.camera_params = colmap_camera_params(reader_opts.camera_model, prior, w, h)
     ext = pycolmap.FeatureExtractionOptions()
     ext.sift.max_num_features = int(params["sift_max_features"])
     ext.sift.peak_threshold = float(params["sift_peak_threshold"])
     threads = int(params.get("sift_num_threads", 0) or 0)
-    w, h = _image_size(image_dir / image_names[0])
     if threads <= 0:
         threads = sift_threads_for_ram(w, h, _free_ram_gb(), os.cpu_count() or 1)
     ext.num_threads = threads
@@ -1215,9 +1550,10 @@ def run_colmap(
         pairing = pycolmap.SequentialPairingOptions()
         pairing.overlap = int(params["sequential_overlap"])
         pycolmap.match_sequential(db, pairing_options=pairing)
-    sparse = workdir / "sparse"
+    sparse = workdir / str(params.get("sparse_name") or "sparse")
     sparse.mkdir(exist_ok=True)
-    _log.info("Camera solve: mapping")
+    fixed = bool(prior and params.get("focal_fixed"))
+    _log.info("Camera solve: mapping%s", " (focal locked to the lens)" if fixed else "")
     if params.get("mapper") == "global":
         recs = pycolmap.global_mapping(database_path=db, image_path=image_dir, output_path=sparse)
         return _pick_model(recs, sparse)
@@ -1229,6 +1565,8 @@ def run_colmap(
         out.mkdir(exist_ok=True)
         opts = pycolmap.IncrementalPipelineOptions()
         opts.random_seed = seed
+        if fixed:
+            opts.ba_refine_focal_length = False
         recs = pycolmap.incremental_mapping(
             database_path=db, image_path=image_dir, output_path=out, options=opts
         )
@@ -1332,6 +1670,59 @@ def run_colmap_subprocess(
 _SIFT_GB_PER_MPIX = 0.3
 #: Without psutil: a cap that fits a 16-32 GB box at ~2K, not every core.
 _SIFT_THREADS_UNKNOWN_RAM = 8
+
+
+def colmap_camera_params(model: str, focal_px: float, w: int, h: int) -> str:
+    """COLMAP `camera_params` string: `focal_px` and a centred principal
+    point for a `w` x `h` image."""
+    f, cx, cy = float(focal_px), w / 2.0, h / 2.0
+    model = str(model).upper()
+    if model == "PINHOLE":
+        return f"{f},{f},{cx},{cy}"
+    if model == "SIMPLE_RADIAL":
+        return f"{f},{cx},{cy},0"
+    return f"{f},{cx},{cy}"
+
+
+_VERDICT_RANK = {"GOOD": 0, "WEAK": 1, "FAILED": 2}
+
+
+def _solve_rank(solve: CameraSolve) -> tuple[int, int, float]:
+    """Sort key, lower = better camera: referee verdict, then more frames,
+    then lower held-out error."""
+    q = solve.quality
+    held = float(q.heldout_error_px) if q.heldout_error_px is not None else float("inf")
+    return (_VERDICT_RANK.get(str(q.verdict or ""), 3), -int(q.registered_frame_count), held)
+
+
+def release_gpu_for_cpu_step(step: str) -> None:
+    """Give torch's cached GPU memory back before a CPU-only step and log
+    what this run still holds. Never initialises CUDA itself."""
+    import gc
+
+    gc.collect()
+    torch: Any = sys.modules.get("torch")
+    try:
+        ready = torch is not None and torch.cuda.is_available() and torch.cuda.is_initialized()
+    except Exception:  # pragma: no cover - a broken CUDA install
+        ready = False
+    if not ready:
+        _log.info("Camera solve: %s runs on the CPU; this run holds no GPU memory.", step)
+        return
+    before = torch.cuda.memory_reserved() / 2**30
+    torch.cuda.empty_cache()
+    after = torch.cuda.memory_reserved() / 2**30
+    free_b, total_b = torch.cuda.mem_get_info()
+    _log.info(
+        "Camera solve: GPU released before %s (CPU only): torch cache %.2f -> %.2f GB "
+        "(%.2f GB still in use by tensors); card %.1f / %.1f GB used, other programs included.",
+        step,
+        before,
+        after,
+        torch.cuda.memory_allocated() / 2**30,
+        (total_b - free_b) / 2**30,
+        total_b / 2**30,
+    )
 
 
 def _fov_x_deg(solve: CameraSolve) -> float | None:

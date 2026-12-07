@@ -255,7 +255,14 @@ class LocalExecutor(Executor):
                 ),
             )
             report(0.05, "Analysing plate exposure…")
-            wrapped.analyze(shot.frame_range)
+            analysis = wrapped.analyze(shot.frame_range)
+            # The EV the passes will see, and where it came from: the same
+            # value goes into the header as `input/exposure_offset`.
+            _log.info(
+                "Plate exposure: %+.2f EV (%s)",
+                float(shot.transform.computed_exposure_ev or 0.0),
+                analysis.get("source", "?"),
+            )
             reader = wrapped
         else:
             reader = raw_reader
@@ -429,6 +436,27 @@ class LocalExecutor(Executor):
             if has_depth and has_normals and "ssao" not in existing_post_names:
                 auto_post.append(PostConfig(name="ssao", params={}))
 
+            # Flow-confidence mode of the flow pass, handed on to the
+            # auto-wired smoothers so both read the same forward-backward test.
+            # Absolute (the default) adds nothing: params and output unchanged.
+            smooth_fb: dict[str, Any] = {}
+            for fname, (fpc, fcls) in resolved_by_name.items():
+                if "forward_flow" not in (getattr(fcls, "provides_artifacts", None) or []):
+                    continue
+                fparams = {
+                    **getattr(fcls, "DEFAULT_PARAMS", {}),
+                    **fpc.params,
+                    **shot.pass_overrides.get(fname, {}),
+                }
+                if str(fparams.get("fb_mode", "absolute")).lower() != "absolute":
+                    smooth_fb = {
+                        k: fparams[k]
+                        for k in ("fb_mode", "fb_alpha1", "fb_alpha2_px")
+                        if k in fparams
+                    }
+                    smooth_fb["fb_inference_resolution"] = fparams.get("inference_resolution")
+                break
+
             if flow_available:
                 for node in ordered:
                     pc, cls = resolved_by_name[node.name]
@@ -452,7 +480,11 @@ class LocalExecutor(Executor):
                     auto_post.append(
                         PostConfig(
                             name="temporal_smooth",
-                            params={"applied_to": smoothable, "_auto_for": node.name},
+                            params={
+                                "applied_to": smoothable,
+                                "_auto_for": node.name,
+                                **smooth_fb,
+                            },
                         )
                     )
 
@@ -1311,6 +1343,8 @@ def _base_attrs(
                 base[f"{METADATA_NAMESPACE}/smooth/{key}/auto_for"] = auto_for
             if "alpha" in p["params"]:
                 base[f"{METADATA_NAMESPACE}/smooth/{key}/alpha"] = float(p["params"]["alpha"])
+            if str(p["params"].get("fb_mode", "absolute")).lower() != "absolute":
+                base[f"{METADATA_NAMESPACE}/smooth/{key}/fb_mode"] = str(p["params"]["fb_mode"])
             if "fb_threshold_px" in p["params"]:
                 base[f"{METADATA_NAMESPACE}/smooth/{key}/fb_threshold"] = float(
                     p["params"]["fb_threshold_px"]

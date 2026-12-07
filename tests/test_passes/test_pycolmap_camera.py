@@ -761,7 +761,7 @@ def test_partial_solve_with_an_impossible_lens_is_not_handed_on(monkeypatch: pyt
     pytest.importorskip("pycolmap")
     seen: dict[str, Any] = {}
 
-    def fake_solve(self, workdir, image_dir, mask_dir, frame_list):
+    def fake_solve(self, workdir, image_dir, mask_dir, frame_list, *lens):
         return _tiny_focal_rec([n for _, n in frame_list[:3]])
 
     def fake_pnp(self, *a: Any) -> None:
@@ -782,6 +782,20 @@ def test_partial_solve_with_an_impossible_lens_is_not_handed_on(monkeypatch: pyt
     with pytest.raises(RuntimeError):
         p.run_shot(_Reader(4), (1001, 1004))
     assert seen["hint"] == pytest.approx(178.0, abs=0.5) and seen["rejected"] is None
+    # Lens metadata on the plate: the real lens goes to PnP, nothing is "rejected".
+    from types import SimpleNamespace
+
+    def fake_prior(self, plate_wh):
+        self._lens_prior = SimpleNamespace(fov_x_deg=lambda: 40.0, focal_px=lambda w: 1.37 * w)
+
+    monkeypatch.setattr(PyColmapCameraPass, "_setup_lens_prior", fake_prior)
+    monkeypatch.setattr(PyColmapCameraPass, "_check_lens", lambda self, solve, *a: solve)
+    p = PyColmapCameraPass(
+        {"min_registered_fraction": 0.9, "nodal_fallback": False, "focal_from_metadata": True}
+    )
+    with pytest.raises(RuntimeError):
+        p.run_shot(_Reader(4), (1001, 1004))
+    assert seen["hint"] == 40.0 and seen["rejected"] is None
 
 
 def test_a_full_solve_with_an_impossible_lens_is_failed(monkeypatch: pytest.MonkeyPatch):

@@ -7,6 +7,30 @@ uses [semantic versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Models window and `liveaov models`.** Every model file the passes use is now listed with its
+  size, licence, whether it is in the default (commercial-safe) set, and whether it is on this
+  machine (menu *Models > Models...*, or `liveaov models list`). *Verify* (`liveaov models verify`)
+  checks every file against its checksum. *Download* fetches a model at a fixed revision and shows
+  its licence first. *Export pack* / *Import pack* (`liveaov models export <folder>` /
+  `liveaov models import <folder>`) move models to a machine without internet: the pack is one
+  folder with a `MANIFEST.json` and a `LICENSES/` folder, the same layout the Nuke tools read, so a
+  studio keeps one models folder for both. Import checks every file and never overwrites one that
+  differs. The cache the passes read is unchanged.
+- **Non-commercial models stay out of the way.** New setting *Show non-commercial models* in the
+  Models window, off by default: non-commercial models are hidden from the Passes list and the
+  Models window until you turn it on and tick that you understand. Non-commercial and GPL models
+  are never downloaded, exported or imported without an explicit yes (a tick in the GUI,
+  `--accept-licence` on the command line).
+- **Help > Licence.** Shows whether this install runs under the free use terms (individuals,
+  freelancers, companies and studios under 10 people, and non-commercial use) or a commercial
+  licence, with a button that opens the folder where a commercial licence file goes. It only
+  reports: nothing is ever blocked, nothing is sent anywhere. Each run log notes the licence kind.
+- **Relative flow confidence** (`fb_mode: relative` on the flow passes, CLI `--flow-confidence relative`;
+  default stays `absolute`, output unchanged). The forward-backward check that makes `flow.confidence`
+  and `flow.occlusion` now has a mode whose tolerance grows with the motion, so fast-moving subjects
+  are not marked unreliable just for moving fast, and pixels whose motion leaves the frame are
+  marked unreliable (confidence 0). The automatic temporal smoothing uses the same check as the
+  flow pass it reads.
 - **Steady depth in metres, now the default depth.** *Video Depth Anything, metres (steady, softer)*
   (`video_depth_steady`): the depth holds still from frame to frame like Video Depth Anything's,
   and is in metres like MoGe-3's, so `P` stays in metres too and matches `Z`. **Use the recommended
@@ -23,6 +47,25 @@ uses [semantic versioning](https://semver.org/).
   how much the delivered depth moves from frame to frame, on still background and on depth edges,
   both as a relative change and as a share of the shot's depth range, plus whole-frame pumping.
   Needs the flow pass and reads the written EXRs again; the EXRs themselves do not change.
+- **Camera track: three opt-in options** (`camera_pycolmap`, all off by default; off, the camera is
+  the same as before):
+  - `mask_moving_objects`: masks the SAM objects that move on their own, whatever their label, and
+    keeps the still ones (a parked car, a building) as texture for the solve. Labels in
+    `mask_labels` stay masked whether they move or not, and so do people and animals
+    (`mask_always_labels`). The run log lists what was masked and why.
+  - `focal_from_metadata`: when the plate header has the lens focal length and the sensor size
+    (OpenEXR camera attributes, or an ARRI camera with its source width), the solve starts from the
+    lens, the Nuke camera gets the real film back, and a solved focal far from the lens
+    (`focal_tolerance`) is solved again with the focal locked to the lens; the camera check keeps
+    the better camera and a warning says when the focal disagrees. Without a sensor size in the
+    header, a film back typed in `haperture_mm` is used. The log says
+    `focal prior from metadata: X mm (clamp a..b mm)`.
+  - The CPU solve without the GPU: `release_gpu_before_sfm` gives cached GPU memory back before
+    COLMAP and logs what the run still holds; `split_step: masks` saves the solve's masks next to
+    the camera (`camera/<shot>_sfm_masks/`) and stops, and a later camera-only run with `masks_dir`
+    pointing at that folder does the solve, so the GPU is free for other work meanwhile (that run
+    only touches the GPU if it falls back to the depth-anchored PnP solve; `pnp_fallback: false`
+    keeps it on the CPU).
 - Video Depth Anything can use its metric Small weights (`metric: true`, Apache-2.0): `Z` in metres.
 - **Camera as USD.** Each camera solve also writes `camera/<shot>_v###.camera.usda` with the camera
   and a coloured point cloud, for Houdini, Maya, Blender, Unreal and Nuke's USD 3D system.
@@ -56,6 +99,9 @@ uses [semantic versioning](https://semver.org/).
   detail.
 
 ### Changed
+- *Models > Download all models (prefetch)* and `liveaov prefetch --all` no longer fetch the
+  non-commercial and GPL models; they list them instead. Get them from the Models window, with
+  `liveaov models download <id> --accept-licence <id>`, or with `prefetch --all --include-restricted`.
 - **MoGe-3 depth holds its scale on locked-off shots, no camera needed.** The frame-to-frame scale is now
   measured on the still background only: outside every SAM mask, and through the motion vectors when
   the run has them. When the background does not move (a locked-off or nodal shot) the scale is held
@@ -90,6 +136,8 @@ uses [semantic versioning](https://semver.org/).
 - With a lossy delivery the lossless Cryptomatte file is now `<shot>_v001.crypto.####.exr`
   (`{pass}` = `crypto`) instead of `<shot>_v001.utility.####.crypto.exr`, so it follows the naming
   template. The comp script points at the new name.
+- The licence stamp on LiveActionAOV's own passes (Chroma Key, Screen Pull, Cryptomatte) now says
+  `BUSL-1.1`, was `MIT`. Nothing else changes: they still run for paid work without asking.
 
 ### Fixed
 - **Impossible lens values from a failed camera track are now rejected.** When the camera solve
@@ -203,9 +251,9 @@ uses [semantic versioning](https://semver.org/).
 
 ### Changed
 - **License: MIT -> Business Source License 1.1** from 30 October 2026.
-  Free for individuals, freelancers, studios under 10 people and
-  non-commercial use; larger studios buy a one-off license per major version
-  (COMMERCIAL.md). Each version becomes Apache-2.0 after four years. Code
+  Free for individuals, freelancers, companies and studios under 10 people
+  and non-commercial use; companies and studios of 10 or more people buy a
+  one-off license per major version (COMMERCIAL.md). Each version becomes Apache-2.0 after four years. Code
   published before the change stays MIT; vendored third-party code keeps its
   own license.
 - **A camera solve that fails no longer kills the run.** The camera (and the splat) are skipped, the

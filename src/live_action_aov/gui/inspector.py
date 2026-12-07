@@ -320,6 +320,9 @@ class InspectorPanel(QWidget):
         # a single combo + Off; Depth and Normals are where the
         # single-select constraint really matters.
         self._model_radios: dict[str, QAbstractButton] = {}
+        # Row widget per catalog entry: non-commercial rows hide while the
+        # Models > "Show non-commercial models" setting is off.
+        self._model_rows: dict[str, QWidget] = {}
         self._off_radios: dict[str, QRadioButton] = {}
         self._category_groups: dict[str, QButtonGroup] = {}
         # Collapsible section containers so users can hide categories
@@ -407,6 +410,7 @@ class InspectorPanel(QWidget):
                     assert group is not None
                     group.addButton(radio)
                 self._model_radios[entry.key] = radio
+                self._model_rows[entry.key] = row
                 row_layout.addWidget(radio)
                 row_layout.addStretch()
                 # Short marker (the full licence is the tooltip) so the
@@ -434,6 +438,8 @@ class InspectorPanel(QWidget):
                     h.setText(f"{'▾' if checked else '▸'}  {c}"),
                 )
             )
+
+        self.apply_noncommercial_visibility()
 
         # SAM 3 concepts — free-text list of what SAM 3 should detect.
         # Drives BOTH the Matte and Cryptomatte passes (they share the
@@ -1141,6 +1147,7 @@ class InspectorPanel(QWidget):
                     self._off_radios[category].setChecked(True)
                 for btn in group.buttons():
                     btn.blockSignals(False)
+            self.apply_noncommercial_visibility()
 
             # SAM 3 concepts free-text (drives Matte + Cryptomatte).
             self._sam3_concepts_edit.setText(shot.sam3_concepts)
@@ -1583,6 +1590,19 @@ class InspectorPanel(QWidget):
                     " Fix in Models > ComfyUI for LTX Alpha."
                 )
         self._preview_refiner_note.setText(text)
+
+    def apply_noncommercial_visibility(self) -> None:
+        """Hide non-commercial models unless Models > "Show non-commercial models"
+        is on. A model the current shot already uses stays visible, so a saved
+        session never hides what it will run."""
+        from live_action_aov.gui.models_dialog import show_noncommercial
+        from live_action_aov.gui.pass_catalog import find_entry
+
+        show = show_noncommercial()
+        enabled = set(self._current.enabled_models) if self._current is not None else set()
+        for key, row in self._model_rows.items():
+            entry = find_entry(key)
+            row.setVisible(entry is None or entry.commercial or show or key in enabled)
 
     def refresh_engine_note(self) -> None:
         self._update_preview_refiner_note()
