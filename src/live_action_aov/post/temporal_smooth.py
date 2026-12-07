@@ -31,6 +31,12 @@ import numpy as np
 
 from live_action_aov.io.channels import CH_N_X, CH_N_Y, CH_N_Z
 from live_action_aov.shared.optical_flow.cache import FlowCache
+from live_action_aov.shared.optical_flow.consistency import (
+    DEFAULT_FB_ALPHA1,
+    DEFAULT_FB_ALPHA2_PX,
+    check_fb_mode,
+    fb_occlusion_ramp,
+)
 
 
 class TemporalSmoother:
@@ -42,7 +48,15 @@ class TemporalSmoother:
     DEFAULT_PARAMS: dict[str, Any] = {
         "applied_to": [],  # list of channel names to smooth
         "alpha": 0.4,
+        # Same flow-confidence modes as the flow passes (see
+        # shared/optical_flow/consistency.py). In "relative" mode
+        # `fb_inference_resolution` (the flow pass's long edge) sets the
+        # pixel floor's scale; None = flow estimated at plate size.
+        "fb_mode": "absolute",
         "fb_threshold_px": 1.0,
+        "fb_alpha1": DEFAULT_FB_ALPHA1,
+        "fb_alpha2_px": DEFAULT_FB_ALPHA2_PX,
+        "fb_inference_resolution": None,
     }
 
     def __init__(self, params: dict[str, Any] | None = None) -> None:
@@ -67,6 +81,15 @@ class TemporalSmoother:
             return per_frame_channels
         alpha = float(self.params["alpha"])
         threshold = float(self.params["fb_threshold_px"])
+        fb_mode = check_fb_mode(self.params.get("fb_mode", "absolute"))
+        fb_kwargs: dict[str, Any] = {}
+        if fb_mode != "absolute":
+            fb_kwargs = {
+                "mode": fb_mode,
+                "alpha1": float(self.params.get("fb_alpha1", DEFAULT_FB_ALPHA1)),
+                "alpha2_px": float(self.params.get("fb_alpha2_px", DEFAULT_FB_ALPHA2_PX)),
+                "inference_resolution": self.params.get("fb_inference_resolution"),
+            }
 
         out: dict[int, dict[str, np.ndarray]] = {
             f: dict(channels) for f, channels in per_frame_channels.items()
@@ -80,7 +103,7 @@ class TemporalSmoother:
             fwd_prev = flow_cache.get(shot_id, prev, "forward")  # f-1 → f
             if bwd is None or fwd_prev is None:
                 continue
-            occlusion = _fb_occlusion(fwd_prev, bwd, threshold_px=threshold)
+            occlusion = _fb_occlusion(fwd_prev, bwd, threshold_px=threshold, **fb_kwargs)
             # occlusion: (H, W) float in [0, 1] — 1 means occluded (reject warp).
             for ch_name in applied_to:
                 if ch_name not in out[prev] or ch_name not in out[f]:
@@ -132,13 +155,21 @@ def _warp_backward(frame_prev: np.ndarray, bwd_at_cur: np.ndarray) -> np.ndarray
     return warped[0, 0].numpy().astype(np.float32, copy=False)
 
 
-def _fb_occlusion(fwd_prev: np.ndarray, bwd_cur: np.ndarray, threshold_px: float) -> np.ndarray:
+def _fb_occlusion(
+    fwd_prev: np.ndarray,
+    bwd_cur: np.ndarray,
+    threshold_px: float,
+    mode: str = "absolute",
+    alpha1: float = DEFAULT_FB_ALPHA1,
+    alpha2_px: float = DEFAULT_FB_ALPHA2_PX,
+    inference_resolution: int | None = None,
+) -> np.ndarray:
     """Compute per-pixel occlusion [0,1] at frame t.
 
-    Given `fwd_prev` (flow t-1 → t) and `bwd_cur` (flow t → t-1), a pixel p
-    at frame t is consistent iff bwd_cur[p] ≈ -fwd_prev[p - bwd_cur[p]]. We
-    return 1 where the round-trip residual exceeds `threshold_px`, 0 elsewhere
-    (with a soft transition around the threshold).
+    Given `fwd_prev` (flow t-1 -> t) and `bwd_cur` (flow t -> t-1), a pixel p
+    at frame t is consistent iff bwd_cur[p] ~ -fwd_prev[p + bwd_cur[p]]. We
+    return 0 where the round trip closes and ramp to 1 at the tolerance
+    (absolute: `threshold_px`; relative: see shared/optical_flow/consistency).
     """
     import torch
 
@@ -146,22 +177,21 @@ def _fb_occlusion(fwd_prev: np.ndarray, bwd_cur: np.ndarray, threshold_px: float
     _, h, w = fwd_prev.shape
     fp = torch.from_numpy(fwd_prev.astype(np.float32, copy=False))[None]
     bc = torch.from_numpy(bwd_cur.astype(np.float32, copy=False))[None]
-    y_coords = torch.arange(h, dtype=torch.float32)
-    x_coords = torch.arange(w, dtype=torch.float32)
-    yy, xx = torch.meshgrid(y_coords, x_coords, indexing="ij")
-    # Sample fwd_prev at the predicted source location (p + bwd_cur[p]).
-    src_x = xx + bc[0, 0]
-    src_y = yy + bc[0, 1]
-    grid = torch.stack([src_x / max(w - 1, 1) * 2 - 1, src_y / max(h - 1, 1) * 2 - 1], dim=-1)[None]
-    fwd_at_src = torch.nn.functional.grid_sample(
-        fp, grid, mode="bilinear", padding_mode="border", align_corners=True
+    scale = 1.0
+    if inference_resolution:
+        scale = max(max(h, w) / float(inference_resolution), 1e-6)
+    # The round trip starts at frame t: bwd_cur first, then fwd_prev sampled
+    # where it lands.
+    occlusion = fb_occlusion_ramp(
+        bc,
+        fp,
+        mode=mode,
+        threshold_px=threshold_px,
+        alpha1=alpha1,
+        alpha2_px=alpha2_px,
+        scale=scale,
     )
-    # Consistent iff bc[t][p] + fp[t-1][p + bc[t][p]] ≈ 0.
-    residual = bc + fwd_at_src
-    err = torch.sqrt(residual[0, 0] ** 2 + residual[0, 1] ** 2)
-    # Soft: 0 at err=0, → 1 at err=threshold (and beyond).
-    occlusion = torch.clamp(err / max(threshold_px, 1e-6), 0.0, 1.0)
-    return occlusion.numpy().astype(np.float32, copy=False)
+    return occlusion[0].numpy().astype(np.float32, copy=False)
 
 
 _NORMAL_TRIPLET = (CH_N_X, CH_N_Y, CH_N_Z)

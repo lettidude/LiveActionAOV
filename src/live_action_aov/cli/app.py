@@ -27,6 +27,7 @@ from rich.console import Console
 from rich.table import Table
 
 import live_action_aov
+from live_action_aov.cli.models_cmd import models_app
 from live_action_aov.core.cancel import CancelledError, CancelToken
 from live_action_aov.core.job import Job, PassConfig, Shot
 from live_action_aov.core.output_layout import next_version_dir, plate_sibling_dir
@@ -44,6 +45,8 @@ app = typer.Typer(
 
 plugins_app = typer.Typer(help="Plugin discovery commands.")
 app.add_typer(plugins_app, name="plugins")
+
+app.add_typer(models_app, name="models")
 
 console = Console()
 
@@ -160,6 +163,12 @@ def _warn_uncovered_passes(covered: list[str]) -> None:
         )
 
 
+def _restricted_licence(cls: type) -> bool:
+    """Non-commercial or GPL: never fetched by `prefetch --all` without an explicit yes."""
+    lic: License = cls.declared_license()  # type: ignore[attr-defined]
+    return (not lic.commercial_use) or lic.spdx.upper().startswith(("GPL", "AGPL", "LGPL"))
+
+
 @app.command("prefetch")
 def prefetch(
     passes: Annotated[
@@ -173,7 +182,19 @@ def prefetch(
     ] = None,
     all_passes: Annotated[
         bool,
-        typer.Option("--all", help="Prefetch every registered pass (incl. heavy backends)."),
+        typer.Option(
+            "--all",
+            help="Prefetch every registered pass (incl. heavy backends), except the "
+            "non-commercial and GPL ones unless --include-restricted.",
+        ),
+    ] = False,
+    include_restricted: Annotated[
+        bool,
+        typer.Option(
+            "--include-restricted",
+            help="With --all: also fetch the non-commercial and GPL passes (their "
+            "licences are printed first).",
+        ),
     ] = False,
 ) -> None:
     """Download all model weights into the local cache ('dummy preload').
@@ -193,6 +214,21 @@ def prefetch(
         names = [
             n for n in registry.list_passes() if not getattr(registry.get_pass(n), "stub", False)
         ]
+        restricted = [n for n in names if _restricted_licence(registry.get_pass(n))]
+        if restricted and not include_restricted:
+            names = [n for n in names if n not in restricted]
+            console.print(
+                "[yellow]Not fetched (non-commercial or GPL licence):[/yellow] "
+                f"{', '.join(restricted)}.\nRead their licences with `liveaov models list`, "
+                "then fetch them with `liveaov models download <id> --accept-licence <id>` "
+                "or `liveaov prefetch --all --include-restricted`."
+            )
+        elif restricted:
+            for n in restricted:
+                lic = registry.get_pass(n).declared_license()
+                console.print(
+                    f"[yellow]{n}[/yellow]: {lic.spdx} - {lic.notes or 'see its licence'}"
+                )
     elif passes:
         names = [p.strip() for p in passes.split(",") if p.strip()]
     else:
@@ -323,8 +359,9 @@ def run_shot(
         str,
         typer.Option(
             "--refiner",
-            help="Refiner for the semantic `matte` pass. `rvm_refiner` (MIT, "
-            "commercial-safe default) or `matanyone2` (NTU-S-Lab-1.0, NC).",
+            help="Refiner for the semantic `matte` pass. `rvm_refiner` (GPL-3.0: "
+            "its mattes can be delivered; default) or `matanyone2` "
+            "(NTU-S-Lab-1.0, NC).",
         ),
     ] = "rvm_refiner",
     allow_noncommercial: Annotated[
@@ -421,8 +458,21 @@ def run_shot(
             "pass; reads the written EXRs again. The EXRs do not change.",
         ),
     ] = False,
+    flow_confidence: Annotated[
+        str,
+        typer.Option(
+            "--flow-confidence",
+            help="Flow confidence test: `absolute` (default) = fixed pixel tolerance; "
+            "`relative` = tolerance grows with the motion, pixels moving out of frame "
+            "are marked unreliable. Also used by the temporal smoothing.",
+        ),
+    ] = "absolute",
 ) -> None:
     """Run passes on the EXR sequence in `folder` and write sidecar EXRs."""
+    fb_mode = flow_confidence.strip().lower()
+    if fb_mode not in ("absolute", "relative"):
+        console.print("[red]--flow-confidence wants `absolute` or `relative`.[/red]")
+        raise typer.Exit(code=2)
     raw_names = [p.strip() for p in passes.split(",") if p.strip()]
     pass_names = _resolve_semantic_passes(
         raw_names,
@@ -515,13 +565,15 @@ def run_shot(
         console.print(f"[red]{e}[/red]")
         raise typer.Exit(code=2) from None
     moge3 = _moge3_outputs(raw_names, depth_backend=depth_backend, normals_backend=normals_backend)
-    job = Job(
-        shot=shot,
-        passes=[
-            PassConfig(name=n, params=moge3) if n == "moge3" else PassConfig(name=n)
-            for n in pass_names
-        ],
-    )
+
+    def _pass_config(n: str) -> PassConfig:
+        if n == "moge3":
+            return PassConfig(name=n, params=moge3)
+        if n in _FLOW_PASSES and fb_mode != "absolute":
+            return PassConfig(name=n, params={"fb_mode": fb_mode})
+        return PassConfig(name=n)
+
+    job = Job(shot=shot, passes=[_pass_config(n) for n in pass_names])
     if stabilise:
         try:
             stab = _parse_stabilise(
@@ -838,6 +890,9 @@ def _parse_stabilise(
     ):
         raise ValueError("--stabilise needs a motion pass: add `flow` to --passes.")
     return out
+
+
+_FLOW_PASSES = ("flow", "flow_megaflow")
 
 
 def _resolve_semantic_passes(

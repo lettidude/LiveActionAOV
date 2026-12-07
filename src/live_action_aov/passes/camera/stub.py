@@ -30,7 +30,7 @@ from live_action_aov.core.pass_base import (
 class CameraPassStub(UtilityPass):
     name = "camera_stub"
     version = "0.0.0"
-    license = License(spdx="MIT", commercial_use=True, notes="Stub only; no inference.")
+    license = License(spdx="BUSL-1.1", commercial_use=True, notes="Stub only; no inference.")
     pass_type = PassType.CAMERA
     temporal_mode = TemporalMode.VIDEO_CLIP
     produces_channels: list = []
