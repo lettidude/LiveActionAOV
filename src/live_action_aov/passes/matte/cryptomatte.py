@@ -46,7 +46,7 @@ class CryptomattePass(UtilityPass):
     name = "cryptomatte"
     version = "0.1.0"
     license = License(
-        spdx="MIT",
+        spdx="BUSL-1.1",
         commercial_use=True,
         commercial_tool_resale=True,
         notes=(

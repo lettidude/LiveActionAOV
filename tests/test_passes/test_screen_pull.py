@@ -72,7 +72,7 @@ def test_standalone_contract() -> None:
     """No SAM dependency — the keyer must be runnable on its own."""
     assert ScreenPullPass.requires_artifacts == []
     lic = ScreenPullPass.declared_license()
-    assert lic.commercial_use is True and lic.spdx == "MIT"
+    assert lic.commercial_use is True and lic.spdx == "BUSL-1.1"
 
 
 # --- Regression: the 2026-08-12 field failure --------------------------

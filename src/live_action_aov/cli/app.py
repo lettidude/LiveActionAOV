@@ -27,6 +27,7 @@ from rich.console import Console
 from rich.table import Table
 
 import live_action_aov
+from live_action_aov.cli.models_cmd import models_app
 from live_action_aov.core.cancel import CancelledError, CancelToken
 from live_action_aov.core.job import Job, PassConfig, Shot
 from live_action_aov.core.output_layout import next_version_dir, plate_sibling_dir
@@ -44,6 +45,8 @@ app = typer.Typer(
 
 plugins_app = typer.Typer(help="Plugin discovery commands.")
 app.add_typer(plugins_app, name="plugins")
+
+app.add_typer(models_app, name="models")
 
 console = Console()
 
@@ -160,6 +163,12 @@ def _warn_uncovered_passes(covered: list[str]) -> None:
         )
 
 
+def _restricted_licence(cls: type) -> bool:
+    """Non-commercial or GPL: never fetched by `prefetch --all` without an explicit yes."""
+    lic: License = cls.declared_license()  # type: ignore[attr-defined]
+    return (not lic.commercial_use) or lic.spdx.upper().startswith(("GPL", "AGPL", "LGPL"))
+
+
 @app.command("prefetch")
 def prefetch(
     passes: Annotated[
@@ -173,7 +182,19 @@ def prefetch(
     ] = None,
     all_passes: Annotated[
         bool,
-        typer.Option("--all", help="Prefetch every registered pass (incl. heavy backends)."),
+        typer.Option(
+            "--all",
+            help="Prefetch every registered pass (incl. heavy backends), except the "
+            "non-commercial and GPL ones unless --include-restricted.",
+        ),
+    ] = False,
+    include_restricted: Annotated[
+        bool,
+        typer.Option(
+            "--include-restricted",
+            help="With --all: also fetch the non-commercial and GPL passes (their "
+            "licences are printed first).",
+        ),
     ] = False,
 ) -> None:
     """Download all model weights into the local cache ('dummy preload').
@@ -193,6 +214,21 @@ def prefetch(
         names = [
             n for n in registry.list_passes() if not getattr(registry.get_pass(n), "stub", False)
         ]
+        restricted = [n for n in names if _restricted_licence(registry.get_pass(n))]
+        if restricted and not include_restricted:
+            names = [n for n in names if n not in restricted]
+            console.print(
+                "[yellow]Not fetched (non-commercial or GPL licence):[/yellow] "
+                f"{', '.join(restricted)}.\nRead their licences with `liveaov models list`, "
+                "then fetch them with `liveaov models download <id> --accept-licence <id>` "
+                "or `liveaov prefetch --all --include-restricted`."
+            )
+        elif restricted:
+            for n in restricted:
+                lic = registry.get_pass(n).declared_license()
+                console.print(
+                    f"[yellow]{n}[/yellow]: {lic.spdx} - {lic.notes or 'see its licence'}"
+                )
     elif passes:
         names = [p.strip() for p in passes.split(",") if p.strip()]
     else:
@@ -298,10 +334,11 @@ def run_shot(
         str,
         typer.Option(
             "--depth-backend",
-            help="Backend for the semantic `depth` pass. "
-            "Default: depth_anything_v2 (Apache-2.0, commercial OK).",
+            help="Backend for the semantic `depth` pass. Default: video_depth_steady "
+            "(metres that hold still over the shot; Apache-2.0 / MIT, commercial OK). "
+            "The previous default is `depth_anything_v2`; `moge3` is sharp per frame.",
         ),
-    ] = "depth_anything_v2",
+    ] = "video_depth_steady",
     normals_backend: Annotated[
         str,
         typer.Option(
@@ -322,8 +359,9 @@ def run_shot(
         str,
         typer.Option(
             "--refiner",
-            help="Refiner for the semantic `matte` pass. `rvm_refiner` (MIT, "
-            "commercial-safe default) or `matanyone2` (NTU-S-Lab-1.0, NC).",
+            help="Refiner for the semantic `matte` pass. `rvm_refiner` (GPL-3.0: "
+            "its mattes can be delivered; default) or `matanyone2` "
+            "(NTU-S-Lab-1.0, NC).",
         ),
     ] = "rvm_refiner",
     allow_noncommercial: Annotated[
@@ -401,6 +439,24 @@ def run_shot(
             "that many frames; `off` = always one go.",
         ),
     ] = "auto",
+    stability_qc: Annotated[
+        bool,
+        typer.Option(
+            "--stability-qc",
+            help="Add a stability block to the run report: how much the delivered depth "
+            "moves from frame to frame on static pixels and on depth edges. Needs the flow "
+            "pass; reads the written EXRs again. The EXRs do not change.",
+        ),
+    ] = False,
+    flow_confidence: Annotated[
+        str,
+        typer.Option(
+            "--flow-confidence",
+            help="Flow confidence test: `absolute` (default) = fixed pixel tolerance; "
+            "`relative` = tolerance grows with the motion, pixels moving out of frame "
+            "are marked unreliable. Also used by the temporal smoothing.",
+        ),
+    ] = "absolute",
     crowd: Annotated[
         bool,
         typer.Option(
@@ -412,6 +468,10 @@ def run_shot(
     ] = False,
 ) -> None:
     """Run passes on the EXR sequence in `folder` and write sidecar EXRs."""
+    fb_mode = flow_confidence.strip().lower()
+    if fb_mode not in ("absolute", "relative"):
+        console.print("[red]--flow-confidence wants `absolute` or `relative`.[/red]")
+        raise typer.Exit(code=2)
     raw_names = [p.strip() for p in passes.split(",") if p.strip()]
     pass_names = _resolve_semantic_passes(
         raw_names,
@@ -486,6 +546,7 @@ def run_shot(
             folder=folder,
             proxy_long_edge=proxy_long_edge,
             window_frames=window,
+            stability_qc=stability_qc,
             apply_display_transform=display_transform,
             colorspace=colorspace or "auto",
             sequence_pattern=pattern,
@@ -503,10 +564,10 @@ def run_shot(
         console.print(f"[red]{e}[/red]")
         raise typer.Exit(code=2) from None
     moge3 = _moge3_outputs(raw_names, depth_backend=depth_backend, normals_backend=normals_backend)
-    per_pass: dict[str, dict[str, Any]] = {"moge3": dict(moge3)}
+    crowd_params: dict[str, Any] = {}
     if crowd:
         if "sam3_matte" in pass_names:
-            per_pass["sam3_matte"] = {"sam31_tiles": "on"}
+            crowd_params = {"sam31_tiles": "on"}
             console.print(
                 "[yellow]Crowd mode is on:[/yellow] expect a much longer matte run and a full "
                 "32 GB card (SAM 3.1 tracks every zoomed tile of the frame).",
@@ -514,13 +575,17 @@ def run_shot(
             )
         else:
             console.print("[yellow]--crowd ignored:[/yellow] no sam3_matte pass in this run.")
-    job = Job(
-        shot=shot,
-        passes=[
-            PassConfig(name=n, params=per_pass[n]) if n in per_pass else PassConfig(name=n)
-            for n in pass_names
-        ],
-    )
+
+    def _pass_config(n: str) -> PassConfig:
+        if n == "moge3":
+            return PassConfig(name=n, params=moge3)
+        if n in _FLOW_PASSES and fb_mode != "absolute":
+            return PassConfig(name=n, params={"fb_mode": fb_mode})
+        if n == "sam3_matte" and crowd_params:
+            return PassConfig(name=n, params=dict(crowd_params))
+        return PassConfig(name=n)
+
+    job = Job(shot=shot, passes=[_pass_config(n) for n in pass_names])
 
     console.print(
         f"[cyan]Running[/cyan] {shot.name} frames {frame_range[0]}..{frame_range[1]} "
@@ -777,6 +842,9 @@ _SEMANTIC_ALIASES: dict[str, str] = {
     # (detector provides, refiner requires sam3_hard_masks + sam3_instances).
     "matte": "matte_detector+refiner",
 }
+
+
+_FLOW_PASSES = ("flow", "flow_megaflow")
 
 
 def _resolve_semantic_passes(
