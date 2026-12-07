@@ -86,6 +86,16 @@ def get_log_dir() -> Path:
     return path
 
 
+def _licence_kind() -> str:
+    """Licence kind for the run-log header (free / commercial / unknown)."""
+    try:
+        from live_action_aov.licence import licence_status
+
+        return licence_status().kind
+    except Exception:
+        return "unknown"
+
+
 def _slugify(name: str) -> str:
     """Turn a shot name into something safe for a filename on every OS."""
     slug = re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("_")
@@ -178,7 +188,8 @@ class RunLoggingSession:
             f"  timestamp  : {self._timestamp}\n"
             f"  sidecar_dir: {sidecar_dir}\n"
             f"  python     : {sys.version.split()[0]}\n"
-            f"  platform   : {sys.platform}"
+            f"  platform   : {sys.platform}\n"
+            f"  licence    : {_licence_kind()}"
         )
         logging.getLogger("live_action_aov").info(header)
         return self.paths

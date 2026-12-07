@@ -56,6 +56,13 @@ from live_action_aov.io.channels import (
     CH_MOTION_X,
     CH_MOTION_Y,
 )
+from live_action_aov.shared.optical_flow.consistency import (
+    DEFAULT_FB_ALPHA1,
+    DEFAULT_FB_ALPHA2_PX,
+    check_fb_mode,
+    fb_confidence,
+    inference_scale,
+)
 
 
 class RAFTPass(UtilityPass):
@@ -99,7 +106,14 @@ class RAFTPass(UtilityPass):
     DEFAULT_PARAMS: dict[str, Any] = {
         "backend": "raft_large",  # "raft_large" | "raft_small"
         "precision": "fp32",  # "fp32" | "fp16" (fp16 only if cuda)
+        # Flow confidence (forward-backward check): "absolute" = fixed
+        # tolerance `fb_threshold_px` in plate px; "relative" = tolerance grows
+        # with the motion (`fb_alpha1`, `fb_alpha2_px` at inference size) and
+        # pixels moving out of frame get confidence 0.
+        "fb_mode": "absolute",
         "fb_threshold_px": 1.0,
+        "fb_alpha1": DEFAULT_FB_ALPHA1,
+        "fb_alpha2_px": DEFAULT_FB_ALPHA2_PX,
         "inference_resolution": 520,  # target max-side in px (multiple of 8)
         "num_flow_updates": 12,  # RAFT iters; raft_large default
     }
@@ -108,6 +122,7 @@ class RAFTPass(UtilityPass):
         super().__init__(params)
         for k, v in self.DEFAULT_PARAMS.items():
             self.params.setdefault(k, v)
+        self.params["fb_mode"] = check_fb_mode(self.params["fb_mode"])
         self._model: Any = None
         self._transforms: Any = None
         self._device: Any = None
@@ -230,7 +245,13 @@ class RAFTPass(UtilityPass):
             tensor["fwd"], tensor["bwd"], tensor["plate_shape"], tensor["inf_shape"]
         )
         conf = _fb_consistency(
-            fwd_plate, bwd_plate, threshold_px=float(self.params["fb_threshold_px"])
+            fwd_plate,
+            bwd_plate,
+            threshold_px=float(self.params["fb_threshold_px"]),
+            mode=self.params["fb_mode"],
+            alpha1=float(self.params["fb_alpha1"]),
+            alpha2_px=float(self.params["fb_alpha2_px"]),
+            scale=inference_scale(tensor["plate_shape"], tensor["inf_shape"]),
         )
         fwd_np = fwd_plate[0].cpu().numpy().astype(np.float32)
         bwd_np = bwd_plate[0].cpu().numpy().astype(np.float32)
@@ -396,31 +417,30 @@ def _upscale_flow_to_plate(
     return fwd_up, bwd_up
 
 
-def _fb_consistency(fwd: Any, bwd: Any, threshold_px: float) -> Any:
-    """Forward-backward consistency → [0,1] confidence.
+def _fb_consistency(
+    fwd: Any,
+    bwd: Any,
+    threshold_px: float,
+    mode: str = "absolute",
+    alpha1: float = DEFAULT_FB_ALPHA1,
+    alpha2_px: float = DEFAULT_FB_ALPHA2_PX,
+    scale: float = 1.0,
+) -> Any:
+    """Forward-backward consistency -> [0,1] confidence.
 
     For pixel p: warped = p + fwd[p]; sample bwd at warped; err = fwd[p] +
-    bwd[warped]. confidence = exp(-|err|^2 / threshold^2).
+    bwd[warped]. absolute: confidence = exp(-|err|^2 / threshold^2);
+    relative: see `shared.optical_flow.consistency`.
     """
-    import torch
-
-    b, _, h, w = fwd.shape
-    y_coords = torch.arange(h, dtype=fwd.dtype, device=fwd.device)
-    x_coords = torch.arange(w, dtype=fwd.dtype, device=fwd.device)
-    yy, xx = torch.meshgrid(y_coords, x_coords, indexing="ij")
-    warped_x = xx + fwd[:, 0]
-    warped_y = yy + fwd[:, 1]
-    grid = torch.stack(
-        [warped_x / max(w - 1, 1) * 2 - 1, warped_y / max(h - 1, 1) * 2 - 1],
-        dim=-1,
-    )  # (B, H, W, 2)
-    bwd_sampled = torch.nn.functional.grid_sample(
-        bwd, grid, mode="bilinear", padding_mode="border", align_corners=True
+    return fb_confidence(
+        fwd,
+        bwd,
+        mode=mode,
+        threshold_px=threshold_px,
+        alpha1=alpha1,
+        alpha2_px=alpha2_px,
+        scale=scale,
     )
-    err = fwd + bwd_sampled
-    err_mag = torch.sqrt(err[:, 0] ** 2 + err[:, 1] ** 2)
-    conf = torch.exp(-(err_mag**2) / (threshold_px**2 + 1e-6))
-    return conf
 
 
 __all__ = ["RAFTPass"]
