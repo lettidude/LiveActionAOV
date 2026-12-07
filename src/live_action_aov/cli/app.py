@@ -20,7 +20,7 @@ import os
 import re
 import signal
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 from rich.console import Console
@@ -457,6 +457,15 @@ def run_shot(
             "are marked unreliable. Also used by the temporal smoothing.",
         ),
     ] = "absolute",
+    crowd: Annotated[
+        bool,
+        typer.Option(
+            "--crowd",
+            help="Crowd mode for the matte pass (SAM 3.1): the zoomed tiles of the frame are "
+            "tracked too, one ID per person in a dense crowd of small people. Much longer "
+            "matte run and a big GPU (32 GB class); for crowd shots only.",
+        ),
+    ] = False,
 ) -> None:
     """Run passes on the EXR sequence in `folder` and write sidecar EXRs."""
     fb_mode = flow_confidence.strip().lower()
@@ -555,12 +564,25 @@ def run_shot(
         console.print(f"[red]{e}[/red]")
         raise typer.Exit(code=2) from None
     moge3 = _moge3_outputs(raw_names, depth_backend=depth_backend, normals_backend=normals_backend)
+    crowd_params: dict[str, Any] = {}
+    if crowd:
+        if "sam3_matte" in pass_names:
+            crowd_params = {"sam31_tiles": "on"}
+            console.print(
+                "[yellow]Crowd mode is on:[/yellow] expect a much longer matte run and a full "
+                "32 GB card (SAM 3.1 tracks every zoomed tile of the frame).",
+                highlight=False,
+            )
+        else:
+            console.print("[yellow]--crowd ignored:[/yellow] no sam3_matte pass in this run.")
 
     def _pass_config(n: str) -> PassConfig:
         if n == "moge3":
             return PassConfig(name=n, params=moge3)
         if n in _FLOW_PASSES and fb_mode != "absolute":
             return PassConfig(name=n, params={"fb_mode": fb_mode})
+        if n == "sam3_matte" and crowd_params:
+            return PassConfig(name=n, params=dict(crowd_params))
         return PassConfig(name=n)
 
     job = Job(shot=shot, passes=[_pass_config(n) for n in pass_names])
