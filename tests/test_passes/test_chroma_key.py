@@ -112,7 +112,7 @@ def test_emits_standard_refiner_channels() -> None:
 
 def test_license_is_unencumbered() -> None:
     lic = ChromaKeyPass.declared_license()
-    assert lic.commercial_use is True and lic.spdx == "MIT"
+    assert lic.commercial_use is True and lic.spdx == "BUSL-1.1"
 
 
 def test_desaturated_screen_still_keys_to_zero() -> None:

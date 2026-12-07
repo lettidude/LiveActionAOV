@@ -1,5 +1,8 @@
 # Utility Passes Tool — Architecture & Design Notes
 
+> **Historical design document**, written before the first release. LiveActionAOV is now under the
+> Business Source License 1.1: see [LICENSE](../../LICENSE) and [COMMERCIAL.md](../../COMMERCIAL.md).
+
 *A scene-understanding preprocessor for VFX plates. Reads image sequences (primarily EXR), runs AI-driven per-pass inference, writes sidecar EXRs with Nuke/CG AOV channel conventions. Future-extensible toward 4D Gaussian Splatting reconstruction.*
 
 **Status**: design-locked, pre-implementation. Target repo: public GitHub release, Titan workstation dev target, eventual farm execution.
