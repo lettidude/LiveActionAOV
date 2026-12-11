@@ -7,6 +7,10 @@ uses [semantic versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **LTX alpha: decode a call in one piece** (`decode_temporal_size: 0` on the LTX alpha pass; default
+  unchanged). Long whole-frame calls were decoded in temporal pieces blended together, which could
+  leave a few soft, doubled-looking frames in the middle of a shot. With `0` each call is decoded in
+  one piece. Short calls decode as before; the run report notes the setting when it is not the default.
 - **Models window and `liveaov models`.** Every model file the passes use is now listed with its
   size, licence, whether it is in the default (commercial-safe) set, and whether it is on this
   machine (menu *Models > Models...*, or `liveaov models list`). *Verify* (`liveaov models verify`)

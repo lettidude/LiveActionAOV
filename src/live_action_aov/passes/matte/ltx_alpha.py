@@ -131,6 +131,8 @@ _PRECISION_TOKENS = (
 )
 
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "0.0.0.0"}
+#: VAE decode frames per temporal tile before `decode_temporal_size` existed.
+DECODE_TEMPORAL_SIZE = 64
 
 
 class LTXAlphaRefinerPass(RVMRefinerPass):
@@ -202,6 +204,11 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
         "seam_px": 2.0,  # feather of the seam between two objects (working-res px)
         # Folder for the raw LTX results (one .npy per call); "" = no cache.
         "cache_dir": "",
+        # VAE decode, frames per temporal tile. A call longer than this is
+        # decoded in pieces that are blended together, which can soften the
+        # frames where they meet. 0 = auto: the whole call in one piece
+        # (calls of up to 64 frames decode exactly as with 64).
+        "decode_temporal_size": 64,
     }
 
     def __init__(self, params: dict[str, Any] | None = None) -> None:
@@ -647,6 +654,9 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
         """Run report: LTX or its ViTMatte fallback, and the objects LTX did
         not see as foreground."""
         out: dict[str, Any] = {"extra": {"mode": str(self.params.get("mode", "whole_frame"))}}
+        dts = int(self.params.get("decode_temporal_size", DECODE_TEMPORAL_SIZE))
+        if dts != DECODE_TEMPORAL_SIZE:
+            out["extra"]["decode_temporal_size"] = "auto" if dts <= 0 else dts
         if self._comfy_ok is None:
             return out  # nothing was refined (no object to matte)
         if not self._comfy_ok:
@@ -802,7 +812,9 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
                     "vae": ["3", 0],
                     "tile_size": 512,
                     "overlap": 64,
-                    "temporal_size": 64,
+                    "temporal_size": decode_temporal_size(
+                        nf, int(p.get("decode_temporal_size", DECODE_TEMPORAL_SIZE))
+                    ),
                     "temporal_overlap": 8,
                 },
             },
@@ -1080,22 +1092,32 @@ def ltx_cache_key(
     sent, the working size, the seed and the model files used."""
     h = hashlib.sha1()
     keep = ("seed", "unet", "lora", "video_vae", "audio_vae", "text_encoder")
-    h.update(
-        json.dumps(
-            {
-                "ww": ww,
-                "wh": wh,
-                "nf": nf,
-                "params": {k: str(params.get(k, "")) for k in keep},
-                "models": {k: list(v) for k, v in sorted(models.items())},
-                "sigmas": _SIGMAS,
-            },
-            sort_keys=True,
-        ).encode()
-    )
+    key: dict[str, Any] = {
+        "ww": ww,
+        "wh": wh,
+        "nf": nf,
+        "params": {k: str(params.get(k, "")) for k in keep},
+        "models": {k: list(v) for k, v in sorted(models.items())},
+        "sigmas": _SIGMAS,
+    }
+    dts = decode_temporal_size(nf, int(params.get("decode_temporal_size", DECODE_TEMPORAL_SIZE)))
+    if dts != DECODE_TEMPORAL_SIZE:
+        # Only a decode that differs from the old fixed one changes the key:
+        # caches written before this setting existed stay valid.
+        key["decode_t"] = dts
+    h.update(json.dumps(key, sort_keys=True).encode())
     for f in sorted(folder.glob("*.png")):
         h.update(f.read_bytes())
     return h.hexdigest()[:20]
+
+
+def decode_temporal_size(nf: int, size: int) -> int:
+    """`temporal_size` of the VAE decode for an `nf`-frame call: `size`, or
+    with `size` <= 0 the whole call in one temporal tile (`nf` rounded up to
+    a multiple of 8, never below the old fixed 64)."""
+    if size > 0:
+        return int(size)
+    return max(DECODE_TEMPORAL_SIZE, 8 * ((max(nf, 1) + 7) // 8))
 
 
 def chunk_spans(n: int, chunk: int, overlap: int) -> list[tuple[int, int]]:
