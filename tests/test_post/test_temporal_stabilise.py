@@ -268,3 +268,12 @@ def test_median_mean_follows_motion_and_needs_plate_flag() -> None:
     assert TemporalStabiliser({"applied_to": ["matte.a"], "mode": "median_mean"}).needs_plate
     assert not TemporalStabiliser({"applied_to": ["matte.a"], "mode": "median"}).needs_plate
     assert not TemporalStabiliser({"mode": "median_mean"}).needs_plate  # off
+
+
+def test_refiners_stabilise_their_soft_masks_too() -> None:
+    from live_action_aov.core.registry import get_registry
+
+    cls = get_registry().get_pass("birefnet_refiner")
+    assert "mask.*" not in cls.stabilisable_for({})
+    chans = cls.stabilisable_for({"refine_all_masks": True})
+    assert "mask.*" in chans and "matte.a" in chans

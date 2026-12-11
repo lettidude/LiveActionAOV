@@ -15,6 +15,11 @@ uses [semantic versioning](https://semver.org/).
   `run-shot --stabilise PASS[=MODE[:WINDOW]]` (e.g. `--stabilise normals=blend:5`), pass params
   `stabilise` / `stabilise_window`. Needs the Motion pass in the run. Off by default: runs without
   it are unchanged. Not in the app yet.
+- **Steadier mattes over time (opt-in): `median_mean`.** A mode made for mattes: a median over the
+  window first (one-frame holes come back solid, one-frame blobs go away), then a soft average that
+  calms the edge shimmer. Neighbours are only used where the motion and the plate itself agree, and
+  a thin, fast part seen clearly in one frame is kept (`stabilise_thin_guard`, on by default). CLI
+  `--stabilise matte=median_mean`. Off by default.
 - **Models window and `liveaov models`.** Every model file the passes use is now listed with its
   size, licence, whether it is in the default (commercial-safe) set, and whether it is on this
   machine (menu *Models > Models...*, or `liveaov models list`). *Verify* (`liveaov models verify`)
