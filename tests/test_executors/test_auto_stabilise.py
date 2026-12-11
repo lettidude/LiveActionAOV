@@ -160,6 +160,7 @@ def test_explicit_off_values_mean_off() -> None:
         assert _stabilise_mode(v) is None
     assert _stabilise_mode(True) == "median"
     assert _stabilise_mode("blend") == "blend"
+    assert _stabilise_mode("median_mean") == "median_mean"
     with pytest.raises(ValueError):
         _stabilise_mode("max")
 
@@ -175,3 +176,11 @@ def test_cli_rejects_bad_specs(test_plate_1080p: Path, tmp_path: Path) -> None:
     assert code("--passes", f"{FLOW},{DEPTH}", "--stabilise", f"{DEPTH}=mean:4") == 2
     assert code("--passes", f"{FLOW},{DEPTH}", "--stabilise", "nope") == 2
     assert code("--passes", DEPTH, "--stabilise", DEPTH) == 2  # no motion pass
+
+
+@pytest.mark.skipif(not HAS_OIIO, reason="OpenImageIO not installed")
+def test_median_mean_runs_through_the_executor(test_plate_1080p: Path, tmp_path: Path) -> None:
+    base = _run(test_plate_1080p, tmp_path / "a")
+    on = _run(test_plate_1080p, tmp_path / "b", "--stabilise", f"{DEPTH}=median_mean:5")
+    assert on[0][1]["liveaov/smooth/temporal_stabilise::" + DEPTH + "/mode"] == "median_mean"
+    assert any(not np.array_equal(x[0], y[0]) for x, y in zip(base, on, strict=True))

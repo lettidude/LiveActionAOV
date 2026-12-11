@@ -444,7 +444,8 @@ def run_shot(
         typer.Option(
             "--stabilise",
             help="Steady a pass over time with the motion pass: `PASS[=MODE[:WINDOW]]`, "
-            "repeatable. MODE median (default), mean or blend; WINDOW 3, 5 (default) "
+            "repeatable. MODE median (default), mean, blend or median_mean (for mattes: "
+            "a median, then a mean); WINDOW 3, 5 (default) "
             "or 7 frames. PASS is a pass of this run or depth / normals / matte. "
             "Needs a motion pass (`flow`) in --passes. Off by default.",
         ),
@@ -863,8 +864,8 @@ def _parse_stabilise(
         name, _, rest = spec.strip().partition("=")
         mode, _, win = rest.partition(":")
         mode = (mode or "median").strip().lower()
-        if mode not in {"median", "mean", "blend"}:
-            raise ValueError(f"--stabilise {spec}: MODE is median, mean or blend.")
+        if mode not in {"median", "mean", "blend", "median_mean"}:
+            raise ValueError(f"--stabilise {spec}: MODE is median, mean, blend or median_mean.")
         try:
             window = int(win) if win else 5
         except ValueError:

@@ -164,3 +164,107 @@ def test_glob_never_touches_confidence_channels() -> None:
     out = _run(per_frame, _cache(frames), applied_to=["*"], window=5, mode="median")
     assert np.allclose(out[4]["Z"], 4.0, atol=1e-4)
     assert np.array_equal(out[4]["depth.confidence"], per_frame[4]["depth.confidence"])
+
+
+# ---------------------------------------------------------------- median_mean
+
+
+class _Plate:
+    """Fake plate reader: read_frame(f) -> ((H, W, 3) float, {})."""
+
+    def __init__(self, lum: dict[int, np.ndarray]) -> None:
+        self.lum = lum
+
+    def read_frame(self, f: int):
+        return np.repeat(self.lum[f][..., None], 3, axis=-1).astype(np.float32), {}
+
+
+def test_median_mean_fills_a_one_frame_hole_solid() -> None:
+    frames = list(range(1, 10))
+    per_frame = {f: {"matte.a": np.ones((H, W), np.float32)} for f in frames}
+    per_frame[5]["matte.a"] = per_frame[5]["matte.a"].copy()
+    per_frame[5]["matte.a"][4:8, 5:9] = 0.0  # one-frame hole
+    out = _run(per_frame, _cache(frames), applied_to=["matte.*"], mode="median_mean")
+    # Solid, not a grey ghost (a mean alone would leave ~0.6 here).
+    assert np.allclose(out[5]["matte.a"], 1.0, atol=1e-5)
+
+
+def test_median_mean_removes_a_one_frame_blob() -> None:
+    frames = list(range(1, 10))
+    per_frame = {f: {"matte.a": np.zeros((H, W), np.float32)} for f in frames}
+    per_frame[5]["matte.a"] = per_frame[5]["matte.a"].copy()
+    per_frame[5]["matte.a"][2:5, 2:5] = 1.0
+    out = _run(per_frame, _cache(frames), applied_to=["matte.a"], mode="median_mean")
+    assert out[5]["matte.a"].max() < 1e-5
+
+
+def test_median_mean_photometric_check_keeps_the_frame_where_the_plate_changes() -> None:
+    frames = list(range(1, 10))
+    lum = {f: np.full((H, W), 0.2, np.float32) for f in frames}
+    lum[5] = lum[5].copy()
+    lum[5][4:8, 5:9] = 0.9  # something really there in frame 5 only
+    per_frame = {f: {"matte.a": np.zeros((H, W), np.float32)} for f in frames}
+    per_frame[5]["matte.a"] = per_frame[5]["matte.a"].copy()
+    per_frame[5]["matte.a"][4:8, 5:9] = 0.6  # soft: the guard does not apply
+    plate = _Plate(lum)
+    p = {"device": "cpu", "applied_to": ["matte.a"], "mode": "median_mean"}
+    out = TemporalStabiliser(p).apply(per_frame, _cache(frames), "s", plate_reader=plate)
+    assert np.allclose(out[5]["matte.a"][5:7, 6:8], 0.6, atol=1e-5)
+    # Without the plate, the neighbours outvote it.
+    out2 = TemporalStabiliser(p).apply(per_frame, _cache(frames), "s")
+    assert out2[5]["matte.a"][5:7, 6:8].max() < 1e-5
+
+
+def _thin_part_case():
+    """A thin bar seen clearly in frame 5 only. The plate shows it from frame 5
+    on, so the past side is refused by the photometric check while the future
+    side is accepted (the matte simply lost it there)."""
+    frames = list(range(1, 10))
+    lum = {f: np.full((H, W), 0.2, np.float32) for f in frames}
+    per_frame = {f: {"matte.a": np.zeros((H, W), np.float32)} for f in frames}
+    for f in frames:
+        if f >= 5:
+            lum[f] = lum[f].copy()
+            lum[f][2:10, 7:9] = 0.9
+    per_frame[5]["matte.a"] = per_frame[5]["matte.a"].copy()
+    per_frame[5]["matte.a"][2:10, 7:9] = 1.0
+    return frames, per_frame, _Plate(lum)
+
+
+def test_thin_part_guard_keeps_a_part_seen_in_one_frame() -> None:
+    frames, per_frame, plate = _thin_part_case()
+    base = {"device": "cpu", "applied_to": ["matte.a"], "mode": "median_mean"}
+    on = TemporalStabiliser(base).apply(per_frame, _cache(frames), "s", plate_reader=plate)
+    off = TemporalStabiliser({**base, "thin_guard": False}).apply(
+        per_frame, _cache(frames), "s", plate_reader=plate
+    )
+    bar = (slice(3, 9), slice(7, 9))
+    assert np.allclose(on[5]["matte.a"][bar], 1.0)
+    assert off[5]["matte.a"][bar].max() < 0.7  # outvoted without the guard
+    # The guard only keeps the raw matte: nothing new appears elsewhere.
+    assert np.array_equal(on[4]["matte.a"], off[4]["matte.a"])
+
+
+def test_thin_part_guard_does_not_stop_hole_filling() -> None:
+    frames = list(range(1, 10))
+    per_frame = {f: {"matte.a": np.ones((H, W), np.float32)} for f in frames}
+    per_frame[5]["matte.a"] = per_frame[5]["matte.a"].copy()
+    per_frame[5]["matte.a"][4:8, 5:9] = 0.0
+    lum = {f: np.full((H, W), 0.5, np.float32) for f in frames}
+    p = {"device": "cpu", "applied_to": ["matte.a"], "mode": "median_mean"}
+    out = TemporalStabiliser(p).apply(per_frame, _cache(frames), "s", plate_reader=_Plate(lum))
+    assert np.allclose(out[5]["matte.a"], 1.0, atol=1e-5)
+
+
+def test_median_mean_follows_motion_and_needs_plate_flag() -> None:
+    frames = list(range(1, 8))
+    per_frame = {}
+    for f in frames:
+        a = np.zeros((H, W), np.float32)
+        a[3:9, 2 + f : 5 + f] = 1.0  # moves 1 px right per frame
+        per_frame[f] = {"matte.a": a}
+    out = _run(per_frame, _cache(frames, dx=1.0), applied_to=["matte.a"], mode="median_mean")
+    assert np.allclose(out[4]["matte.a"][4:8, 7:9], 1.0, atol=1e-4)
+    assert TemporalStabiliser({"applied_to": ["matte.a"], "mode": "median_mean"}).needs_plate
+    assert not TemporalStabiliser({"applied_to": ["matte.a"], "mode": "median"}).needs_plate
+    assert not TemporalStabiliser({"mode": "median_mean"}).needs_plate  # off

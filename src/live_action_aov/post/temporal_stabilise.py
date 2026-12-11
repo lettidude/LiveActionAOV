@@ -22,6 +22,17 @@ Post-processor, NOT a pass. The two-sided successor of `TemporalSmoother`
 4. combines the surviving samples: `median` (kills single-frame pops),
    `mean` (soft passes), or `blend` (centre-weighted, triangular).
 
+`median_mean` (made for mattes) is a two-step filter over the same window:
+first a median where every neighbour the motion does not explain votes for
+the frame's own value (fills one-frame holes, removes one-frame blobs), then
+a centre-weighted mean of those medians (calms the edge shimmer). A step is
+refused when the forward/backward round trip does not come back (tolerance
+grows with the motion), when it leaves the frame, or, when the plate is
+available, when the plate itself does not warp onto the frame (photometric
+check). A thin-part guard keeps the raw matte where the frame's own matte is
+confident and the nearest neighbours are refused by the motion check, so a
+thin, fast part seen clearly in one frame is not outvoted.
+
 Channel handling (by channel name):
 - depth (`Z`, `Z_raw`, `*.Z`): stabilised in log space, so the spread is a
   ratio and the mean a geometric mean. Non-positive values are left as is.
@@ -52,7 +63,9 @@ from live_action_aov.shared.optical_flow.cache import FlowCache
 
 _log = logging.getLogger(__name__)
 
-MODES = ("median", "mean", "blend")
+MODES = ("median", "mean", "blend", "median_mean")
+# Mean weights of the `median_mean` second step, by |offset| (0 = the frame).
+_MM_WEIGHTS = (1.0, 0.6, 0.2, 0.1)
 _NORMAL_TRIPLET = (CH_N_X, CH_N_Y, CH_N_Z)
 # Never touched even when a pattern matches them: they describe the run, not
 # the image (flow, confidences, IDs).
@@ -99,6 +112,10 @@ class TemporalStabiliser:
         "spread_matte": 0.25,  # alpha units
         "spread_other": 0.15,  # relative to |value|
         "device": "auto",  # auto | cpu | cuda
+        # `median_mean` only:
+        "photo_threshold": 0.04,  # plate luma difference that refuses a step (0 = off)
+        "thin_guard": True,  # keep the raw matte where it is confident and t±1 is refused
+        "thin_guard_alpha": 0.9,  # "confident" = raw alpha at or above this
     }
 
     def __init__(self, params: dict[str, Any] | None = None) -> None:
@@ -106,6 +123,15 @@ class TemporalStabiliser:
         if params:
             self.params.update(params)
         self.stats: dict[str, Any] = {}
+
+    @property
+    def needs_plate(self) -> bool:
+        """True when the executor should hand over the plate reader."""
+        return (
+            str(self.params.get("mode")) == "median_mean"
+            and float(self.params.get("photo_threshold") or 0.0) > 0.0
+            and bool(self.params.get("applied_to"))
+        )
 
     # ------------------------------------------------------------------
     def apply(
@@ -136,6 +162,17 @@ class TemporalStabiliser:
         if dev == "auto":
             dev = "cuda" if torch.cuda.is_available() else "cpu"
         device = torch.device(dev)
+
+        if mode == "median_mean":
+            return self._apply_median_mean(
+                per_frame_channels,
+                flow_cache,
+                shot_id,
+                patterns,
+                radius,
+                device,
+                _kwargs.get("plate_reader"),
+            )
 
         out: dict[int, dict[str, np.ndarray]] = {
             f: dict(channels) for f, channels in per_frame_channels.items()
@@ -175,6 +212,102 @@ class TemporalStabiliser:
                 window,
                 ",".join(patterns),
                 100.0 * replaced / total,
+            )
+        return out
+
+    # ------------------------------------------------------------------
+    def _apply_median_mean(
+        self,
+        per_frame_channels: dict[int, dict[str, np.ndarray]],
+        flow_cache: FlowCache,
+        shot_id: str,
+        patterns: list[str],
+        radius: int,
+        device: Any,
+        plate_reader: Any,
+    ) -> dict[int, dict[str, np.ndarray]]:
+        """Median of the window, then a weighted mean of the medians."""
+        frames = sorted(per_frame_channels)
+        frame_set = set(frames)
+        photo = float(self.params.get("photo_threshold") or 0.0)
+        luma = _LumaCache(plate_reader, device, 2 * radius + 3) if plate_reader and photo else None
+        if photo and luma is None:
+            _log.info("temporal_stabilise median_mean: no plate, photometric check skipped.")
+        guard_on = bool(self.params.get("thin_guard", True))
+        guard_alpha = float(self.params.get("thin_guard_alpha", 0.9))
+
+        def chains_for(t: int, shape: tuple[int, ...]) -> list[tuple[int, Any, Any]]:
+            return _build_chains(
+                flow_cache,
+                shot_id,
+                t,
+                radius,
+                frame_set,
+                shape,
+                self.params,
+                device,
+                rule="relative",
+                luma=luma,
+            )
+
+        # Step 1: median (refused neighbours vote for the frame's own value).
+        med: dict[int, dict[str, np.ndarray]] = {
+            f: dict(channels) for f, channels in per_frame_channels.items()
+        }
+        work: dict[int, tuple[list[tuple[str, ...]], tuple[int, ...]]] = {}
+        for t in frames:
+            names = _expand(patterns, per_frame_channels[t])
+            if not names:
+                continue
+            shape = per_frame_channels[t][names[0]].shape
+            chains = chains_for(t, shape)
+            if not chains:
+                continue
+            groups = _groups(names)
+            work[t] = (groups, shape)
+            for group in groups:
+                res = _mm_step(group, t, chains, per_frame_channels, None, device)
+                if res is not None:
+                    for ch, arr in zip(group, res, strict=True):
+                        med[t][ch] = arr
+
+        # Step 2: weighted mean of the medians, then the thin-part guard.
+        out: dict[int, dict[str, np.ndarray]] = {
+            f: dict(channels) for f, channels in per_frame_channels.items()
+        }
+        guarded = 0
+        total = 0
+        for t, (groups, shape) in work.items():
+            chains = chains_for(t, shape)
+            nearest_refused = None
+            if guard_on:
+                near = [v for off, _, v in chains if abs(off) == 1]
+                if near:
+                    import torch
+
+                    nearest_refused = (~torch.stack(near)).any(dim=0).cpu().numpy()
+            for group in groups:
+                res = _mm_step(group, t, chains, med, _MM_WEIGHTS, device)
+                if res is None:
+                    continue
+                kind = "normal" if len(group) == 3 else channel_kind(group[0])
+                for ch, arr in zip(group, res, strict=True):
+                    if kind == "matte" and nearest_refused is not None:
+                        raw = per_frame_channels[t][ch]
+                        keep = nearest_refused & (raw >= guard_alpha)
+                        if keep.any():
+                            arr = np.where(keep, raw, arr).astype(np.float32, copy=False)
+                            guarded += int(keep.sum())
+                    out[t][ch] = arr
+                    total += arr.size
+        self.stats = {"pixels": total, "thin_guard_kept": guarded}
+        if total:
+            _log.info(
+                "temporal_stabilise (median_mean, %d frames) on %s: thin-part guard kept "
+                "%.3f%% of pixels raw.",
+                2 * radius + 1,
+                ",".join(patterns),
+                100.0 * guarded / total,
             )
         return out
 
@@ -254,12 +387,18 @@ def _build_chains(
     shape: tuple[int, ...],
     params: dict[str, Any],
     device: Any,
+    *,
+    rule: str = "absolute",
+    luma: Any = None,
 ) -> list[tuple[int, Any, Any]]:
     """[(offset, pos (H, W, 2), valid (H, W) bool)] for every reachable neighbour.
 
     The chain for t+k samples frame t+k at the position frame-t pixel p lands
     on after k forward steps (k backward steps for t-k). A step is trusted
-    where the opposite flow brings it back within `fb_threshold_px`.
+    where the opposite flow brings it back within `fb_threshold_px`
+    (`rule="absolute"`), or within a tolerance that grows with the motion
+    (`rule="relative"`). With `luma` (frame -> (H, W) plate luma) a step is
+    also refused where the plate does not warp onto itself.
     """
     import torch
 
@@ -271,6 +410,7 @@ def _build_chains(
         indexing="ij",
     )
     base = torch.stack([xx, yy], dim=-1)
+    photo = float(params.get("photo_threshold") or 0.0)
     chains: list[tuple[int, Any, Any]] = []
     for sign, step_dir, back_dir in ((-1, "backward", "forward"), (1, "forward", "backward")):
         pos = base.clone()
@@ -287,14 +427,26 @@ def _build_chains(
             f = _sample(step[None], pos[None])[0]  # (2, H, W) at the chain position
             nxt = pos + f.permute(1, 2, 0)
             b = _sample(back[None], nxt[None])[0]
-            err = torch.sqrt((f[0] + b[0]) ** 2 + (f[1] + b[1]) ** 2)
+            if rule == "relative":
+                s2 = (f[0] + b[0]) ** 2 + (f[1] + b[1]) ** 2
+                fb_ok = s2 < 0.01 * ((f**2).sum(dim=0) + (b**2).sum(dim=0)) + 0.5
+            else:
+                err = torch.sqrt((f[0] + b[0]) ** 2 + (f[1] + b[1]) ** 2)
+                fb_ok = err < thr
             inside = (
                 (nxt[..., 0] >= 0)
                 & (nxt[..., 0] <= w - 1)
                 & (nxt[..., 1] >= 0)
                 & (nxt[..., 1] <= h - 1)
             )
-            valid = valid & (err < thr) & inside
+            valid = valid & fb_ok & inside
+            if luma is not None and photo > 0:
+                l_src = luma.get(src, (h, w))
+                l_dst = luma.get(dst, (h, w))
+                if l_src is not None and l_dst is not None:
+                    a = l_src if k == 1 else _sample(l_src[None, None], pos[None])[0, 0]
+                    bb = _sample(l_dst[None, None], nxt[None])[0, 0]
+                    valid = valid & ((a - bb).abs() < photo)
             pos = nxt
             chains.append((sign * k, pos.clone(), valid.clone()))
     return chains
@@ -398,6 +550,120 @@ def _stabilise_group(
             r = np.where(np.isfinite(raw), r, raw)
         outs.append(r.astype(np.float32, copy=False))
     return outs, n_rep, int(shape[0] * shape[1])
+
+
+def _mm_step(
+    group: tuple[str, ...],
+    t: int,
+    chains: list[tuple[int, Any, Any]],
+    frames: dict[int, dict[str, np.ndarray]],
+    weights: tuple[float, ...] | None,
+    device: Any,
+) -> list[np.ndarray] | None:
+    """One `median_mean` step for one channel group at frame t.
+
+    `weights` None = median, where a refused neighbour counts as the frame's
+    own value; else the weighted mean of the accepted samples (by |offset|).
+    """
+    import torch
+
+    kind = "normal" if len(group) == 3 else channel_kind(group[0])
+    centre_np = [frames[t][c] for c in group]
+    shape = centre_np[0].shape
+    if any(a.shape != shape for a in centre_np) or len(shape) != 2:
+        return None
+    usable = [
+        (off, pos, val)
+        for off, pos, val in chains
+        if all(c in frames.get(t + off, {}) and frames[t + off][c].shape == shape for c in group)
+    ]
+    if not usable:
+        return None
+
+    def to_space(arrs: list[np.ndarray]) -> Any:
+        x = torch.from_numpy(np.stack(arrs).astype(np.float32, copy=False)).to(device)
+        if kind == "depth":
+            x = torch.where(x > 0, torch.log(torch.clamp(x, min=1e-12)), torch.nan)
+        return torch.where(torch.isfinite(x), x, torch.nan)
+
+    centre = to_space(centre_np)
+    neigh = torch.stack([to_space([frames[t + off][c] for c in group]) for off, _, _ in usable])
+    pos = torch.stack([p for _, p, _ in usable])
+    valid = torch.stack([v for _, _, v in usable])
+    fin = torch.isfinite(neigh).all(dim=1, keepdim=True).float()
+    warped = _sample(torch.nan_to_num(neigh, nan=0.0), pos)
+    valid = valid & (_sample(fin, pos)[:, 0] > 0.999)
+    centre_fin = torch.isfinite(centre).all(dim=0)
+
+    if weights is None:
+        samples = torch.where(valid[:, None], warped, centre[None])
+        stack = torch.cat([centre[None], samples], dim=0)
+        res = _median(stack, torch.isfinite(stack).all(dim=1), kind)
+    else:
+        offs = [abs(off) for off, _, _ in usable]
+        w = torch.tensor(
+            [weights[o] if o < len(weights) else 0.0 for o in offs], device=device
+        ).float()
+        wk = valid.float() * w[:, None, None]
+        num = torch.nan_to_num(centre, nan=0.0) * weights[0] + (
+            torch.nan_to_num(warped, nan=0.0) * wk[:, None]
+        ).sum(dim=0)
+        den = (wk.sum(dim=0) + weights[0]).clamp(min=1e-12)
+        res = num / den[None]
+    res = torch.where(centre_fin[None], res, centre)
+
+    if kind == "depth":
+        res = torch.exp(res)
+    elif kind == "normal":
+        res = res / torch.linalg.vector_norm(res, dim=0, keepdim=True).clamp(min=1e-6)
+    elif kind == "matte":
+        res = res.clamp(0.0, 1.0)
+    res_np = res.cpu().numpy().astype(np.float32, copy=False)
+    outs = []
+    for i, raw in enumerate(centre_np):
+        r = res_np[i]
+        if kind == "depth":
+            r = np.where(np.isfinite(raw) & (raw > 0), r, raw)
+        else:
+            r = np.where(np.isfinite(raw), r, raw)
+        outs.append(r.astype(np.float32, copy=False))
+    return outs
+
+
+class _LumaCache:
+    """Plate luma (display values, 3x3 gaussian) per frame, a few frames kept."""
+
+    def __init__(self, reader: Any, device: Any, keep: int) -> None:
+        self.reader = reader
+        self.device = device
+        self.keep = max(3, keep)
+        self._c: dict[int, Any] = {}
+
+    def get(self, f: int, shape: tuple[int, int]) -> Any:
+        import torch
+
+        if f in self._c:
+            return self._c[f]
+        try:
+            img = np.asarray(self.reader.read_frame(f)[0], dtype=np.float32)
+        except Exception:  # a frame the reader cannot give: no photometric check there
+            _log.debug("temporal_stabilise: plate frame %d unreadable", f, exc_info=True)
+            return None
+        if img.ndim == 2:
+            img = img[..., None]
+        rgb = img[..., :3] if img.shape[-1] >= 3 else np.repeat(img[..., :1], 3, axis=-1)
+        lum = np.clip(rgb @ np.array([0.2126, 0.7152, 0.0722], np.float32), 0.0, 1.0)
+        x = torch.from_numpy(np.ascontiguousarray(lum)).to(self.device)[None, None]
+        if tuple(x.shape[-2:]) != tuple(shape):
+            x = torch.nn.functional.interpolate(x, size=tuple(shape), mode="area")
+        k1 = torch.tensor([0.25, 0.5, 0.25], device=self.device)
+        x = torch.nn.functional.pad(x, (1, 1, 1, 1), mode="reflect")
+        x = torch.nn.functional.conv2d(x, (k1[:, None] * k1[None, :])[None, None])
+        out = x[0, 0]
+        if len(self._c) >= self.keep:
+            self._c.pop(next(iter(self._c)))
+        self._c[f] = out
+        return out
 
 
 def _tolerance(kind: str, params: dict[str, Any]) -> float:

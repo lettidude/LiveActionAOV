@@ -467,6 +467,11 @@ class LocalExecutor(Executor):
                             "mode": stab_mode,
                             "window": int(merged.get("stabilise_window", 5)),
                             "_auto_for": node.name,
+                            **(
+                                {"thin_guard": bool(merged.get("stabilise_thin_guard", True))}
+                                if stab_mode == "median_mean"
+                                else {}
+                            ),
                         },
                     )
                 )
@@ -549,8 +554,11 @@ class LocalExecutor(Executor):
                 post_instance = post_cls(post_cfg.params)
                 if hasattr(post_instance, "ingest_artifacts"):
                     post_instance.ingest_artifacts(arts)
+                post_kw: dict[str, Any] = {"shot": shot}
+                if getattr(post_instance, "needs_plate", False):
+                    post_kw["plate_reader"] = reader
                 per_frame_channels = post_instance.apply(
-                    per_frame_channels, flows, shot.name, shot=shot
+                    per_frame_channels, flows, shot.name, **post_kw
                 )
                 # Capture any resolved state the post left on itself
                 # (e.g. PositionFromDepth stamps intrinsics_source +
@@ -1139,7 +1147,7 @@ def _stabilise_mode(value: Any) -> str | None:
     """Resolve a pass's `stabilise` param: None (off) or a stabiliser mode.
 
     Off: None / False / "off" / "false" / "no" / "". On: "median", "mean",
-    "blend"; True / "on" / "true" mean "median".
+    "blend", "median_mean"; True / "on" / "true" mean "median".
     """
     if value is None or value is False:
         return None
@@ -1150,9 +1158,9 @@ def _stabilise_mode(value: Any) -> str | None:
         return None
     if v in {"on", "true", "yes", "1"}:
         return "median"
-    if v in {"median", "mean", "blend"}:
+    if v in {"median", "mean", "blend", "median_mean"}:
         return v
-    raise ValueError(f"stabilise: expected off, median, mean or blend, got {value!r}")
+    raise ValueError(f"stabilise: expected off, median, mean, blend or median_mean, got {value!r}")
 
 
 def _node_for(pc: PassConfig, cls: type[UtilityPass]) -> PassNode:
