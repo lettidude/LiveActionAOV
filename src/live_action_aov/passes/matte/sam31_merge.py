@@ -348,7 +348,12 @@ def concept_mixups(tracks: Sequence[RawTrack], cfg: MergeConfig) -> set[tuple[in
     `concept_guard`, itself included) are grouped by concept, each concept's
     claim = (a primary-seed track among them, how many); a track loses the
     frame when another concept's claim beats its own. Primary-seed tracks
-    always keep theirs."""
+    always keep theirs. The primary seed is the seed frame of the lowest
+    session (sessions count across concepts: each concept's own sessions
+    start on the primary seed)."""
+    if not tracks:
+        return set()
+    prim_seed = min(tracks, key=lambda t: t.session).seed
     by_frame: dict[int, list[int]] = {}
     for i, t in enumerate(tracks):
         for f in t.small:
@@ -359,14 +364,14 @@ def concept_mixups(tracks: Sequence[RawTrack], cfg: MergeConfig) -> set[tuple[in
             continue
         for i in idx:
             ti = tracks[i]
-            if ti.session == 0:
+            if ti.seed == prim_seed:
                 continue
             claims: dict[str, tuple[bool, int]] = {}
             for j in idx:
                 tj = tracks[j]
                 if j == i or iou(ti.small[f], tj.small[f]) >= cfg.concept_guard:
                     prim, votes = claims.get(tj.label, (False, 0))
-                    claims[tj.label] = (prim or tj.session == 0, votes + 1)
+                    claims[tj.label] = (prim or tj.seed == prim_seed, votes + 1)
             own = claims[ti.label]
             if any(lb != ti.label and c > own for lb, c in claims.items()):
                 out.add((i, f))

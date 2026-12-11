@@ -76,13 +76,15 @@ def test_a_primary_track_never_loses_a_frame() -> None:
 
 def test_two_secondary_claims_more_sessions_win_a_tie_keeps_both() -> None:
     region = _box(10, 40, 20, 45)
+    elsewhere = (_box(45, 58, 60, 78), "person", 0, 0)  # the primary seed, away from it
     specs = [
+        elsewhere,
         (region, "face", 1, 0),
         (region.copy(), "face", 2, 0),
         (region.copy(), "ears", 3, 0),
     ]
-    assert {i for i, _ in concept_mixups(_tracks(specs, GUARD), GUARD)} == {2}
-    tie = [(region, "face", 1, 0), (region.copy(), "ears", 2, 0)]
+    assert {i for i, _ in concept_mixups(_tracks(specs, GUARD), GUARD)} == {3}
+    tie = [elsewhere, (region, "face", 1, 0), (region.copy(), "ears", 2, 0)]
     assert concept_mixups(_tracks(tie, GUARD), GUARD) == set()
 
 
@@ -136,3 +138,29 @@ def test_seed_concepts_gives_several_seed_frames_to_the_listed_concepts_only(
     r._instances, r._priority = [], {}
     r._add_sam31_small(frames, ["person"], 15, 1)
     assert calls == [(["person"], [15])]
+
+
+def test_primary_means_the_primary_seed_frame_not_session_zero() -> None:
+    """The worker numbers sessions across concepts (person 0-3, hair 4-7,
+    ...): every concept's primary-seed track keeps its frames, and a
+    secondary seed cannot take a region the primary seed gave another
+    concept."""
+    cfg = GUARD
+    hair = _box(10, 40, 20, 45)
+    person = _box(8, 42, 18, 47)  # the person seen from behind: mostly hair
+    specs = [
+        (person, "person", 0, 0),
+        (person.copy(), "person", 1, 0),
+        (hair, "hair", 2, 0),
+        (hair.copy(), "hair", 3, 0),
+    ]
+    tracks = []
+    for (st, label, session, oid), seed in zip(specs, [70, 0, 70, 0], strict=True):
+        t = make_track(st, label, session, seed, oid, lambda st=st: st, cfg)
+        assert t is not None
+        tracks.append(t)
+    drop = concept_mixups(tracks, cfg)
+    assert all(tracks[i].seed != 70 for i, _ in drop)  # primary-seed tracks keep theirs
+    clusters, _ = merge_tracks(tracks, cfg)
+    hair_c = next(c for c in clusters if tracks[c[0]].label == "hair")
+    assert assemble(tracks, hair_c, cfg).reshape(N, -1).any(1).all()
