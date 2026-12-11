@@ -42,6 +42,14 @@ two by a pole is two blobs in both tracks, so the guard leaves them alone.
    priority member (primary session first), or a bigger member mask that
    contains it, plus the other members of that session on that frame.
 
+Concept mix-up guard (`concept_guard` > 0): on a frame where a track of a
+secondary seed covers (IoU >= `concept_guard`) the same region as a track of
+ANOTHER concept, the claim with a primary-seed track behind it wins, else
+the one more sessions agree on; the losing track loses that frame before
+anything is linked (a tie keeps both). Extra seeds add frames and objects,
+but cannot hand a region the primary seed gave to one concept (a face) to
+another (one session reading the whole face as "ears").
+
 Before merging, each raw track loses its **glitch frames**: a frame whose
 coverage is over `glitch_factor` x the median of the frames before it and
 of those after it (`glitch_window` each side; 0 = the whole track's) and more than
@@ -85,6 +93,7 @@ class MergeConfig:
     split_guard: float = 0.0  # over-merge guard: large-blob share; 0 = off
     split_frames: int = 1  # ...refuse on at least this many shared frames showing it
     split_share: float = 0.0  # ...and on at least this share of the shared frames
+    concept_guard: float = 0.0  # concept mix-up guard: IoU of a cross-concept claim; 0 = off
     work_width: int = 480
 
 
@@ -305,6 +314,7 @@ class MergeReport:
     duplicates: int = 0
     glitch_frames: int = 0
     refused_split: int = 0
+    concept_frames: int = 0  # (track, frame) pairs the concept guard left out
     merges: list[tuple[str, float, tuple[int, int], tuple[int, int]]] = field(default_factory=list)
 
 
@@ -315,15 +325,52 @@ def merge_tracks(
     label (first-seen order), clusters holding a primary-session track
     first (by its id), then by first frame."""
     rep = MergeReport(raw_tracks=len(tracks), glitch_frames=sum(len(t.glitches) for t in tracks))
+    if cfg.concept_guard > 0:
+        mixed = concept_mixups(tracks, cfg)
+        for i, f in mixed:
+            del tracks[i].small[f]  # the track's comparison copy: assembly skips it too
+        rep.concept_frames = len(mixed)
     labels: list[str] = []
     for t in tracks:
         if t.label not in labels:
             labels.append(t.label)
     out: list[list[int]] = []
     for lb in labels:
-        out += _merge_label([i for i, t in enumerate(tracks) if t.label == lb], tracks, cfg, rep)
+        idx = [i for i, t in enumerate(tracks) if t.label == lb and t.small]
+        out += _merge_label(idx, tracks, cfg, rep)
     rep.objects = len(out)
     return out, rep
+
+
+def concept_mixups(tracks: Sequence[RawTrack], cfg: MergeConfig) -> set[tuple[int, int]]:
+    """(track, frame) pairs where a secondary-seed track claims the region
+    of another concept: on that frame the tracks covering it (IoU >=
+    `concept_guard`, itself included) are grouped by concept, each concept's
+    claim = (a primary-seed track among them, how many); a track loses the
+    frame when another concept's claim beats its own. Primary-seed tracks
+    always keep theirs."""
+    by_frame: dict[int, list[int]] = {}
+    for i, t in enumerate(tracks):
+        for f in t.small:
+            by_frame.setdefault(f, []).append(i)
+    out: set[tuple[int, int]] = set()
+    for f, idx in by_frame.items():
+        if len({tracks[i].label for i in idx}) < 2:
+            continue
+        for i in idx:
+            ti = tracks[i]
+            if ti.session == 0:
+                continue
+            claims: dict[str, tuple[bool, int]] = {}
+            for j in idx:
+                tj = tracks[j]
+                if j == i or iou(ti.small[f], tj.small[f]) >= cfg.concept_guard:
+                    prim, votes = claims.get(tj.label, (False, 0))
+                    claims[tj.label] = (prim or tj.session == 0, votes + 1)
+            own = claims[ti.label]
+            if any(lb != ti.label and c > own for lb, c in claims.items()):
+                out.add((i, f))
+    return out
 
 
 def _merge_label(
@@ -510,6 +557,7 @@ __all__ = [
     "RawTrack",
     "assemble",
     "best_member",
+    "concept_mixups",
     "foreign_blob",
     "glitch_frames",
     "large_blobs",
