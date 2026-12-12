@@ -131,7 +131,8 @@ _PRECISION_TOKENS = (
 )
 
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "0.0.0.0"}
-#: VAE decode frames per temporal tile before `decode_temporal_size` existed.
+#: VAE decode frames per temporal tile before `decode_temporal_size` existed
+#: (also the floor of auto, so short calls decode exactly as they used to).
 DECODE_TEMPORAL_SIZE = 64
 
 
@@ -204,11 +205,13 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
         "seam_px": 2.0,  # feather of the seam between two objects (working-res px)
         # Folder for the raw LTX results (one .npy per call); "" = no cache.
         "cache_dir": "",
-        # VAE decode, frames per temporal tile. A call longer than this is
-        # decoded in pieces that are blended together, which can soften the
-        # frames where they meet. 0 = auto: the whole call in one piece
-        # (calls of up to 64 frames decode exactly as with 64).
-        "decode_temporal_size": 64,
+        # VAE decode, frames per temporal tile. 0 = auto (default): the whole
+        # call in one piece. A number = calls longer than that are decoded in
+        # pieces blended together, which can soften the frames where they
+        # meet (64 = the decode before this setting existed; it needs less
+        # GPU memory at the decode step). Calls of up to 64 frames decode the
+        # same either way.
+        "decode_temporal_size": 0,
     }
 
     def __init__(self, params: dict[str, Any] | None = None) -> None:
@@ -654,9 +657,8 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
         """Run report: LTX or its ViTMatte fallback, and the objects LTX did
         not see as foreground."""
         out: dict[str, Any] = {"extra": {"mode": str(self.params.get("mode", "whole_frame"))}}
-        dts = int(self.params.get("decode_temporal_size", DECODE_TEMPORAL_SIZE))
-        if dts != DECODE_TEMPORAL_SIZE:
-            out["extra"]["decode_temporal_size"] = "auto" if dts <= 0 else dts
+        dts = int(self.params.get("decode_temporal_size", 0))
+        out["extra"]["decode_temporal_size"] = "auto" if dts <= 0 else dts
         if self._comfy_ok is None:
             return out  # nothing was refined (no object to matte)
         if not self._comfy_ok:
@@ -813,7 +815,7 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
                     "tile_size": 512,
                     "overlap": 64,
                     "temporal_size": decode_temporal_size(
-                        nf, int(p.get("decode_temporal_size", DECODE_TEMPORAL_SIZE))
+                        nf, int(p.get("decode_temporal_size", 0))
                     ),
                     "temporal_overlap": 8,
                 },
@@ -1100,7 +1102,7 @@ def ltx_cache_key(
         "models": {k: list(v) for k, v in sorted(models.items())},
         "sigmas": _SIGMAS,
     }
-    dts = decode_temporal_size(nf, int(params.get("decode_temporal_size", DECODE_TEMPORAL_SIZE)))
+    dts = decode_temporal_size(nf, int(params.get("decode_temporal_size", 0)))
     if dts != DECODE_TEMPORAL_SIZE:
         # Only a decode that differs from the old fixed one changes the key:
         # caches written before this setting existed stay valid.

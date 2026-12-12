@@ -714,12 +714,21 @@ def test_refine_all_skips_ltx_for_scenery_and_keeps_sam_mask(
 
 
 @pytest.mark.parametrize("nf", [9, 49, 97, 121])
-def test_decode_keeps_the_old_temporal_tile_by_default(tmp_path: Path, nf: int) -> None:
-    p = LTXAlphaRefinerPass({"comfy_url": "http://127.0.0.1:8188"})
+def test_decode_64_keeps_the_old_temporal_tile(tmp_path: Path, nf: int) -> None:
+    p = LTXAlphaRefinerPass({"comfy_url": "http://127.0.0.1:8188", "decode_temporal_size": 64})
     dec = p._graph(tmp_path, 512, 288, nf)["20"]["inputs"]
     assert (dec["temporal_size"], dec["temporal_overlap"]) == (64, 8)
     assert (dec["tile_size"], dec["overlap"]) == (512, 64)  # spatial tiling unchanged
-    assert "decode_temporal_size" not in p.report_fields()["extra"]
+    assert p.report_fields()["extra"]["decode_temporal_size"] == 64
+
+
+def test_decode_is_one_piece_by_default(tmp_path: Path) -> None:
+    assert LTXAlphaRefinerPass.DEFAULT_PARAMS["decode_temporal_size"] == 0
+    p = LTXAlphaRefinerPass({"comfy_url": "http://127.0.0.1:8188"})
+    assert p._graph(tmp_path, 512, 288, 97)["20"]["inputs"]["temporal_size"] == 104
+    # Short calls (per-object chunks) decode exactly as before.
+    assert p._graph(tmp_path, 512, 288, 49)["20"]["inputs"]["temporal_size"] == 64
+    assert p.report_fields()["extra"]["decode_temporal_size"] == "auto"
 
 
 def test_auto_decode_takes_the_whole_call_in_one_temporal_tile(tmp_path: Path) -> None:
@@ -740,13 +749,12 @@ def test_auto_decode_takes_the_whole_call_in_one_temporal_tile(tmp_path: Path) -
 
 def test_cache_key_changes_only_when_the_decode_does(tmp_path: Path) -> None:
     (tmp_path / "f_0000.png").write_bytes(b"png")
-    base = dict(LTXAlphaRefinerPass.DEFAULT_PARAMS)
+    base = {**LTXAlphaRefinerPass.DEFAULT_PARAMS, "decode_temporal_size": 64}
     auto = {**base, "decode_temporal_size": 0}
-    old = {k: v for k, v in base.items() if k != "decode_temporal_size"}
-    for nf in (49, 97):
-        assert ltx_cache_key(tmp_path, 64, 64, nf, base, {}) == ltx_cache_key(
-            tmp_path, 64, 64, nf, old, {}
-        )
+    old = {k: v for k, v in base.items() if k != "decode_temporal_size"}  # pre-setting params
+    assert ltx_cache_key(tmp_path, 64, 64, 49, base, {}) == ltx_cache_key(
+        tmp_path, 64, 64, 49, old, {}
+    )
     assert ltx_cache_key(tmp_path, 64, 64, 49, auto, {}) == ltx_cache_key(
         tmp_path, 64, 64, 49, base, {}
     )
