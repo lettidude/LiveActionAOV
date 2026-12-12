@@ -7,6 +7,11 @@ uses [semantic versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **LTX alpha: each call is decoded in one piece** (`decode_temporal_size`, default `0` = auto).
+  Long whole-frame calls used to be decoded in temporal pieces blended together, which could leave a
+  few soft, doubled-looking frames in the middle of a shot. They are now decoded in one piece, which
+  needs a little more GPU memory at the end of each call; `decode_temporal_size: 64` brings back the
+  old decode for a card that runs short. Short calls decode as before. The run report notes the setting.
 - **Models window and `liveaov models`.** Every model file the passes use is now listed with its
   size, licence, whether it is in the default (commercial-safe) set, and whether it is on this
   machine (menu *Models > Models...*, or `liveaov models list`). *Verify* (`liveaov models verify`)
