@@ -32,6 +32,10 @@ available, when the plate itself does not warp onto the frame (photometric
 check). A thin-part guard keeps the raw matte where the frame's own matte is
 confident and the nearest neighbours are refused by the motion check, so a
 thin, fast part seen clearly in one frame is not outvoted.
+Known limits: a real gap seen in one frame only (say, between an arm and the
+body) can be partly filled, since the guard only protects where the matte is
+confident; and an object the mask switches on and off between frames comes
+out partly transparent on those frames instead of popping.
 
 Channel handling (by channel name):
 - depth (`Z`, `Z_raw`, `*.Z`): stabilised in log space, so the spread is a

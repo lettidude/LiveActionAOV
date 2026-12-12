@@ -445,7 +445,9 @@ def run_shot(
             "--stabilise",
             help="Steady a pass over time with the motion pass: `PASS[=MODE[:WINDOW]]`, "
             "repeatable. MODE median (default), mean, blend or median_mean (for mattes: "
-            "a median, then a mean); WINDOW 3, 5 (default) "
+            "a median, then a mean; a real gap seen in one frame only can be partly "
+            "filled, and an object the mask switches on and off between frames goes "
+            "partly transparent on those frames); WINDOW 3, 5 (default) "
             "or 7 frames. PASS is a pass of this run or depth / normals / matte. "
             "Needs a motion pass (`flow`) in --passes. Off by default.",
         ),

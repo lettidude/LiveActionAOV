@@ -19,7 +19,9 @@ uses [semantic versioning](https://semver.org/).
   window first (one-frame holes come back solid, one-frame blobs go away), then a soft average that
   calms the edge shimmer. Neighbours are only used where the motion and the plate itself agree, and
   a thin, fast part seen clearly in one frame is kept (`stabilise_thin_guard`, on by default). CLI
-  `--stabilise matte=median_mean`. Off by default.
+  `--stabilise matte=median_mean`. Off by default. Known limits: a real gap seen in one frame only
+  (between an arm and the body, say) can be partly filled, and an object the mask switches on and
+  off between frames comes out partly transparent on those frames.
 - **Models window and `liveaov models`.** Every model file the passes use is now listed with its
   size, licence, whether it is in the default (commercial-safe) set, and whether it is on this
   machine (menu *Models > Models...*, or `liveaov models list`). *Verify* (`liveaov models verify`)
