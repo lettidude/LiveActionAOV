@@ -94,6 +94,7 @@ class MergeConfig:
     split_frames: int = 1  # ...refuse on at least this many shared frames showing it
     split_share: float = 0.0  # ...and on at least this share of the shared frames
     concept_guard: float = 0.0  # concept mix-up guard: IoU of a cross-concept claim; 0 = off
+    primary_seed: int | None = None  # the run's primary seed frame; None = the lowest session's
     work_width: int = 480
 
 
@@ -348,12 +349,14 @@ def concept_mixups(tracks: Sequence[RawTrack], cfg: MergeConfig) -> set[tuple[in
     `concept_guard`, itself included) are grouped by concept, each concept's
     claim = (a primary-seed track among them, how many); a track loses the
     frame when another concept's claim beats its own. Primary-seed tracks
-    always keep theirs. The primary seed is the seed frame of the lowest
-    session (sessions count across concepts: each concept's own sessions
-    start on the primary seed)."""
+    always keep theirs. The primary seed is `cfg.primary_seed` (the run's
+    own); without it, the seed frame of the lowest session (sessions count
+    across concepts: each concept's own sessions start on the primary seed)."""
     if not tracks:
         return set()
-    prim_seed = min(tracks, key=lambda t: t.session).seed
+    prim_seed = cfg.primary_seed
+    if prim_seed is None:
+        prim_seed = min(tracks, key=lambda t: t.session).seed
     by_frame: dict[int, list[int]] = {}
     for i, t in enumerate(tracks):
         for f in t.small:

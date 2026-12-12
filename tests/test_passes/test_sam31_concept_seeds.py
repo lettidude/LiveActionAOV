@@ -201,3 +201,43 @@ def test_primary_means_the_primary_seed_frame_not_session_zero() -> None:
     clusters, _ = merge_tracks(tracks, cfg)
     hair_c = next(c for c in clusters if tracks[c[0]].label == "hair")
     assert assemble(tracks, hair_c, cfg).reshape(N, -1).any(1).all()
+
+
+def test_the_runs_primary_seed_wins_when_its_lowest_session_found_nothing() -> None:
+    """The first session (primary seed) found nothing, so the lowest surviving
+    session is a secondary seed's: told the run's primary seed, the guard
+    still protects the primary-seed face and drops the secondary "ears"."""
+    face = _box(10, 40, 20, 45)
+    wrong = _box(20, 28, 46, 50)
+    wrong[2:8, 10:40, 20:46] = 1  # frames 2-7: the face read as "ears"
+    specs = [(wrong, "ears", 0, 0), (face, "face", 5, 0)]  # (stack, label, session, seed)
+    seeds = [0, 70]
+
+    def tracks(cfg: MergeConfig) -> list:
+        out = []
+        for (st, label, session, oid), seed in zip(specs, seeds, strict=True):
+            t = make_track(st, label, session, seed, oid, lambda st=st: st, cfg)
+            assert t is not None
+            out.append(t)
+        return out
+
+    guessed = MergeConfig(concept_guard=0.5)  # infers the primary from the lowest session
+    assert concept_mixups(tracks(guessed), guessed) == {(1, f) for f in range(2, 8)}
+    told = MergeConfig(concept_guard=0.5, primary_seed=70)
+    assert concept_mixups(tracks(told), told) == {(0, f) for f in range(2, 8)}
+    assert SAM3MattePass({})._sam31_merge_config(3, 70).primary_seed == 70
+
+
+def test_the_gpu_check_counts_the_seed_frames_actually_run(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from live_action_aov.passes.matte import sam31_bridge
+
+    monkeypatch.setattr(sam31_bridge, "run_sam31_small", lambda *a, **k: [])
+    monkeypatch.setattr(sam31_bridge, "find_python", lambda p: "py312")
+    frames = np.full((30, 40, 50, 3), 0.5, np.float32)
+    for pick, want in ((["glasses"], 1), ([], 1), (["ears"], 3), ("all", 3)):
+        asked: list[int] = []
+        p = SAM3MattePass({"sam31_seed_frames": "multi", "sam31_seed_concepts": pick})
+        monkeypatch.setattr(p, "_sam31_vram_preflight", asked.append)
+        p._instances, p._priority = [], {}
+        p._add_sam31_small(frames, ["person", "ears"], 15, 1)
+        assert asked == [want], pick

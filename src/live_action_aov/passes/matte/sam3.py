@@ -1088,9 +1088,10 @@ class SAM3MattePass(UtilityPass):
             return [seed_local]
         return seed_frames(n, seed_local, int(self.params.get("sam31_seed_every", 40) or 0))
 
-    def _sam31_merge_config(self, n_seeds: int = 1) -> Any:
+    def _sam31_merge_config(self, n_seeds: int = 1, primary_seed: int | None = None) -> Any:
         """Merge settings; `n_seeds` = seed frames of the run (the concept
-        guard's "auto" turns on with more than one)."""
+        guard's "auto" turns on with more than one), `primary_seed` = its
+        primary seed frame (the guard protects that seed's tracks)."""
         from live_action_aov.passes.matte.sam31_merge import MergeConfig
 
         g = self.params.get
@@ -1112,6 +1113,7 @@ class SAM3MattePass(UtilityPass):
             split_frames=int(g("sam31_split_frames", 3) or 1),
             split_share=float(g("sam31_split_share", 0.5) or 0.0),
             concept_guard=float(guard or 0.0),
+            primary_seed=primary_seed,
         )
 
     def _sam31_vram_preflight(self, n_sessions: int) -> None:
@@ -1167,7 +1169,6 @@ class SAM3MattePass(UtilityPass):
                 else:
                     plate_frame = lambda k: np.asarray(full(first + k)[0], dtype=np.float32)  # noqa: E731
         seeds = self._sam31_seeds(n, seed_local)
-        self._sam31_vram_preflight(len(seeds) * (1 + len(tiles)))
         # (concepts, their seed frames) per worker run: one run, or with
         # `sam31_seed_concepts` a list, the others on the primary seed first.
         runs = [(concepts, seeds)]
@@ -1182,6 +1183,10 @@ class SAM3MattePass(UtilityPass):
                 multi or "no concept",
                 single or "no concept",
             )
+        # Seed frames actually run (a `sam31_seed_concepts` list that matches
+        # no concept leaves the primary seed only).
+        n_seeds = max(len(sd) for _, sd in runs)
+        self._sam31_vram_preflight(n_seeds * (1 + len(tiles)))
         found = []
         for run_concepts, run_seeds in runs:
             found += sam31_bridge.run_sam31_small(
@@ -1212,7 +1217,7 @@ class SAM3MattePass(UtilityPass):
             how = "tracks" if n_sessions > 1 else "duplicates"
         if how == "tracks":
             kept = self._sam31_merge_tracks(
-                found, min_px, min_cov, min_frames, seen, n_seeds=len(seeds)
+                found, min_px, min_cov, min_frames, seen, n_seeds=n_seeds, primary_seed=seeds[0]
             )
         else:
             kept = self._sam31_merge_duplicates(found, min_px, min_cov, min_frames, seen)
@@ -1275,13 +1280,16 @@ class SAM3MattePass(UtilityPass):
         min_frames: int,
         seen: list[float],
         n_seeds: int = 1,
+        primary_seed: int | None = None,
     ) -> list[Any]:
         """The sessions' tracks merged into one per object (`sam31_merge`
         "tracks"), then the floor on the merged tracks (a stitched track
         counts all its frames)."""
         from live_action_aov.passes.matte import sam31_bridge
 
-        merged, rep, frames = sam31_bridge.merge_sessions(found, self._sam31_merge_config(n_seeds))
+        merged, rep, frames = sam31_bridge.merge_sessions(
+            found, self._sam31_merge_config(n_seeds, primary_seed)
+        )
         _log.info(
             "SAM 3.1: %d raw track(s) -> %d object(s) (%d linked across sessions, "
             "%d fragments stitched, %d duplicates merged, %d glitch frames dropped, "
