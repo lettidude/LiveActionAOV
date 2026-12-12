@@ -99,11 +99,48 @@ def test_a_whole_and_its_parts_are_not_mixups() -> None:
     assert concept_mixups(_tracks(specs, GUARD), GUARD) == set()
 
 
-def test_the_guard_is_off_unless_asked_for() -> None:
+def test_the_guard_turns_on_with_several_seed_frames_only() -> None:
     assert MergeConfig().concept_guard == 0.0
+    # "auto" (the default): off with one seed frame, on with several.
     assert SAM3MattePass({})._sam31_merge_config().concept_guard == 0.0
-    on = SAM3MattePass({"sam31_concept_guard": 0.5})._sam31_merge_config()
-    assert on.concept_guard == 0.5
+    assert SAM3MattePass({})._sam31_merge_config(1).concept_guard == 0.0
+    assert SAM3MattePass({})._sam31_merge_config(3).concept_guard == 0.5
+    # A value the user sets wins, either way.
+    assert SAM3MattePass({"sam31_concept_guard": 0})._sam31_merge_config(3).concept_guard == 0.0
+    on = SAM3MattePass({"sam31_concept_guard": 0.3})._sam31_merge_config(1)
+    assert on.concept_guard == 0.3
+
+
+def _guard_seen_by_merge(monkeypatch, params: dict) -> list[float]:  # type: ignore[no-untyped-def]
+    """The concept guard the merge gets in a (stubbed) small-objects run."""
+    from live_action_aov.passes.matte import sam31_bridge
+    from live_action_aov.passes.matte.sam31_merge import MergeReport
+
+    seen: list[float] = []
+
+    def fake_merge(found, cfg):  # type: ignore[no-untyped-def]
+        seen.append(cfg.concept_guard)
+        return [], MergeReport(), []
+
+    monkeypatch.setattr(sam31_bridge, "run_sam31_small", lambda *a, **k: [])
+    monkeypatch.setattr(sam31_bridge, "find_python", lambda p: "py312")
+    monkeypatch.setattr(sam31_bridge, "merge_sessions", fake_merge)
+    p = SAM3MattePass({"concepts": ["person", "ears"], "sam31_merge": "tracks", **params})
+    p._instances, p._priority = [], {}
+    p._add_sam31_small(np.full((30, 40, 50, 3), 0.5, np.float32), ["person", "ears"], 15, 1)
+    return seen
+
+
+def test_a_multi_seed_run_merges_with_the_guard_on(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    assert _guard_seen_by_merge(monkeypatch, {"sam31_seed_frames": "multi"}) == [0.5]
+    assert _guard_seen_by_merge(monkeypatch, {"small_objects": "max"}) == [0.5]  # "auto" seeds
+
+
+def test_a_single_seed_run_merges_with_the_guard_off(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    assert _guard_seen_by_merge(monkeypatch, {}) == [0.0]
+    assert _guard_seen_by_merge(monkeypatch, {"sam31_seed_frames": "single"}) == [0.0]
+    off = {"sam31_seed_frames": "multi", "sam31_concept_guard": 0}
+    assert _guard_seen_by_merge(monkeypatch, off) == [0.0]
 
 
 def test_seed_concepts_gives_several_seed_frames_to_the_listed_concepts_only(

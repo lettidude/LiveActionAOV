@@ -438,9 +438,12 @@ class SAM3MattePass(UtilityPass):
         "sam31_max_objects": 64,
         "sam31_post_batch": 0,  # frames post-processed at once; 0 = the model's
         "sam31_seed_frames": "auto",
-        # Which concepts get the several seed frames: "all", or a list (e.g.
-        # ["ears", "glasses"]); the other concepts keep the primary seed only
-        # (one session each instead of one per seed frame: faster).
+        # Several seed frames ("multi") are for close-ups with small parts
+        # (ears, glasses) that one seed frame misses; slower (one session per
+        # seed frame). Which concepts get them: "all" (recommended), or a list
+        # (e.g. ["ears", "glasses"]; not recommended: a part seeded alone
+        # loses the other concepts around it and comes out weaker); the other
+        # concepts keep the primary seed only (faster).
         "sam31_seed_concepts": "all",
         "sam31_seed_every": 40,
         "sam31_tiles": "off",
@@ -471,7 +474,9 @@ class SAM3MattePass(UtilityPass):
         # seed's track that covers (at least this IoU) a region the primary
         # seed gave to another concept loses that frame, so an extra seed
         # cannot read a face as "ears" and take its pixels. 0 = off.
-        "sam31_concept_guard": 0.0,
+        # "auto" = 0.5 when SAM 3.1 looks on several seed frames, else off
+        # (one seed frame: nothing to guard, output unchanged).
+        "sam31_concept_guard": "auto",
         # Several SAM 3.1 sessions (`small_objects` "max") need the card to
         # themselves: with less than `sam31_max_free_vram_gb` free on the
         # GPU (another job on it, or a smaller card) SAM 3.1 spills into
@@ -1083,10 +1088,15 @@ class SAM3MattePass(UtilityPass):
             return [seed_local]
         return seed_frames(n, seed_local, int(self.params.get("sam31_seed_every", 40) or 0))
 
-    def _sam31_merge_config(self) -> Any:
+    def _sam31_merge_config(self, n_seeds: int = 1) -> Any:
+        """Merge settings; `n_seeds` = seed frames of the run (the concept
+        guard's "auto" turns on with more than one)."""
         from live_action_aov.passes.matte.sam31_merge import MergeConfig
 
         g = self.params.get
+        guard = g("sam31_concept_guard", "auto")
+        if str(guard).lower() == "auto":
+            guard = 0.5 if n_seeds > 1 else 0.0
         return MergeConfig(
             link_iou=float(g("sam31_link_iou", 0.5)),
             conflict_iou=float(g("sam31_conflict_iou", 0.3)),
@@ -1101,7 +1111,7 @@ class SAM3MattePass(UtilityPass):
             split_guard=float(g("sam31_split_guard", 0.25) or 0.0),
             split_frames=int(g("sam31_split_frames", 3) or 1),
             split_share=float(g("sam31_split_share", 0.5) or 0.0),
-            concept_guard=float(g("sam31_concept_guard", 0.0) or 0.0),
+            concept_guard=float(guard or 0.0),
         )
 
     def _sam31_vram_preflight(self, n_sessions: int) -> None:
@@ -1201,7 +1211,9 @@ class SAM3MattePass(UtilityPass):
         if how == "auto":
             how = "tracks" if n_sessions > 1 else "duplicates"
         if how == "tracks":
-            kept = self._sam31_merge_tracks(found, min_px, min_cov, min_frames, seen)
+            kept = self._sam31_merge_tracks(
+                found, min_px, min_cov, min_frames, seen, n_seeds=len(seeds)
+            )
         else:
             kept = self._sam31_merge_duplicates(found, min_px, min_cov, min_frames, seen)
         used = {i.track_id for i in self._instances}
@@ -1256,14 +1268,20 @@ class SAM3MattePass(UtilityPass):
         return kept
 
     def _sam31_merge_tracks(
-        self, found: list[Any], min_px: float, min_cov: float, min_frames: int, seen: list[float]
+        self,
+        found: list[Any],
+        min_px: float,
+        min_cov: float,
+        min_frames: int,
+        seen: list[float],
+        n_seeds: int = 1,
     ) -> list[Any]:
         """The sessions' tracks merged into one per object (`sam31_merge`
         "tracks"), then the floor on the merged tracks (a stitched track
         counts all its frames)."""
         from live_action_aov.passes.matte import sam31_bridge
 
-        merged, rep, frames = sam31_bridge.merge_sessions(found, self._sam31_merge_config())
+        merged, rep, frames = sam31_bridge.merge_sessions(found, self._sam31_merge_config(n_seeds))
         _log.info(
             "SAM 3.1: %d raw track(s) -> %d object(s) (%d linked across sessions, "
             "%d fragments stitched, %d duplicates merged, %d glitch frames dropped, "
