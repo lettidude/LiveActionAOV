@@ -114,10 +114,14 @@ def _make(scale: float = 0.37, room: list | None = None, tilt: float = -8.0):
             continue
         cam = np.array([(u + 0.5 - DW / 2) / fx * z, -(v + 0.5 - DH / 2) / fx * z, -z])
         x = rot @ cam + c
-        pts.append(ScenePoint(xyz=tuple(scale * rr @ x + shift), reprojection_error_px=0.5, track_length=5))
+        pts.append(
+            ScenePoint(xyz=tuple(scale * rr @ x + shift), reprojection_error_px=0.5, track_length=5)
+        )
     solve = CameraSolve(
         backend=BackendInfo(name="test", version="0", mapper="incremental"),
-        intrinsics=Intrinsics(fx_px=FX, fy_px=FX, cx_px=W / 2, cy_px=H / 2, width_px=W, height_px=H),
+        intrinsics=Intrinsics(
+            fx_px=FX, fy_px=FX, cx_px=W / 2, cy_px=H / 2, width_px=W, height_px=H
+        ),
         extrinsics=ext,
         points=pts,
         quality=Quality(
@@ -195,7 +199,9 @@ def test_known_distance_lock_rescales_everything() -> None:
     locked = compute_world(solve, samples, known_distance={"points": [a, b], "metres": 2 * true})
     assert locked is not None
     assert locked.block.scale_confidence == "LOCKED"
-    assert locked.block.scale_m_per_solve_unit == pytest.approx(2 * first.block.scale_m_per_solve_unit)
+    assert locked.block.scale_m_per_solve_unit == pytest.approx(
+        2 * first.block.scale_m_per_solve_unit
+    )
     assert locked.block.camera_height_m == pytest.approx(2 * first.block.camera_height_m)
 
 

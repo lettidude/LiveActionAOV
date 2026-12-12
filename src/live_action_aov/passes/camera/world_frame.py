@@ -259,7 +259,7 @@ def horizontal_planes(
             cnt = int(((np.abs((p - a) @ nn) < band) & facing(pn, ph, nn)).sum())
             if cnt > best:
                 best_n, best_a, best = nn, a, cnt
-        if best_n is None:
+        if best_n is None or best_a is None:
             break
         # Least-squares refits on a narrowing band: one refit keeps a plane
         # that leans onto the foot of the walls; a few walk it onto the floor.
@@ -335,8 +335,10 @@ def compute_world(
     if scale_override is not None:
         s_used, scale_src, scale_conf = float(scale_override), "world_scale (artist)", "LOCKED"
     elif s is not None:
-        s_used, scale_src, scale_conf = s, "depth pass on static points", _grade(
-            spread, SCALE_GOOD, SCALE_WEAK
+        s_used, scale_src, scale_conf = (
+            s,
+            "depth pass on static points",
+            _grade(spread, SCALE_GOOD, SCALE_WEAK),
         )
     elif solve.conventions.units == "metres":
         s_used, scale_src, scale_conf = 1.0, "the solve's own metres (one depth frame)", "LOW"
@@ -351,8 +353,12 @@ def compute_world(
     x, n = lift_static(solve, samples, per_for_cloud, seed=seed)
     xm, cm = x * s_used, cams * s_used
     planes = horizontal_planes(xm, n, cm, up_prior, seed=seed)
-    floor = max((p for p in planes if p.kind == "floor"), key=lambda p: p.inliers.sum(), default=None)
-    ceil = max((p for p in planes if p.kind == "ceiling"), key=lambda p: p.inliers.sum(), default=None)
+    floor = max(
+        (p for p in planes if p.kind == "floor"), key=lambda p: p.inliers.sum(), default=None
+    )
+    ceil = max(
+        (p for p in planes if p.kind == "ceiling"), key=lambda p: p.inliers.sum(), default=None
+    )
     chosen = floor or ceil
     if chosen is not None:
         up = chosen.normal
@@ -388,7 +394,7 @@ def compute_world(
     rot = np.stack([x_ax, up, z_ax])  # rows: world axes in the solve's orientation
     origin = c_ref - (float(c_ref @ up) - ground) * up
 
-    plane_rows = [
+    plane_rows: list[dict[str, float | int | str]] = [
         {
             "kind": p.kind,
             "points": int(p.inliers.sum()),

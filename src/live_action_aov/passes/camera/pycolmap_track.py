@@ -442,7 +442,9 @@ class PyColmapCameraPass(UtilityPass):
         obj_path = out_dir / file_name(shot, "points", "obj")
         # No `world` key at all without the option: the file stays as before.
         exclude = {"world"} if self._solve.world is None else None
-        json_path.write_text(self._solve.model_dump_json(indent=2, exclude=exclude), encoding="utf-8")
+        json_path.write_text(
+            self._solve.model_dump_json(indent=2, exclude=exclude), encoding="utf-8"
+        )
         nk_path.write_text(render_nuke_camera_script(self._solve), encoding="utf-8")
         write_points_ply(self._solve, ply_path)
         write_points_obj(self._solve, obj_path)
@@ -587,7 +589,7 @@ class PyColmapCameraPass(UtilityPass):
                 known_distance=self.params.get("world_known_distance"),
                 scale_override=float(scale) if scale is not None else None,
             )
-        except Exception as e:  # noqa: BLE001 - the camera itself is fine
+        except Exception as e:  # the camera itself is fine: keep it
             self._world_skipped = f"{type(e).__name__}: {e}"
             _log.warning(
                 "Camera world: not applied (%s); the camera stays in the solve's own frame.",
@@ -628,7 +630,9 @@ class PyColmapCameraPass(UtilityPass):
         assert self._solve is not None
         solved = sorted(e.frame for e in self._solve.extrinsics)
         n = max(1, int(self.params.get("world_samples") or 24))
-        pick = sorted({solved[int(round(i))] for i in np.linspace(0, len(solved) - 1, min(n, len(solved)))})
+        pick = sorted(
+            {solved[int(round(i))] for i in np.linspace(0, len(solved) - 1, min(n, len(solved)))}
+        )
         names = dict(self._frame_list)
         fov = _fov_x_deg(self._solve)
         moge = MoGe3Pass({})
