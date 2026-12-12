@@ -49,6 +49,12 @@ uses [semantic versioning](https://semver.org/).
 - **Cryptomatte IDs stay clean on proxy runs** (`proxy_upscale: "nearest"` on the cryptomatte pass,
   off by default). The proxy result is scaled back to the plate without blending neighbouring IDs,
   so every ID in the EXR is an object of the manifest.
+- **SAM 3.1: small parts held through the shot.** For close-ups with small parts such as ears,
+  `sam31_seed_frames` `multi` looks on several frames (slower). Whenever SAM 3.1 looks on several
+  frames, including `small_objects` `max`, each concept now keeps its own pixels, so a small part
+  keeps its own matte next to the concept around it (`sam31_concept_guard`, `auto`; `0` turns it
+  off). `sam31_seed_concepts` limits the extra seed frames to the concepts you list (not
+  recommended: the parts come out weaker). Runs on one seed frame (the default) are unchanged.
 - **Models window and `liveaov models`.** Every model file the passes use is now listed with its
   size, licence, whether it is in the default (commercial-safe) set, and whether it is on this
   machine (menu *Models > Models...*, or `liveaov models list`). *Verify* (`liveaov models verify`)
