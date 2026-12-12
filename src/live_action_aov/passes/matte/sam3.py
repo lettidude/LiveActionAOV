@@ -439,9 +439,9 @@ class SAM3MattePass(UtilityPass):
         "sam31_post_batch": 0,  # frames post-processed at once; 0 = the model's
         "sam31_seed_frames": "auto",
         # Several seed frames ("multi") are for close-ups with small parts
-        # (ears, glasses) that one seed frame misses; slower (one session per
+        # such as ears that one seed frame misses; slower (one session per
         # seed frame). Which concepts get them: "all" (recommended), or a list
-        # (e.g. ["ears", "glasses"]; not recommended: a part seeded alone
+        # (e.g. ["ears"]; not recommended: a part seeded alone
         # loses the other concepts around it and comes out weaker); the other
         # concepts keep the primary seed only (faster).
         "sam31_seed_concepts": "all",
