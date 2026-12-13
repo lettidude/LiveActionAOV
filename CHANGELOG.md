@@ -13,10 +13,30 @@ uses [semantic versioning](https://semver.org/).
   uses the GPU memory that is free when it starts: a shot that does not fit goes to SAM 3 at once,
   instead of spilling into system RAM on Windows and running much slower. `sam31_no_spill: false`
   brings back the old behaviour.
+- **Models window and `liveaov models`.** Every model file the passes use is now listed with its
+  size, licence, whether it is in the default (commercial-safe) set, and whether it is on this
+  machine (menu *Models > Models...*, or `liveaov models list`). *Verify* (`liveaov models verify`)
+  checks every file against its checksum. *Download* fetches a model at a fixed revision and shows
+  its licence first. *Export pack* / *Import pack* (`liveaov models export <folder>` /
+  `liveaov models import <folder>`) move models to a machine without internet: the pack is one
+  folder with a `MANIFEST.json` and a `LICENSES/` folder, the same layout the Nuke tools read, so a
+  studio keeps one models folder for both. Import checks every file and never overwrites one that
+  differs. The cache the passes read is unchanged.
+- **Non-commercial models stay out of the way.** New setting *Show non-commercial models* in the
+  Models window, off by default: non-commercial models are hidden from the Passes list and the
+  Models window until you turn it on and tick that you understand. Non-commercial and GPL models
+  are never downloaded, exported or imported without an explicit yes (a tick in the GUI,
+  `--accept-licence` on the command line).
 - **Help > Licence.** Shows whether this install runs under the free use terms (individuals,
   freelancers, companies and studios under 10 people, and non-commercial use) or a commercial
   licence, with a button that opens the folder where a commercial licence file goes. It only
   reports: nothing is ever blocked, nothing is sent anywhere. Each run log notes the licence kind.
+- **Relative flow confidence** (`fb_mode: relative` on the flow passes, CLI `--flow-confidence relative`;
+  default stays `absolute`, output unchanged). The forward-backward check that makes `flow.confidence`
+  and `flow.occlusion` now has a mode whose tolerance grows with the motion, so fast-moving subjects
+  are not marked unreliable just for moving fast, and pixels whose motion leaves the frame are
+  marked unreliable (confidence 0). The automatic temporal smoothing uses the same check as the
+  flow pass it reads.
 - **Steady depth in metres, now the default depth.** *Video Depth Anything, metres (steady, softer)*
   (`video_depth_steady`): the depth holds still from frame to frame like Video Depth Anything's,
   and is in metres like MoGe-3's, so `P` stays in metres too and matches `Z`. **Use the recommended
@@ -85,6 +105,9 @@ uses [semantic versioning](https://semver.org/).
   detail.
 
 ### Changed
+- *Models > Download all models (prefetch)* and `liveaov prefetch --all` no longer fetch the
+  non-commercial and GPL models; they list them instead. Get them from the Models window, with
+  `liveaov models download <id> --accept-licence <id>`, or with `prefetch --all --include-restricted`.
 - **MoGe-3 depth holds its scale on locked-off shots, no camera needed.** The frame-to-frame scale is now
   measured on the still background only: outside every SAM mask, and through the motion vectors when
   the run has them. When the background does not move (a locked-off or nodal shot) the scale is held

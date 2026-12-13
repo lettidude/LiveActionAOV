@@ -1,0 +1,712 @@
+{
+ "format": "laov.models_manifest/1",
+ "generated": "2026-11-30",
+ "licences": {
+  "Apache-2.0": {
+   "name": "Apache License 2.0",
+   "url": "https://www.apache.org/licenses/LICENSE-2.0",
+   "commercial": true,
+   "copyleft": false
+  },
+  "MIT": {
+   "name": "MIT License",
+   "url": "https://opensource.org/license/mit",
+   "commercial": true,
+   "copyleft": false
+  },
+  "BSD-3-Clause": {
+   "name": "BSD 3-Clause (torchvision weights)",
+   "url": "https://github.com/pytorch/vision/blob/main/LICENSE",
+   "commercial": true,
+   "copyleft": false
+  },
+  "SAM-License-1.0": {
+   "name": "SAM License",
+   "url": "https://huggingface.co/facebook/sam3/blob/main/LICENSE",
+   "commercial": true,
+   "copyleft": false,
+   "note": "Commercial use allowed; the licence excludes military and some other uses."
+  },
+  "GPL-3.0-only": {
+   "name": "GNU GPL v3",
+   "url": "https://www.gnu.org/licenses/gpl-3.0.html",
+   "commercial": true,
+   "copyleft": true,
+   "note": "The mattes it makes may be delivered in paid work; the code and weights are GPL-3.0 and are never bundled with LiveActionAOV."
+  },
+  "LicenseRef-DSINE-Imperial-NC": {
+   "name": "DSINE licence (Imperial College London, non-commercial)",
+   "url": "https://github.com/baegwangbin/DSINE/blob/main/LICENSE",
+   "commercial": false,
+   "copyleft": false
+  },
+  "CC-BY-NC-4.0": {
+   "name": "Creative Commons BY-NC 4.0 (non-commercial)",
+   "url": "https://creativecommons.org/licenses/by-nc/4.0/",
+   "commercial": false,
+   "copyleft": false
+  },
+  "LicenseRef-SVD-NC": {
+   "name": "Stable Video Diffusion licence (treated as non-commercial here)",
+   "url": "https://huggingface.co/stabilityai/stable-video-diffusion-img2vid-xt/blob/main/LICENSE.md",
+   "commercial": false,
+   "copyleft": false
+  },
+  "Apple-ML-Research": {
+   "name": "Apple Machine Learning Research Model licence (non-commercial)",
+   "url": "https://huggingface.co/apple/DepthPro/blob/main/LICENSE",
+   "commercial": false,
+   "copyleft": false
+  },
+  "NTU-S-Lab-1.0": {
+   "name": "NTU S-Lab License 1.0 (non-commercial)",
+   "url": "https://github.com/pq-yang/MatAnyone/blob/main/LICENSE",
+   "commercial": false,
+   "copyleft": false
+  },
+  "LicenseRef-LTX-2-Community": {
+   "name": "LTX-2.x Community License",
+   "url": "https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2_x",
+   "commercial": true,
+   "copyleft": false,
+   "note": "Free under the revenue limit the licence sets; above it a paid licence."
+  }
+ },
+ "no_weights": {
+  "chroma_key": "pure maths, no model",
+  "screen_pull": "pure maths, no model"
+ },
+ "models": [
+  {
+   "id": "raft_large",
+   "label": "RAFT large (motion)",
+   "passes": [
+    "flow"
+   ],
+   "licence": "BSD-3-Clause",
+   "default_set": true,
+   "source": {
+    "kind": "torch_checkpoint",
+    "url": "https://download.pytorch.org/models/raft_large_C_T_SKHT_V2-ff5fadd5.pth"
+   },
+   "files": [
+    {
+     "path": "raft_large_C_T_SKHT_V2-ff5fadd5.pth",
+     "bytes": 21106607,
+     "sha256": "ff5fadd56d26b40647388883af1547351ea17868b765c05b27231e72dd16a322"
+    }
+   ],
+   "gated": false,
+   "pinned": true,
+   "note": ""
+  },
+  {
+   "id": "megaflow",
+   "label": "MegaFlow (large motion)",
+   "passes": [
+    "flow_megaflow"
+   ],
+   "licence": "Apache-2.0",
+   "default_set": true,
+   "source": {
+    "kind": "hf",
+    "repo": "Kristen-Z/MegaFlow",
+    "revision": "b4c5c33800b8fa88e047d2eb70ae74b0feca606d"
+   },
+   "files": [
+    {
+     "path": "megaflow-flow.safetensors",
+     "bytes": 3744990496,
+     "sha256": "6b8524bdce14f35abeaebdd11a315d28f7845a67d2f03225270243fe84423790"
+    }
+   ],
+   "gated": false,
+   "pinned": true,
+   "note": ""
+  },
+  {
+   "id": "resnet34_imagenet",
+   "label": "ResNet-34 backbone (MegaFlow)",
+   "passes": [
+    "flow_megaflow"
+   ],
+   "licence": "BSD-3-Clause",
+   "default_set": true,
+   "source": {
+    "kind": "torch_checkpoint",
+    "url": "https://download.pytorch.org/models/resnet34-b627a593.pth"
+   },
+   "files": [
+    {
+     "path": "resnet34-b627a593.pth",
+     "bytes": 87319819,
+     "sha256": "b627a593bcbe140c234610266fe4f8ae95ea42fc881d091c9b6052e6b1d0590f"
+    }
+   ],
+   "gated": false,
+   "pinned": true,
+   "note": ""
+  },
+  {
+   "id": "depth_anything_v2_small",
+   "label": "Depth Anything V2 Small",
+   "passes": [
+    "depth_anything_v2"
+   ],
+   "licence": "Apache-2.0",
+   "default_set": true,
+   "source": {
+    "kind": "hf",
+    "repo": "depth-anything/Depth-Anything-V2-Small-hf",
+    "revision": "5426e4f0f36572d16453bbda7a8389317b1bef99"
+   },
+   "files": [
+    {
+     "path": "config.json",
+     "bytes": 950,
+     "sha256": "c56698d3643dde1f83ea2212759e6b31a22b8f827246a36dd007ee8a22b3ff75"
+    },
+    {
+     "path": "model.safetensors",
+     "bytes": 99173660,
+     "sha256": "3152477ce0d8d6978d76b995120de97cb5b928701fd0f817769f59e249a16b70"
+    },
+    {
+     "path": "preprocessor_config.json",
+     "bytes": 775,
+     "sha256": "d41175c0d889477ca8fc67191e540faef14baf6275157b3fdecf78469e6bbf84"
+    }
+   ],
+   "gated": false,
+   "pinned": true,
+   "note": ""
+  },
+  {
+   "id": "video_depth_anything_small",
+   "label": "Video Depth Anything Small",
+   "passes": [
+    "video_depth_anything",
+    "video_depth_steady"
+   ],
+   "licence": "Apache-2.0",
+   "default_set": true,
+   "source": {
+    "kind": "hf",
+    "repo": "depth-anything/Video-Depth-Anything-Small",
+    "revision": "256875362cff76724b920335dfb4b29dd611f66e"
+   },
+   "files": [
+    {
+     "path": "video_depth_anything_vits.pth",
+     "bytes": 116440756,
+     "sha256": "13379300b739e659f076a59d52e9801bd8d38c541a7e71f73bbca4dcfb013609"
+    }
+   ],
+   "gated": false,
+   "pinned": true,
+   "note": ""
+  },
+  {
+   "id": "metric_video_depth_anything_small",
+   "label": "Video Depth Anything Small, metric",
+   "passes": [
+    "video_depth_anything",
+    "video_depth_steady"
+   ],
+   "licence": "Apache-2.0",
+   "default_set": false,
+   "note": "Only when the metric source is chosen.",
+   "source": {
+    "kind": "hf",
+    "repo": "depth-anything/Metric-Video-Depth-Anything-Small",
+    "revision": "273d090f2ce17df50c2872d82c8322c45da5b4dd"
+   },
+   "files": [
+    {
+     "path": "metric_video_depth_anything_vits.pth",
+     "bytes": 116444063,
+     "sha256": "3c28432b4e1f0d7bb31cad5151b6313b49457db5aa58d82e85bfb0f8b1311b33"
+    }
+   ],
+   "gated": false,
+   "pinned": true
+  },
+  {
+   "id": "moge3_vitl",
+   "label": "MoGe-3 ViT-L (depth, normals, P)",
+   "passes": [
+    "moge3",
+    "video_depth_steady"
+   ],
+   "licence": "MIT",
+   "default_set": true,
+   "source": {
+    "kind": "hf",
+    "repo": "Ruicheng/moge-3-vitl",
+    "revision": "184008f877d7ad1ad4c2cd2182a9bd1f63d0e5be"
+   },
+   "files": [
+    {
+     "path": "model.pt",
+     "bytes": 1481333394,
+     "sha256": "9b41b7b9f65ad80aab7ad686f5e9cc0d1fd33f1964022618dfbcd52fc1fb7925"
+    }
+   ],
+   "gated": false,
+   "pinned": true,
+   "note": ""
+  },
+  {
+   "id": "sam3",
+   "label": "SAM 3 (mattes, Cryptomatte)",
+   "passes": [
+    "sam3_matte"
+   ],
+   "licence": "SAM-License-1.0",
+   "default_set": true,
+   "source": {
+    "kind": "hf",
+    "repo": "facebook/sam3",
+    "revision": "3c879f39826c281e95690f02c7821c4de09afae7"
+   },
+   "files": [
+    {
+     "path": "config.json",
+     "bytes": 25843,
+     "sha256": "4616385e4b21f2e5e22c875b65679185cbccfa95de42542b9166f7dc3d57160f"
+    },
+    {
+     "path": "merges.txt",
+     "bytes": 524619,
+     "sha256": "9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a"
+    },
+    {
+     "path": "model.safetensors",
+     "bytes": 3439938512,
+     "sha256": "6d06f0a5f84e435071fe6603e61d0b4cc7b40e0d39d487cfd4d67d8cc11cc14a"
+    },
+    {
+     "path": "processor_config.json",
+     "bytes": 1712,
+     "sha256": "6420cf2671fa9309ea95bc0144a8b9861666d1c5f43c8db09e410dacda974fce"
+    },
+    {
+     "path": "special_tokens_map.json",
+     "bytes": 588,
+     "sha256": "2cdb3b8331a60c92fc1e55a13e9fd61fd2293c5a51275fdcccd62b780052530e"
+    },
+    {
+     "path": "tokenizer.json",
+     "bytes": 3642073,
+     "sha256": "6d9109cc838977f3ca94a379eec36aecc7c807e1785cd729660ca2fc0171fb35"
+    },
+    {
+     "path": "tokenizer_config.json",
+     "bytes": 799,
+     "sha256": "39670ad98457fe8f14ca59f6bb74591e9fc850974380a63993e5b8ffc865baa2"
+    },
+    {
+     "path": "vocab.json",
+     "bytes": 862328,
+     "sha256": "5047b556ce86ccaf6aa22b3ffccfc52d391ea4accdab9c2f2407da5b742d4363"
+    }
+   ],
+   "gated": true,
+   "pinned": true,
+   "note": ""
+  },
+  {
+   "id": "sam3_1",
+   "label": "SAM 3.1 multiplex (mattes, when SAM 3.1 is set up)",
+   "passes": [
+    "sam3_matte"
+   ],
+   "licence": "SAM-License-1.0",
+   "default_set": false,
+   "note": "Used by the matte pass only after `liveaov setup-sam31`.",
+   "source": {
+    "kind": "hf",
+    "repo": "facebook/sam3.1",
+    "revision": "daa63191845a41281374e725f4c9e51c7a824460"
+   },
+   "files": [
+    {
+     "path": "sam3.1_multiplex.pt",
+     "bytes": 3502755717,
+     "sha256": "0567debeec80ba4ac6369540c6c248025283cb3ff2b92827509e57e2b3541cb6"
+    }
+   ],
+   "gated": true,
+   "pinned": true
+  },
+  {
+   "id": "birefnet_portrait",
+   "label": "BiRefNet portrait (soft edges)",
+   "passes": [
+    "birefnet_refiner",
+    "vitmatte_refiner"
+   ],
+   "licence": "MIT",
+   "default_set": true,
+   "source": {
+    "kind": "hf",
+    "repo": "ZhengPeng7/BiRefNet-portrait",
+    "revision": "b6561965a70070d9143fd9e558f6ca3c481510db"
+   },
+   "files": [
+    {
+     "path": "BiRefNet_config.py",
+     "bytes": 298,
+     "sha256": "e7b8c2a74f6cea6a59553d517f71d47f2c1d90e670a13416af17c25fe2f3dc52"
+    },
+    {
+     "path": "birefnet.py",
+     "bytes": 92134,
+     "sha256": "2a45b4e0ece72d7c4212bca1a988e7d7e52bfe9f98ec59c58b8809c8a8b7a831"
+    },
+    {
+     "path": "config.json",
+     "bytes": 414,
+     "sha256": "68a27b9f0058e0d81f8b32655c3b5b8d82838c523243a2851b8269dd3f080a0e"
+    },
+    {
+     "path": "model.safetensors",
+     "bytes": 884878856,
+     "sha256": "4a4eb3a5469b75f0cccaec6772c22fc30e6c12ed429c2c0ba71b43e3d8d97182"
+    }
+   ],
+   "gated": false,
+   "pinned": true,
+   "note": ""
+  },
+  {
+   "id": "vitmatte_base",
+   "label": "ViTMatte base (trimap soft edges)",
+   "passes": [
+    "vitmatte_refiner"
+   ],
+   "licence": "MIT",
+   "default_set": true,
+   "source": {
+    "kind": "hf",
+    "repo": "hustvl/vitmatte-base-composition-1k",
+    "revision": "bf486d01a7d9e3dbcc8400f7942835caf0eaf76e"
+   },
+   "files": [
+    {
+     "path": "config.json",
+     "bytes": 783,
+     "sha256": "67d70e8cbd850adfde5714af6e1b4078cd266b8867a362cdf6023f1f9e045634"
+    },
+    {
+     "path": "preprocessor_config.json",
+     "bytes": 284,
+     "sha256": "0db558038b96a3f5c97e46d4ec8966fcc479e9aa58a391bca60b5094a5f7fee0"
+    },
+    {
+     "path": "pytorch_model.bin",
+     "bytes": 386836309,
+     "sha256": "b2521bcc4b719fb24611c39605b6642162fd7502e69b3cc846506ca921757b41"
+    }
+   ],
+   "gated": false,
+   "pinned": true,
+   "note": ""
+  },
+  {
+   "id": "rvm_mobilenetv3",
+   "label": "Robust Video Matting (MobileNetV3)",
+   "passes": [
+    "rvm_refiner"
+   ],
+   "licence": "GPL-3.0-only",
+   "default_set": false,
+   "source": {
+    "kind": "torch_checkpoint",
+    "url": "https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3.pth",
+    "hub_repo": "PeterL1n/RobustVideoMatting",
+    "hub_ref": "master"
+   },
+   "files": [
+    {
+     "path": "rvm_mobilenetv3.pth",
+     "bytes": 15217721,
+     "sha256": "3c7c1d92033f7c38d6577c481d13a195d7d80a159b960f4f3119ac7b534cf4f8"
+    }
+   ],
+   "gated": false,
+   "pinned": true,
+   "note": ""
+  },
+  {
+   "id": "dsine",
+   "label": "DSINE (normals)",
+   "passes": [
+    "dsine"
+   ],
+   "licence": "LicenseRef-DSINE-Imperial-NC",
+   "default_set": false,
+   "source": {
+    "kind": "torch_checkpoint",
+    "url": "https://huggingface.co/camenduru/DSINE/resolve/eb7c7991e19351cef4ead99811fc1117595b6bff/dsine.pt",
+    "hub_repo": "baegwangbin/DSINE",
+    "hub_ref": "main"
+   },
+   "files": [
+    {
+     "path": "dsine.pt",
+     "bytes": 291298581,
+     "sha256": "629472c66ea9ec83bab6ba7c957ad7d983bb9c91063a54ad74ff5b8229cbf22f"
+    }
+   ],
+   "gated": false,
+   "pinned": true,
+   "note": ""
+  },
+  {
+   "id": "dsine_efficientnet_b5",
+   "label": "EfficientNet-B5 AP backbone (DSINE)",
+   "passes": [
+    "dsine"
+   ],
+   "licence": "LicenseRef-DSINE-Imperial-NC",
+   "default_set": false,
+   "note": "Backbone weights are Apache-2.0 (timm); listed under DSINE's licence because only DSINE uses them.",
+   "source": {
+    "kind": "torch_checkpoint",
+    "url": "https://github.com/rwightman/pytorch-image-models/releases/download/v0.1-weights/tf_efficientnet_b5_ap-9e82fae8.pth"
+   },
+   "files": [
+    {
+     "path": "tf_efficientnet_b5_ap-9e82fae8.pth",
+     "bytes": 122403150,
+     "sha256": "9e82fae840d76e8d3d64d363b3dca7678a597e1d086b9affdb78eb3f38a3da16"
+    }
+   ],
+   "gated": false,
+   "pinned": true
+  },
+  {
+   "id": "depthcrafter",
+   "label": "DepthCrafter UNet",
+   "passes": [
+    "depthcrafter"
+   ],
+   "licence": "CC-BY-NC-4.0",
+   "default_set": false,
+   "source": {
+    "kind": "hf",
+    "repo": "tencent/DepthCrafter",
+    "revision": "f2207fa67e799d3cac41b0a051bb051401137a5b"
+   },
+   "files": [
+    {
+     "path": "config.json",
+     "bytes": 891,
+     "sha256": "20dd305eb822d45a81cf0c1cb61d197770893276ca7cb1123fe18cc34c0713b8"
+    },
+    {
+     "path": "diffusion_pytorch_model.safetensors",
+     "bytes": 3049435868,
+     "sha256": "48feba12ce91f2ba2e7d3853bfcdd50ad45a4980be227f43f5add28baa451f94"
+    }
+   ],
+   "gated": false,
+   "pinned": true,
+   "note": ""
+  },
+  {
+   "id": "svd_xt",
+   "label": "Stable Video Diffusion XT (DepthCrafter base)",
+   "passes": [
+    "depthcrafter"
+   ],
+   "licence": "LicenseRef-SVD-NC",
+   "default_set": false,
+   "source": {
+    "kind": "hf",
+    "repo": "stabilityai/stable-video-diffusion-img2vid-xt",
+    "revision": "9e43909513c6714f1bc78bcb44d96e733cd242aa"
+   },
+   "files": [
+    {
+     "path": "feature_extractor/preprocessor_config.json",
+     "bytes": 518,
+     "sha256": "4db495644e3e5bd8fcac52f70e7fc0b413c911086021acf73ac30e5911166e95"
+    },
+    {
+     "path": "image_encoder/config.json",
+     "bytes": 685,
+     "sha256": "65da4496f116d2b297fe864e0f31242fbc57e26a5d95b93310f2034e1e90d0ec"
+    },
+    {
+     "path": "image_encoder/model.fp16.safetensors",
+     "bytes": 1264217240,
+     "sha256": "ae616c24393dd1854372b0639e5541666f7521cbe219669255e865cb7f89466a"
+    },
+    {
+     "path": "model_index.json",
+     "bytes": 496,
+     "sha256": "9119b8837600736ae38009c5dc80c76112307cb2d229a2cfb477d54c329ff53d"
+    },
+    {
+     "path": "scheduler/scheduler_config.json",
+     "bytes": 533,
+     "sha256": "59aa43afc33395efd40fe94c7369c0477b81698f4b65b63e3ae06f26269876d5"
+    },
+    {
+     "path": "unet/config.json",
+     "bytes": 984,
+     "sha256": "9c44e614afa89887aeeeae3113ba73a53fabacbc545ae1237c44c99d0e80fb54"
+    },
+    {
+     "path": "vae/config.json",
+     "bytes": 607,
+     "sha256": "8f34272db69f7e2c615da6142ca3f9fdcd7b682bcfd903ceb15035fea79a8303"
+    },
+    {
+     "path": "vae/diffusion_pytorch_model.fp16.safetensors",
+     "bytes": 195531910,
+     "sha256": "af602cd0eb4ad6086ec94fbf1438dfb1be5ec9ac03fd0215640854e90d6463a3"
+    }
+   ],
+   "gated": false,
+   "pinned": true,
+   "note": ""
+  },
+  {
+   "id": "normalcrafter",
+   "label": "NormalCrafter",
+   "passes": [
+    "normalcrafter"
+   ],
+   "licence": "CC-BY-NC-4.0",
+   "default_set": false,
+   "source": {
+    "kind": "hf",
+    "repo": "Yanrui95/NormalCrafter",
+    "revision": "7e24d68d86ae008fe08ef50b4e51cd2fc2c8cf57"
+   },
+   "files": [
+    {
+     "path": "feature_extractor/preprocessor_config.json",
+     "bytes": 518,
+     "sha256": "4db495644e3e5bd8fcac52f70e7fc0b413c911086021acf73ac30e5911166e95"
+    },
+    {
+     "path": "image_encoder/config.json",
+     "bytes": 685,
+     "sha256": "65da4496f116d2b297fe864e0f31242fbc57e26a5d95b93310f2034e1e90d0ec"
+    },
+    {
+     "path": "image_encoder/model.fp16.safetensors",
+     "bytes": 1264217240,
+     "sha256": "ae616c24393dd1854372b0639e5541666f7521cbe219669255e865cb7f89466a"
+    },
+    {
+     "path": "model_index.json",
+     "bytes": 496,
+     "sha256": "9119b8837600736ae38009c5dc80c76112307cb2d229a2cfb477d54c329ff53d"
+    },
+    {
+     "path": "scheduler/scheduler_config.json",
+     "bytes": 533,
+     "sha256": "59aa43afc33395efd40fe94c7369c0477b81698f4b65b63e3ae06f26269876d5"
+    },
+    {
+     "path": "unet/config.json",
+     "bytes": 1028,
+     "sha256": "d35dfa3b19a4c7dcd10a4f72176ebc4e5cd40e463cd16626a13815017e2b6ebc"
+    },
+    {
+     "path": "unet/diffusion_pytorch_model.safetensors",
+     "bytes": 3049435868,
+     "sha256": "03095971efc7c439767c3a42d78ded3bc0acb3f51acbfc588c9de76c59bb27cb"
+    },
+    {
+     "path": "vae/config.json",
+     "bytes": 553,
+     "sha256": "64c66ac3376c18804b6362024e106660129ad8372f7a368a3a638e133c2b149d"
+    },
+    {
+     "path": "vae/diffusion_pytorch_model.safetensors",
+     "bytes": 195531910,
+     "sha256": "d3f871a35fabb1522da6cc7a8507f6c53a503c4d535e820620d4341209536943"
+    }
+   ],
+   "gated": false,
+   "pinned": true,
+   "note": ""
+  },
+  {
+   "id": "depthpro",
+   "label": "DepthPro",
+   "passes": [
+    "depthpro"
+   ],
+   "licence": "Apple-ML-Research",
+   "default_set": false,
+   "pinned": false,
+   "note": "The pass's default model id holds the original checkpoint, not the transformers files the pass loads: not downloadable from here yet.",
+   "source": {
+    "kind": "hf",
+    "repo": "apple/DepthPro",
+    "revision": null
+   },
+   "files": [],
+   "gated": false
+  },
+  {
+   "id": "matanyone",
+   "label": "MatAnyone (refiner, not finished)",
+   "passes": [
+    "matanyone2"
+   ],
+   "licence": "NTU-S-Lab-1.0",
+   "default_set": false,
+   "pinned": false,
+   "note": "The pass is a stub: nothing to download.",
+   "source": {
+    "kind": "torch_hub_repo",
+    "hub_repo": "pq-yang/MatAnyone"
+   },
+   "files": [],
+   "gated": false
+  },
+  {
+   "id": "ltx_alpha",
+   "label": "LTX-2.5 Alpha (in your ComfyUI)",
+   "passes": [
+    "ltx_alpha_refiner"
+   ],
+   "licence": "LicenseRef-LTX-2-Community",
+   "default_set": false,
+   "source": {
+    "kind": "external",
+    "where": "Your ComfyUI models folder (Models > ComfyUI for LTX Alpha)."
+   },
+   "files": [],
+   "gated": false,
+   "pinned": false,
+   "note": ""
+  },
+  {
+   "id": "marigold_v2",
+   "label": "Marigold V2 (its own environment)",
+   "passes": [
+    "marigold_v2_albedo",
+    "marigold_v2_depth_seethrough"
+   ],
+   "licence": "Apache-2.0",
+   "default_set": false,
+   "source": {
+    "kind": "external",
+    "where": "The separate Marigold V2 environment (LAAOV_MARIGOLD_V2_DIR)."
+   },
+   "files": [],
+   "gated": false,
+   "pinned": false,
+   "note": ""
+  }
+ ]
+}

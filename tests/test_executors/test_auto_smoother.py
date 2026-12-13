@@ -172,3 +172,75 @@ def test_smoother_NOT_wired_when_no_flow_pass(test_plate_1080p: Path) -> None:
     )[0]
     _, attrs = read_exr(sidecar)
     assert "liveaov/smooth/post_processors" not in attrs
+
+
+class _FakeRelativeFlowPass(_FakeFlowPass):
+    """Same fake flow, configured for the relative flow-confidence mode."""
+
+    name = "fake_relflow_for_smooth_test"
+    DEFAULT_PARAMS = {"fb_mode": "relative", "inference_resolution": 64}
+
+
+def _latest_sidecar_attrs(plate: Path) -> dict[str, Any]:
+    from live_action_aov.io.oiio_io import read_exr
+
+    sidecar = sorted(
+        (sorted(plate.parent.joinpath("out", plate.name).glob("v*"))[-1] / "passes").glob(
+            "*.utility.*.exr"
+        )
+    )[0]
+    _, attrs = read_exr(sidecar)
+    return attrs
+
+
+@pytest.mark.skipif(not HAS_OIIO, reason="OpenImageIO not installed")
+def test_smoother_follows_flow_pass_relative_mode(test_plate_1080p: Path) -> None:
+    get_registry().register_pass("fake_relflow_for_smooth_test", _FakeRelativeFlowPass)
+    result = runner.invoke(
+        app,
+        [
+            "run-shot",
+            str(test_plate_1080p),
+            "--out",
+            str(test_plate_1080p.parent / "out"),
+            "--passes",
+            "fake_relflow_for_smooth_test,fake_depth_for_smooth_test",
+        ],
+    )
+    assert result.exit_code == 0, result.stdout
+    attrs = _latest_sidecar_attrs(test_plate_1080p)
+    key = "liveaov/smooth/temporal_smooth::fake_depth_for_smooth_test/fb_mode"
+    assert attrs.get(key) == "relative"
+
+
+@pytest.mark.skipif(not HAS_OIIO, reason="OpenImageIO not installed")
+def test_smoother_absolute_by_default_adds_no_mode_stamp(test_plate_1080p: Path) -> None:
+    result = runner.invoke(
+        app,
+        [
+            "run-shot",
+            str(test_plate_1080p),
+            "--out",
+            str(test_plate_1080p.parent / "out"),
+            "--passes",
+            "fake_flow_for_smooth_test,fake_depth_for_smooth_test",
+        ],
+    )
+    assert result.exit_code == 0, result.stdout
+    attrs = _latest_sidecar_attrs(test_plate_1080p)
+    assert not any(k.endswith("/fb_mode") for k in attrs)
+
+
+def test_cli_rejects_unknown_flow_confidence(test_plate_1080p: Path) -> None:
+    result = runner.invoke(
+        app,
+        [
+            "run-shot",
+            str(test_plate_1080p),
+            "--passes",
+            "fake_flow_for_smooth_test",
+            "--flow-confidence",
+            "loose",
+        ],
+    )
+    assert result.exit_code == 2
