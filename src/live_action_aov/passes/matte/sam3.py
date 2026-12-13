@@ -483,6 +483,12 @@ class SAM3MattePass(UtilityPass):
         # says so. Asking for "sam3.1" by name never falls back.
         "detector": "auto",
         "sam31_min_vram_gb": 24.0,
+        # `sam31_no_spill`: hold SAM 3.1 to the GPU memory free when it starts.
+        # A shot that does not fit then stops at once and is redone with SAM 3,
+        # instead of the driver spilling it into system RAM (Windows) and the
+        # run crawling. "auto" = on when `detector` is "auto" (there is a SAM 3
+        # to fall back to), off when SAM 3.1 is asked for by name. false = as before.
+        "sam31_no_spill": "auto",
         "sam31_python": "",  # its python.exe; "" = $LAOV_SAM31_PYTHON
         "sam31_checkpoint": "",  # "" = sam3.1_multiplex.pt from the HF cache
         "sam31_timeout_s": 3600,
@@ -555,6 +561,11 @@ class SAM3MattePass(UtilityPass):
         "sam31_seed_concepts": "all",
         "sam31_seed_every": 40,
         "sam31_tiles": "off",
+        # Crowd mode: scenery concepts (`scenery_labels`: sky, water, building,
+        # tree ...) are tracked on the whole frame only, never on the zoomed
+        # tiles, where a tile's piece of sky can come back as its own
+        # rectangular object. True = every concept on the tiles too (as before).
+        "sam31_tile_scenery": False,
         "sam31_tile_absorb": 0.7,  # 0 = off
         "sam31_tile_absorb_frames": 0.5,
         "sam31_tile_absorb_cut": 0.25,
@@ -1181,6 +1192,7 @@ class SAM3MattePass(UtilityPass):
             timeout_s=float(self.params.get("sam31_timeout_s", 3600)),
             checkpoint=str(self.params.get("sam31_checkpoint", "") or ""),
             device=forced_device(self.device_support) or "",
+            no_spill=sam31_no_spill(self.params),
         )
         min_cov = float(self.params.get("sam31_min_peak_coverage", 0.005))
         min_frames = int(self.params.get("sam31_min_frames", 3))
@@ -1332,11 +1344,25 @@ class SAM3MattePass(UtilityPass):
                 "tile_work_size": int(gp("sam31_tile_work_size", 0) or 0),
                 "free_between": bool(gp("sam31_free_between", False)),
                 "split_dense": str(gp("sam31_tile_split", "off")).lower() == "dense",
-                "info": info,
             }
+        # (concepts, seed frames, tiles) per worker run.
+        plan = [(cs, sd, tiles) for cs, sd in runs]
+        if tiles and not bool(gp("sam31_tile_scenery", False)):
+            is_scenery = _scenery_label_test(gp("scenery_labels", "auto"))
+            plan = []
+            for cs, sd in runs:
+                fg = [c for c in cs if not is_scenery(c)]
+                bg = [c for c in cs if is_scenery(c)]
+                plan += [(fg, sd, tiles)] if fg else []
+                plan += [(bg, sd, [])] if bg else []
+            whole = [c for cs, _sd, rt in plan if not rt for c in cs]
+            if whole:
+                _log.info("SAM 3.1 crowd: scenery %s tracked on the whole frame only.", whole)
         found = []
-        for run_concepts, run_seeds in runs:
-            found += sam31_bridge.run_sam31_small(
+        for run_concepts, run_seeds, run_tiles in plan:
+            run_info: dict[str, Any] = {}
+            run_kw: dict[str, Any] = {**crowd_kw, "info": run_info} if tiles else crowd_kw
+            got = sam31_bridge.run_sam31_small(
                 frames,
                 run_concepts,
                 run_seeds,
@@ -1346,15 +1372,20 @@ class SAM3MattePass(UtilityPass):
                     int(self.params.get("crowd_cap", 0) or 0),
                 ),
                 post_batch=int(self.params.get("sam31_post_batch", 0) or 0),
-                tiles=tiles,
+                tiles=run_tiles,
                 plate_frame=plate_frame,
                 plate_hw=(dh, dw),
                 work_size=int(self.params.get("sam31_work_size", 1024) or 0),
                 work_above=int(self.params.get("sam31_work_size_above", 1920) or 0),
                 timeout_s=float(self.params.get("sam31_timeout_s", 3600)),
                 checkpoint=str(self.params.get("sam31_checkpoint", "") or ""),
-                **crowd_kw,
+                device=forced_device(self.device_support) or "",
+                no_spill=sam31_no_spill(self.params),
+                **run_kw,
             )
+            if tiles:
+                _add_run_info(info, run_info, got, tiles)
+            found += got
         tiles = list(info.get("tiles", tiles))
         absorbed = 0
         if tiles and float(gp("sam31_tile_absorb", 0) or 0) > 0:
@@ -1435,7 +1466,7 @@ class SAM3MattePass(UtilityPass):
         _log.info(
             "SAM 3.1: %d object(s) kept from %d session(s).",
             len(kept),
-            sum(len(sd) * (1 + len(tiles)) * len(cs) for cs, sd in runs),
+            sum(len(sd) * (1 + len(rt)) * len(cs) for cs, sd, rt in plan),
         )
 
     def _sam31_merge_duplicates(
@@ -2178,8 +2209,7 @@ class SAM3MattePass(UtilityPass):
                 _log.warning("SAM 3.1 failed, using SAM 3 for this shot: %s", str(e)[-400:])
                 use31 = False
                 self.detector_used = "sam3"
-                self.detector_reason = "SAM 3.1 failed on this shot"
-                self.detector_fallback = str(e)[-300:]
+                self.detector_reason, self.detector_fallback = sam31_failure(str(e))
                 fallback = seed_objs(self._detect_frame(frames, seed_local, concepts))
                 if fallback:
                     self._track_objects(frames, fallback, first, area_floor)
@@ -3172,10 +3202,66 @@ def _pick_seed_frame(n_frames: int, sample_frame: Any) -> int:
     return n_frames // 2
 
 
+def sam31_no_spill(params: dict[str, Any]) -> bool:
+    """`sam31_no_spill` as a yes/no: "auto" holds SAM 3.1 to the free GPU
+    memory only when the detector is "auto", where SAM 3 takes over a shot
+    that does not fit."""
+    value = params.get("sam31_no_spill", "auto")
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text == "auto":
+            return str(params.get("detector", "auto")).strip().lower() == "auto"
+        return text in ("1", "true", "yes", "on")
+    return bool(value)
+
+
+def sam31_failure(message: str) -> tuple[str, str]:
+    """(the run report's engine reason, the fallback reason) for a SAM 3.1
+    run that failed and was redone with SAM 3. Out of GPU memory gets a
+    plain sentence: torch's own message is long and its tail says nothing."""
+    low = message.lower()
+    if "out of memory" in low or "outofmemoryerror" in low:
+        return (
+            "SAM 3.1 ran out of GPU memory on this shot",
+            "SAM 3.1 needs more GPU memory than the card had free for this shot (longer "
+            "shots and more objects need more); SAM 3 made the mattes instead. A shorter "
+            "frame range or a free card keeps SAM 3.1.",
+        )
+    return "SAM 3.1 failed on this shot", message[-300:]
+
+
 def _mean_or_zero(values: list[float]) -> float:
     if not values:
         return 0.0
     return float(sum(values) / len(values))
+
+
+def _add_run_info(
+    info: dict[str, Any], run: dict[str, Any], tracks: list[Any], tiles: list[Any]
+) -> None:
+    """Fold one SAM 3.1 worker run's crowd `run` info into the run-wide
+    `info` (several runs with `sam31_seed_concepts`): sessions added up,
+    worker time summed, peak kept. Sub-tiles a run split off are appended
+    after the earlier runs' sub-tiles, and that run's tracks and sessions
+    renumbered to match (src 0 = frames, 1..n_tiles = tiles, then sub-tiles)."""
+    n_tiles = len(tiles)
+    used = list(run.get("tiles") or tiles)
+    base = list(info.get("tiles") or used[:n_tiles])
+    off = len(base) - n_tiles  # sub-tiles of the earlier runs
+    if off:
+        for t in tracks:
+            if t.src > n_tiles:
+                t.src += off
+    sessions = [
+        {**s, "src": int(s["src"]) + off} if off and int(s.get("src", 0)) > n_tiles else dict(s)
+        for s in run.get("sessions", [])
+    ]
+    info["tiles"] = base + used[n_tiles:]
+    info["sessions"] = list(info.get("sessions", [])) + sessions
+    info["seconds"] = float(info.get("seconds") or 0.0) + float(run.get("seconds") or 0.0)
+    info["peak_vram_gb"] = max(
+        float(info.get("peak_vram_gb") or 0.0), float(run.get("peak_vram_gb") or 0.0)
+    )
 
 
 def _capped(max_objects: int, cap: int) -> int:
