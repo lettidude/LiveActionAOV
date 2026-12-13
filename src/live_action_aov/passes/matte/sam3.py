@@ -1315,11 +1315,12 @@ class SAM3MattePass(UtilityPass):
                 "tile_work_size": int(gp("sam31_tile_work_size", 0) or 0),
                 "free_between": bool(gp("sam31_free_between", False)),
                 "split_dense": str(gp("sam31_tile_split", "off")).lower() == "dense",
-                "info": info,
             }
         found = []
         for run_concepts, run_seeds in runs:
-            found += sam31_bridge.run_sam31_small(
+            run_info: dict[str, Any] = {}
+            run_kw: dict[str, Any] = {**crowd_kw, "info": run_info} if tiles else crowd_kw
+            got = sam31_bridge.run_sam31_small(
                 frames,
                 run_concepts,
                 run_seeds,
@@ -1336,8 +1337,11 @@ class SAM3MattePass(UtilityPass):
                 work_above=int(self.params.get("sam31_work_size_above", 1920) or 0),
                 timeout_s=float(self.params.get("sam31_timeout_s", 3600)),
                 checkpoint=str(self.params.get("sam31_checkpoint", "") or ""),
-                **crowd_kw,
+                **run_kw,
             )
+            if tiles:
+                _add_run_info(info, run_info, got, tiles)
+            found += got
         tiles = list(info.get("tiles", tiles))
         absorbed = 0
         if tiles and float(gp("sam31_tile_absorb", 0) or 0) > 0:
@@ -3159,6 +3163,34 @@ def _mean_or_zero(values: list[float]) -> float:
     if not values:
         return 0.0
     return float(sum(values) / len(values))
+
+
+def _add_run_info(
+    info: dict[str, Any], run: dict[str, Any], tracks: list[Any], tiles: list[Any]
+) -> None:
+    """Fold one SAM 3.1 worker run's crowd `run` info into the run-wide
+    `info` (several runs with `sam31_seed_concepts`): sessions added up,
+    worker time summed, peak kept. Sub-tiles a run split off are appended
+    after the earlier runs' sub-tiles, and that run's tracks and sessions
+    renumbered to match (src 0 = frames, 1..n_tiles = tiles, then sub-tiles)."""
+    n_tiles = len(tiles)
+    used = list(run.get("tiles") or tiles)
+    base = list(info.get("tiles") or used[:n_tiles])
+    off = len(base) - n_tiles  # sub-tiles of the earlier runs
+    if off:
+        for t in tracks:
+            if t.src > n_tiles:
+                t.src += off
+    sessions = [
+        {**s, "src": int(s["src"]) + off} if off and int(s.get("src", 0)) > n_tiles else dict(s)
+        for s in run.get("sessions", [])
+    ]
+    info["tiles"] = base + used[n_tiles:]
+    info["sessions"] = list(info.get("sessions", [])) + sessions
+    info["seconds"] = float(info.get("seconds") or 0.0) + float(run.get("seconds") or 0.0)
+    info["peak_vram_gb"] = max(
+        float(info.get("peak_vram_gb") or 0.0), float(run.get("peak_vram_gb") or 0.0)
+    )
 
 
 def _capped(max_objects: int, cap: int) -> int:
