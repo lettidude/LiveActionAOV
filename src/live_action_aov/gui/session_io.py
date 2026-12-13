@@ -115,6 +115,7 @@ def shot_to_dict(s: ShotState) -> dict[str, Any]:
             None if s.output_external_root is None else str(s.output_external_root)
         ),
         "output_external_name": s.output_external_name,
+        "source_movie": str(s.source_movie) if s.source_movie is not None else None,
         "proxy_long_edge": s.proxy_long_edge,
         "delivery_compression": s.delivery_compression,
         "delivery_dtype": s.delivery_dtype,
@@ -183,6 +184,7 @@ def shot_from_dict(d: dict[str, Any]) -> ShotState:
         output_mode=str(d.get("output_mode") or ("root" if ext_root else "plate")),
         output_external_root=(None if ext_root is None else Path(str(ext_root))),
         output_external_name=str(d.get("output_external_name", "")),
+        source_movie=Path(str(d["source_movie"])) if d.get("source_movie") else None,
         proxy_long_edge=d.get("proxy_long_edge"),
         # "zip" sessions move to "zips": same pixels and size, far faster to write.
         delivery_compression={"zip": "zips"}.get(

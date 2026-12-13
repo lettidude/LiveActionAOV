@@ -7,6 +7,17 @@ uses [semantic versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **PNG, JPG, TIFF and movie plates.** Plates can now be PNG, JPG or TIFF sequences next to EXR,
+  and movie files (`.mov`, `.mp4`, `.mxf` and other common containers). A movie is converted once
+  to a 16-bit PNG sequence inside its shot folder, then runs like any plate; its timecode and frame
+  rate are kept. `liveaov run-shot` takes a movie file as well as a folder. Colour is never changed
+  on import: the guessed colourspace shows in the Colour tab for you to check.
+- **Choose what to import from a folder.** Dropping a folder (or *Add shot...*) lists every
+  sequence and movie it holds, with frame range, resolution and format; tick what to import and
+  each becomes a shot. A movie next to a sequence of the same name is marked as a likely preview
+  and starts unticked. One plate alone imports straight away.
+- **Add shot shows your files.** The *Add shot...* browser shows the frames and movies in each
+  folder: pick a frame, a movie, or *Use this folder*.
 - **Models window and `liveaov models`.** Every model file the passes use is now listed with its
   size, licence, whether it is in the default (commercial-safe) set, and whether it is on this
   machine (menu *Models > Models...*, or `liveaov models list`). *Verify* (`liveaov models verify`)

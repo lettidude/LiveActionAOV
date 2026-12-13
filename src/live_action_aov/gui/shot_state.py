@@ -203,6 +203,11 @@ class ShotState:
     # touching the name field having to mean "whatever the shot is
     # called this session".
     output_external_name: str = ""
+    # A movie plate: the .mov / .mp4 the frames in `folder` were decoded
+    # from (`io.movie_ingest`). Its shot folder sits next to the movie,
+    # `<movie dir>/<movie name>_utility/`, and `folder` is that folder's
+    # `source/`. None for image-sequence plates.
+    source_movie: Path | None = None
 
     # Proxy resolution for fast iterations. `None` = plate-native.
     # Long-edge target in pixels — 1920 = 1080p, 1280 = 720p,
@@ -247,6 +252,10 @@ class ShotState:
         if self.output_mode == "plate":
             from live_action_aov.core.output_layout import plate_sibling_dir
 
+            if self.source_movie is not None:
+                # Next to the movie (the frames' own folder is inside it).
+                movie = Path(self.source_movie)
+                return plate_sibling_dir(movie.parent / movie.stem, self.output_external_name)
             return plate_sibling_dir(self.folder, self.output_external_name)
         if self.output_external_root is None:
             return None

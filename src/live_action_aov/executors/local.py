@@ -39,13 +39,14 @@ from live_action_aov.core.registry import get_registry
 from live_action_aov.core.run_report import RunReportBuilder, report_path, write_report
 from live_action_aov.core.work_dir import make_work_dir
 from live_action_aov.executors.base import Executor
+from live_action_aov.io.movie_ingest import read_sidecar as read_movie_sidecar
 from live_action_aov.io.oiio_io import OiioError
 from live_action_aov.io.readers.crop import wrap_if_crop
 from live_action_aov.io.readers.display_transform_reader import (
     DisplayTransformedReader,
     LinearizedReader,
 )
-from live_action_aov.io.readers.oiio_exr import OIIOExrReader
+from live_action_aov.io.readers.oiio_sequence import reader_for
 from live_action_aov.io.readers.proxy import wrap_if_proxy
 from live_action_aov.io.writers.exr import ExrSidecarWriter
 from live_action_aov.io.writers.nuke_comp import pass_group
@@ -232,7 +233,7 @@ class LocalExecutor(Executor):
                     "Clear the crop or untick these passes."
                 )
 
-        raw_reader: Any = OIIOExrReader(shot.folder, shot.sequence_pattern)
+        raw_reader: Any = reader_for(shot.folder, shot.sequence_pattern)
         # Crop first (plate pixels), then proxy: a proxy scales the crop.
         raw_reader = wrap_if_crop(raw_reader, shot.crop)
         # Proxy resolution for fast iterations. Wraps the raw reader
@@ -1271,6 +1272,15 @@ def _base_attrs(
         f"{METADATA_NAMESPACE}/input/tonemap": shot.transform.tonemap,
         f"{METADATA_NAMESPACE}/input/eotf": shot.transform.output_eotf,
     }
+    # A movie plate: where the frames came from, its timecode and rate.
+    movie = read_movie_sidecar(Path(shot.folder))
+    if movie is not None:
+        info = movie.get("movie") or {}
+        base[f"{METADATA_NAMESPACE}/input/source_movie"] = str(info.get("path", ""))
+        if info.get("timecode"):
+            base[f"{METADATA_NAMESPACE}/input/timecode_start"] = str(info["timecode"])
+        if info.get("fps"):
+            base[f"{METADATA_NAMESPACE}/input/fps"] = float(info["fps"])
     # Parallax estimate (flow artifact) — one scalar per shot, exposed as a
     # header attribute so downstream passes can route (v2a).
     parallax = artifacts.get("parallax_estimate") or {}
