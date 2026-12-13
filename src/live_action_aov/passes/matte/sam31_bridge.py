@@ -17,6 +17,10 @@ its own environment: this module writes the frames as JPEGs, runs
 The interpreter: the `sam31_python` param, else the `LAOV_SAM31_PYTHON`
 environment variable, else the folder `liveaov setup-sam31` installs into
 (`default_dir()`). Setup: docs/install.md, "SAM 3.1".
+
+The device: SAM 3.1 runs on an NVIDIA card only. When `LAOV_DEVICE` names a
+device, the worker is told (`worker_device`): `cuda:1` runs it on that card,
+`cpu` / `mps` are refused before anything is started.
 """
 
 from __future__ import annotations
@@ -84,6 +88,32 @@ def available(params: dict[str, Any] | None = None) -> tuple[bool, str]:
         return False, str(e)
 
 
+def worker_device(
+    device: str, env: dict[str, str] | None = None
+) -> tuple[list[str], dict[str, str]]:
+    """Worker arguments and environment changes that hold SAM 3.1 to
+    `device` (`cuda`, `cuda:1`, ...). "" = nothing: the worker's default.
+
+    SAM 3.1 puts its model on the first card it can see, so a card number
+    becomes `CUDA_VISIBLE_DEVICES` for the worker (counted inside a list
+    the user already set). Another kind of device raises: SAM 3.1 has no
+    CPU or Apple GPU path."""
+    if not device:
+        return [], {}
+    kind, _, idx = device.partition(":")
+    if kind != "cuda":
+        raise RuntimeError(
+            f"SAM 3.1 runs on an NVIDIA card only, and this run is on {device} "
+            "(LAOV_DEVICE). Use the SAM 3 detector, or unset LAOV_DEVICE."
+        )
+    if not idx:
+        return ["--device", "cuda"], {}
+    listed = (env or {}).get("CUDA_VISIBLE_DEVICES", "")
+    visible = [v.strip() for v in listed.split(",") if v.strip()]
+    card = visible[int(idx)] if idx.isdigit() and int(idx) < len(visible) else idx
+    return ["--device", "cuda"], {"CUDA_VISIBLE_DEVICES": card}
+
+
 def run_sam31(
     frames: np.ndarray,
     concepts: list[str],
@@ -91,11 +121,19 @@ def run_sam31(
     python: str,
     timeout_s: float = 3600.0,
     checkpoint: str = "",
+    device: str = "",
+    no_spill: bool = False,
 ) -> list[Sam31Object]:
     """Track `concepts` through `frames` ((T, H, W, 3) display-referred
-    0..1) with SAM 3.1. Masks come back at the frames' resolution."""
+    0..1) with SAM 3.1. Masks come back at the frames' resolution.
+    `device`: the device the run was asked to use ("" = the default).
+    `no_spill`: hold the worker to the GPU memory free when it starts."""
     from PIL import Image
 
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "VIRTUAL_ENV"))}
+    env["PYTHONUTF8"] = "1"
+    device_args, device_env = worker_device(device, env)  # refuses before any work
+    env.update(device_env)
     work = make_work_dir("laov_sam31_")
     try:
         fdir, odir = work / "frames", work / "out"
@@ -119,10 +157,15 @@ def run_sam31(
         ]
         if checkpoint:
             cmd += ["--checkpoint", checkpoint]
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "VIRTUAL_ENV"))}
-        env["PYTHONUTF8"] = "1"
+        cmd += device_args
+        if no_spill:
+            cmd += ["--no-spill"]
         _log.info(
-            "SAM 3.1: %d frames, concepts %s, seed frame %d", len(frames), concepts, seed_local
+            "SAM 3.1: %d frames, concepts %s, seed frame %d%s",
+            len(frames),
+            concepts,
+            seed_local,
+            f", device {device}" if device else "",
         )
         try:
             proc = subprocess.run(
@@ -235,6 +278,8 @@ def run_sam31_small(
     tile_work_size: int = 0,
     free_between: bool = False,
     split_dense: bool = False,
+    device: str = "",
+    no_spill: bool = False,
     info: dict[str, Any] | None = None,
 ) -> list[Sam31Track]:
     """`run_sam31` for small subjects: every seed frame in `seeds` is its own
@@ -253,6 +298,8 @@ def run_sam31_small(
     is the tile sessions' own object cap; `tile_work_size` > 0 shrinks every
     tile clip to that long side (SAM 3.1 reads about 1008 px and answers
     from low-res masks, so a bigger tile mostly costs memory);
+    `device` holds the worker to the run's card and `no_spill` to the GPU
+    memory free when it starts, as in `run_sam31`;
     `free_between` gives the GPU cache back after every session;
     `split_dense`: a tile whose session hit its object cap is tracked again
     as 2x2 smaller tiles (a second worker run, dense tiles only). `info`
@@ -273,6 +320,8 @@ def run_sam31_small(
         "checkpoint": checkpoint,
         "tile_max_objects": tile_max_objects,
         "free_between": free_between,
+        "device": device,
+        "no_spill": no_spill,
     }
     _log.info(
         "SAM 3.1 (small objects): %d frames, concepts %s, seed frames %s, %d tile(s), "
@@ -361,6 +410,8 @@ def _call_worker(
     checkpoint: str,
     tile_max_objects: int,
     free_between: bool,
+    device: str = "",
+    no_spill: bool = False,
 ) -> dict[str, Any]:
     """One worker run on `fdir` + the tile folders; its result.json."""
     n = len(list(fdir.glob("*.jpg")))
@@ -392,10 +443,15 @@ def _call_worker(
         cmd += ["--tile-max-objects", str(int(tile_max_objects))]
     if free_between:
         cmd += ["--free-between"]
+    if no_spill:
+        cmd += ["--no-spill"]
     if not primary:
         cmd += ["--no-primary"]
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "VIRTUAL_ENV"))}
     env["PYTHONUTF8"] = "1"
+    device_args, device_env = worker_device(device, env)  # same card rule as run_sam31
+    cmd += device_args
+    env.update(device_env)
     try:
         proc = subprocess.run(
             cmd, capture_output=True, text=True, timeout=timeout_s, env=env, check=False
@@ -683,4 +739,5 @@ __all__ = [
     "run_sam31",
     "run_sam31_small",
     "tile_windows",
+    "worker_device",
 ]
