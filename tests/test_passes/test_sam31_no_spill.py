@@ -106,3 +106,36 @@ def test_out_of_memory_reads_as_a_sentence() -> None:
     assert "SAM 3 made the mattes instead" in why and "PyTorch" not in why
     other = "SAM 3.1 worker failed (exit 2): no JPEG frames"
     assert sam31_failure(other) == ("SAM 3.1 failed on this shot", other)
+
+
+def _small_cmd_of(monkeypatch: pytest.MonkeyPatch, **kw: Any) -> list[str]:
+    seen: dict[str, Any] = {}
+
+    def fake_run(cmd, **_):  # type: ignore[no-untyped-def]
+        seen["cmd"] = list(cmd)
+        raise _StopError
+
+    monkeypatch.setattr(sam31_bridge.subprocess, "run", fake_run)
+    frames = np.full((2, 20, 30, 3), 0.5, np.float32)
+    with pytest.raises(_StopError):
+        sam31_bridge.run_sam31_small(frames, ["person"], [0], "py312", **kw)
+    return seen["cmd"]
+
+
+def test_the_small_objects_path_holds_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert "--no-spill" not in _small_cmd_of(monkeypatch)
+    assert "--no-spill" in _small_cmd_of(monkeypatch, no_spill=True)
+    got: list[bool] = []
+
+    def fake_small(frames, concepts, seeds, python, **kw):  # type: ignore[no-untyped-def]
+        got.append(kw["no_spill"])
+        return []
+
+    monkeypatch.setattr(sam31_bridge, "run_sam31_small", fake_small)
+    monkeypatch.setattr(sam31_bridge, "find_python", lambda p: "py312")
+    frames = np.full((30, 40, 50, 3), 0.5, np.float32)
+    for params in ({}, {"sam31_no_spill": False}):
+        p = SAM3MattePass({"concepts": ["person"], **params})
+        p._instances, p._priority = [], {}
+        p._add_sam31_small(frames, ["person"], 15, 1)
+    assert got == [True, False]
