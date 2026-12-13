@@ -545,6 +545,11 @@ class SAM3MattePass(UtilityPass):
         "sam31_seed_concepts": "all",
         "sam31_seed_every": 40,
         "sam31_tiles": "off",
+        # Crowd mode: scenery concepts (`scenery_labels`: sky, water, building,
+        # tree ...) are tracked on the whole frame only, never on the zoomed
+        # tiles, where a tile's piece of sky can come back as its own
+        # rectangular object. True = every concept on the tiles too (as before).
+        "sam31_tile_scenery": False,
         "sam31_tile_absorb": 0.7,  # 0 = off
         "sam31_tile_absorb_frames": 0.5,
         "sam31_tile_absorb_cut": 0.25,
@@ -1316,8 +1321,21 @@ class SAM3MattePass(UtilityPass):
                 "free_between": bool(gp("sam31_free_between", False)),
                 "split_dense": str(gp("sam31_tile_split", "off")).lower() == "dense",
             }
+        # (concepts, seed frames, tiles) per worker run.
+        plan = [(cs, sd, tiles) for cs, sd in runs]
+        if tiles and not bool(gp("sam31_tile_scenery", False)):
+            is_scenery = _scenery_label_test(gp("scenery_labels", "auto"))
+            plan = []
+            for cs, sd in runs:
+                fg = [c for c in cs if not is_scenery(c)]
+                bg = [c for c in cs if is_scenery(c)]
+                plan += [(fg, sd, tiles)] if fg else []
+                plan += [(bg, sd, [])] if bg else []
+            whole = [c for cs, _sd, rt in plan if not rt for c in cs]
+            if whole:
+                _log.info("SAM 3.1 crowd: scenery %s tracked on the whole frame only.", whole)
         found = []
-        for run_concepts, run_seeds in runs:
+        for run_concepts, run_seeds, run_tiles in plan:
             run_info: dict[str, Any] = {}
             run_kw: dict[str, Any] = {**crowd_kw, "info": run_info} if tiles else crowd_kw
             got = sam31_bridge.run_sam31_small(
@@ -1330,7 +1348,7 @@ class SAM3MattePass(UtilityPass):
                     int(self.params.get("crowd_cap", 0) or 0),
                 ),
                 post_batch=int(self.params.get("sam31_post_batch", 0) or 0),
-                tiles=tiles,
+                tiles=run_tiles,
                 plate_frame=plate_frame,
                 plate_hw=(dh, dw),
                 work_size=int(self.params.get("sam31_work_size", 1024) or 0),
@@ -1422,7 +1440,7 @@ class SAM3MattePass(UtilityPass):
         _log.info(
             "SAM 3.1: %d object(s) kept from %d session(s).",
             len(kept),
-            sum(len(sd) * (1 + len(tiles)) * len(cs) for cs, sd in runs),
+            sum(len(sd) * (1 + len(rt)) * len(cs) for cs, sd, rt in plan),
         )
 
     def _sam31_merge_duplicates(

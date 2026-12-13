@@ -41,7 +41,8 @@ uses [semantic versioning](https://semver.org/).
   run at the size the model reads (`sam31_tile_work_size`, less GPU memory), the tile sessions can
   have their own object cap (`sam31_tile_max_objects`) or a tile that fills up can be tracked again
   as smaller tiles (`sam31_tile_split: dense`), and an ID that jumps onto a neighbour is cut there
-  instead of swapping identities (`sam31_swap_guard`). The run report says how many tiles and
+  instead of swapping identities (`sam31_swap_guard`). Scenery (sky, water, buildings ...) is tracked on
+  the whole frame only, so a tile never returns its own rectangle of sky (`sam31_tile_scenery`). The run report says how many tiles and
   sessions ran, how many sessions hit their object cap, how many were skipped, and the time and GPU
   peak. With crowd mode off, results are unchanged.
 - **SAM 3.1 Max: one ID per person, and a GPU check first.** A merge that would put two people in one
