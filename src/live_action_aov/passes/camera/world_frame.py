@@ -56,6 +56,11 @@ PERSON_MIN_PX, PERSON_MIN_FRAC = 40, 0.04
 PERSON_MIN_MEASURES = 5
 PERSON_GOOD, PERSON_WEAK = 0.05, 0.10
 PERSON_MODES = ("off", "check", "ground")
+#: A person hidden at the head or the feet is not measured: something in front
+#: of them (depth below this share of theirs) or another person just outside
+#: the top or bottom edge. A measure outside a plausible standing height never votes.
+PERSON_OCCLUDER_FRAC = 0.85
+PERSON_HEIGHT_RANGE_M = (1.0, 2.4)
 _RANK = {"LOCKED": 0, "GOOD": 0, "WEAK": 1, "LOW": 2, "ASSUMED": 2}
 
 
@@ -346,14 +351,19 @@ def measure_people(
     up: np.ndarray,
     scale: float,
     per_frame: dict[int, float],
+    stats: dict[str, int] | None = None,
 ) -> list[PersonMeasure]:
     """Standing people seen whole, measured in the scaled solve frame
     (metres): height along `up` and where their feet are along `up`.
     Depth = median depth pass over the eroded mask, each frame tied to the
     solve by its own scale (as the lifted cloud); head and feet = the top
-    and bottom edges of the mask at that depth."""
+    and bottom edges of the mask at that depth. People hidden at the head or
+    the feet, and implausible heights, are left out (counted in `stats`)."""
     ext = _ext(solve)
     out: list[PersonMeasure] = []
+    count = stats if stats is not None else {}
+    count.setdefault("rejected_occluded", 0)
+    count.setdefault("rejected_height", 0)
     for s in samples:
         if not s.people or s.frame not in ext:
             continue
@@ -362,8 +372,8 @@ def measure_people(
         fx, fy, cx, cy = _k_at(solve, w, h)
         to_m = scale / per_frame[s.frame] if s.frame in per_frame else 1.0
         rot, trans = ext[s.frame]
-        for mask in s.people:
-            m = _fit(mask, d.shape)
+        fitted = [_fit(mask, d.shape) for mask in s.people]
+        for i, m in enumerate(fitted):
             ys, xs = np.nonzero(m)
             if len(ys) == 0:
                 continue
@@ -379,21 +389,64 @@ def measure_people(
             vals = d[core] if int(core.sum()) >= 20 else d[m & (d > 1e-4)]
             if len(vals) == 0:
                 continue
-            z = float(np.median(vals)) * to_m
+            z_raw = float(np.median(vals))
+            others = np.zeros_like(m)
+            for j, o in enumerate(fitted):
+                if j != i:
+                    others |= o
+            if _hidden_edge(d, m, others, ys, xs, top, bot, hp, z_raw):
+                count["rejected_occluded"] += 1
+                continue
+            z = z_raw * to_m
             band = max(1, round(0.03 * hp))
             u_head = float(np.median(xs[ys < top + band])) + 0.5
             u_foot = float(np.median(xs[ys > bot - band])) + 0.5
             ph = np.array([(u_head - cx) / fx * z, -(top - cy) / fy * z, -z])
             pf = np.array([(u_foot - cx) / fx * z, -(bot + 1 - cy) / fy * z, -z])
+            height = float((rot @ (ph - pf)) @ up)
+            if not PERSON_HEIGHT_RANGE_M[0] <= height <= PERSON_HEIGHT_RANGE_M[1]:
+                count["rejected_height"] += 1
+                continue
             out.append(
                 PersonMeasure(
                     frame=s.frame,
-                    height=float((rot @ (ph - pf)) @ up),
+                    height=height,
                     ground=float((trans * scale + rot @ pf) @ up),
                     px=hp,
                 )
             )
     return out
+
+
+def _hidden_edge(
+    d: np.ndarray,
+    m: np.ndarray,
+    others: np.ndarray,
+    ys: np.ndarray,
+    xs: np.ndarray,
+    top: int,
+    bot: int,
+    hp: int,
+    z: float,
+) -> bool:
+    """True when something is in front of the person just above the head or
+    just below the feet (nearer in depth, or another person's mask)."""
+    h = d.shape[0]
+    b = max(2, round(0.03 * hp))
+    for rows, edge in (
+        (slice(max(0, top - b), top), ys < top + b),
+        (slice(bot + 1, min(h, bot + 1 + b)), ys > bot - b),
+    ):
+        cols = slice(int(xs[edge].min()), int(xs[edge].max()) + 1)
+        zone_d, zone_o = d[rows, cols], others[rows, cols]
+        if zone_d.size == 0:
+            continue
+        if bool(zone_o.any()):
+            return True
+        valid = zone_d[zone_d > 1e-4]
+        if len(valid) and float(np.median(valid)) < PERSON_OCCLUDER_FRAC * z:
+            return True
+    return False
 
 
 def angle_deg(a: np.ndarray, b: np.ndarray) -> float:
@@ -468,7 +521,10 @@ def compute_world(
 
     ref = reliable_ref_frame(solve, ref_frame)
     c_ref = ext[ref][1] * s_used
-    people = measure_people(solve, samples, up, s_used, per) if person != "off" else []
+    people_stats: dict[str, int] = {}
+    people = (
+        measure_people(solve, samples, up, s_used, per, people_stats) if person != "off" else []
+    )
     feet_h = feet_spread = None
     if len(people) >= PERSON_MIN_MEASURES:
         g = np.array([pm.ground for pm in people])
@@ -545,7 +601,7 @@ def compute_world(
     people_row: dict[str, float | int | str] | None = None
     if person != "off":
         hs = np.array([pm.height for pm in people])
-        people_row = {"mode": person, "measures": len(people)}
+        people_row = {"mode": person, "measures": len(people), **people_stats}
         if len(people):
             h_med = float(np.median(hs))
             people_row["height_m"] = h_med

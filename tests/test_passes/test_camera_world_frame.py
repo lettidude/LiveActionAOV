@@ -304,3 +304,22 @@ def test_person_off_json_has_no_people_key() -> None:
     assert '"people"' in apply_world(solve, res_chk).model_dump_json()
     with pytest.raises(ValueError):
         compute_world(solve, samples, person="maybe")
+
+
+def test_person_hidden_at_the_feet_is_not_measured() -> None:
+    # A low card 2 m in front of the person hides their feet: occluded, not measured.
+    solve, samples = _make(tilt=0.0, people=[*PERSON, (0.0, -2.0, 1.2, 0.5)])
+    for s in samples:
+        s.people = s.people[:1]  # only the person is a person; the card is just in front
+    res = compute_world(solve, samples, person="check")
+    assert res is not None and res.block.people is not None
+    assert int(res.block.people["measures"]) == 0
+    assert int(res.block.people["rejected_occluded"]) == len(samples)
+
+
+def test_implausible_height_never_votes() -> None:
+    solve, samples = _make(tilt=0.0, people=[(0.0, -4.0, 0.45, 2.9)])  # a 2.9 m "person"
+    res = compute_world(solve, samples, person="check")
+    assert res is not None and res.block.people is not None
+    assert int(res.block.people["measures"]) == 0
+    assert int(res.block.people["rejected_height"]) > 0
