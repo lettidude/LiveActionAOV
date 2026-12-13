@@ -122,10 +122,12 @@ def run_sam31(
     timeout_s: float = 3600.0,
     checkpoint: str = "",
     device: str = "",
+    no_spill: bool = False,
 ) -> list[Sam31Object]:
     """Track `concepts` through `frames` ((T, H, W, 3) display-referred
     0..1) with SAM 3.1. Masks come back at the frames' resolution.
-    `device`: the device the run was asked to use ("" = the default)."""
+    `device`: the device the run was asked to use ("" = the default).
+    `no_spill`: hold the worker to the GPU memory free when it starts."""
     from PIL import Image
 
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "VIRTUAL_ENV"))}
@@ -156,6 +158,8 @@ def run_sam31(
         if checkpoint:
             cmd += ["--checkpoint", checkpoint]
         cmd += device_args
+        if no_spill:
+            cmd += ["--no-spill"]
         _log.info(
             "SAM 3.1: %d frames, concepts %s, seed frame %d%s",
             len(frames),

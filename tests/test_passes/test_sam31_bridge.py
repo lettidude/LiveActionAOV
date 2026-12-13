@@ -199,7 +199,11 @@ def test_auto_detector_falls_back_to_sam3_when_sam31_fails(
     with caplog.at_level("WARNING"):
         p.run_shot(_Reader(frames), frame_range=(1, n))
     assert "using SAM 3 for this shot" in caplog.text
-    assert (p.detector_used, p.detector_reason) == ("sam3", "SAM 3.1 failed on this shot")
+    # out of memory: the plain reason (sam31_failure)
+    assert (p.detector_used, p.detector_reason) == (
+        "sam3",
+        "SAM 3.1 ran out of GPU memory on this shot",
+    )
     hard = next(iter(p.emit_artifacts()["sam3_hard_masks"].values()))
     assert [d["label"] for d in hard.values()] == ["person"]
     # Asked for by name: the failure is the user's to see.

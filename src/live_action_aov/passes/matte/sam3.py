@@ -376,6 +376,12 @@ class SAM3MattePass(UtilityPass):
         # says so. Asking for "sam3.1" by name never falls back.
         "detector": "auto",
         "sam31_min_vram_gb": 22.0,
+        # `sam31_no_spill`: hold SAM 3.1 to the GPU memory free when it starts.
+        # A shot that does not fit then stops at once and is redone with SAM 3,
+        # instead of the driver spilling it into system RAM (Windows) and the
+        # run crawling. "auto" = on when `detector` is "auto" (there is a SAM 3
+        # to fall back to), off when SAM 3.1 is asked for by name. false = as before.
+        "sam31_no_spill": "auto",
         "sam31_python": "",  # its python.exe; "" = $LAOV_SAM31_PYTHON
         "sam31_checkpoint": "",  # "" = sam3.1_multiplex.pt from the HF cache
         "sam31_timeout_s": 3600,
@@ -954,6 +960,7 @@ class SAM3MattePass(UtilityPass):
             timeout_s=float(self.params.get("sam31_timeout_s", 3600)),
             checkpoint=str(self.params.get("sam31_checkpoint", "") or ""),
             device=forced_device(self.device_support) or "",
+            no_spill=sam31_no_spill(self.params),
         )
         min_cov = float(self.params.get("sam31_min_peak_coverage", 0.005))
         min_frames = int(self.params.get("sam31_min_frames", 3))
@@ -1592,8 +1599,7 @@ class SAM3MattePass(UtilityPass):
                 _log.warning("SAM 3.1 failed, using SAM 3 for this shot: %s", str(e)[-400:])
                 use31 = False
                 self.detector_used = "sam3"
-                self.detector_reason = "SAM 3.1 failed on this shot"
-                self.detector_fallback = str(e)[-300:]
+                self.detector_reason, self.detector_fallback = sam31_failure(str(e))
                 fallback = seed_objs(self._detect_frame(frames, seed_local, concepts))
                 if fallback:
                     self._track_objects(frames, fallback, first, area_floor)
@@ -2437,6 +2443,34 @@ def _pick_seed_frame(n_frames: int, sample_frame: Any) -> int:
         return n_frames - 1
     # "middle" and any unknown value default to middle.
     return n_frames // 2
+
+
+def sam31_no_spill(params: dict[str, Any]) -> bool:
+    """`sam31_no_spill` as a yes/no: "auto" holds SAM 3.1 to the free GPU
+    memory only when the detector is "auto", where SAM 3 takes over a shot
+    that does not fit."""
+    value = params.get("sam31_no_spill", "auto")
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text == "auto":
+            return str(params.get("detector", "auto")).strip().lower() == "auto"
+        return text in ("1", "true", "yes", "on")
+    return bool(value)
+
+
+def sam31_failure(message: str) -> tuple[str, str]:
+    """(the run report's engine reason, the fallback reason) for a SAM 3.1
+    run that failed and was redone with SAM 3. Out of GPU memory gets a
+    plain sentence: torch's own message is long and its tail says nothing."""
+    low = message.lower()
+    if "out of memory" in low or "outofmemoryerror" in low:
+        return (
+            "SAM 3.1 ran out of GPU memory on this shot",
+            "SAM 3.1 needs more GPU memory than the card had free for this shot (longer "
+            "shots and more objects need more); SAM 3 made the mattes instead. A shorter "
+            "frame range or a free card keeps SAM 3.1.",
+        )
+    return "SAM 3.1 failed on this shot", message[-300:]
 
 
 def _mean_or_zero(values: list[float]) -> float:
