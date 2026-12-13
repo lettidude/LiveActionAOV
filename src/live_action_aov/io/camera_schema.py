@@ -21,7 +21,9 @@ recovery (from Depth Pro or user-hint) is a v2b task (spec §20.4).
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, model_serializer
 
 
 class ShotRef(BaseModel):
@@ -148,6 +150,49 @@ class Quality(BaseModel):
     nodal: bool | None = None
 
 
+class WorldFrame(BaseModel):
+    """Where the camera was put by the `world_frame` option (absent when off).
+
+    The solve is moved into a vendor-style world: metric scale, ground at
+    Y = 0, +Y up, origin on the ground under the camera at `ref_frame`, the
+    camera looking down -Z there. `from_solve_4x4` maps a raw-solve point
+    (column vector, homogeneous) into this world, so the raw solve and the
+    COLMAP model next to the camera stay usable. Every part says where it
+    came from and how far to trust it (GOOD / WEAK / LOW, or LOCKED / ASSUMED)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    units: str = "m"  # "m" | "cm"
+    scale_m_per_solve_unit: float = 1.0
+    scale_source: str = ""
+    scale_spread: float | None = None
+    scale_frames: int = 0
+    scale_confidence: str = ""
+    up_source: str = ""
+    up_vs_normals_deg: float | None = None
+    up_confidence: str = ""
+    ground_source: str = ""
+    ground_residual_frac: float | None = None
+    ground_confidence: str = ""
+    camera_height_m: float = 0.0
+    ref_frame: int = 0
+    from_solve_4x4: list[list[float]] = Field(default_factory=list)
+    confidence: str = ""
+    planes: list[dict[str, float | int | str]] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+    # Only with `world_person` on: standing people measured in the world
+    # (median height, how many, spread, camera height implied by their feet).
+    # Left out of the JSON when None, so a world written without it is unchanged.
+    people: dict[str, float | int | str] | None = None
+
+    @model_serializer(mode="wrap")
+    def _drop_empty_people(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        out: dict[str, Any] = handler(self)
+        if out.get("people", 0) is None:
+            out.pop("people")
+        return out
+
+
 class CameraSolve(BaseModel):
     """Top-level container written verbatim to `<shot>.camera.json`."""
 
@@ -162,6 +207,9 @@ class CameraSolve(BaseModel):
     unregistered_frames: list[int] = Field(default_factory=list)
     points: list[ScenePoint] = Field(default_factory=list)
     quality: Quality = Field(default_factory=Quality)
+    # Only with the `world_frame` option: the JSON leaves the key out when None,
+    # so a camera written without it is unchanged.
+    world: WorldFrame | None = None
 
 
 __all__ = [
@@ -173,4 +221,5 @@ __all__ = [
     "Quality",
     "ScenePoint",
     "ShotRef",
+    "WorldFrame",
 ]
