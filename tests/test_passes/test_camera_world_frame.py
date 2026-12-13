@@ -63,8 +63,11 @@ def _true_cameras(n: int = 12, tilt: float = -8.0) -> list[tuple[np.ndarray, np.
     return out
 
 
-def _render(rot: np.ndarray, c: np.ndarray, room: list) -> tuple[np.ndarray, np.ndarray]:
-    """Planar depth (DH, DW) and OpenCV camera-space normals of the room."""
+def _render(
+    rot: np.ndarray, c: np.ndarray, room: list, people: list | None = None
+) -> tuple[np.ndarray, np.ndarray, list[np.ndarray]]:
+    """Planar depth (DH, DW), OpenCV camera-space normals of the room and one
+    mask per person (a flat upright card (x0, z0, width, height) standing on y=0)."""
     fx = FX * DW / W
     v, u = np.mgrid[0:DH, 0:DW] + 0.5
     d_cam = np.stack([(u - DW / 2) / fx, -(v - DH / 2) / fx, -np.ones_like(u)], -1)
@@ -77,12 +80,24 @@ def _render(rot: np.ndarray, c: np.ndarray, room: list) -> tuple[np.ndarray, np.
         hit = (t > 0) & (t < best)
         best = np.where(hit, t, best)
         nrm[hit] = n
+    masks = []
+    for x0, z0, pw, ph in people or []:
+        den = d_w[..., 2]
+        t = (z0 - c[2]) / np.where(np.abs(den) > 1e-9, den, np.nan)
+        px, py = c[0] + t * d_w[..., 0], c[1] + t * d_w[..., 1]
+        hit = (t > 0) & (t < best) & (np.abs(px - x0) <= pw / 2) & (py >= 0) & (py <= ph)
+        best = np.where(hit, t, best)
+        nrm[hit] = np.array([0.0, 0.0, 1.0])
+        masks.append(hit)
     depth = np.where(np.isfinite(best), best, 0.0)  # along -Z of the camera = planar depth
     n_cam = nrm @ rot  # world -> camera (GL)
-    return depth.astype(np.float32), (n_cam * np.array([1.0, -1.0, -1.0])).astype(np.float32)
+    normal = (n_cam * np.array([1.0, -1.0, -1.0])).astype(np.float32)
+    return depth.astype(np.float32), normal, masks
 
 
-def _make(scale: float = 0.37, room: list | None = None, tilt: float = -8.0):
+def _make(
+    scale: float = 0.37, room: list | None = None, tilt: float = -8.0, people: list | None = None
+):
     room = ROOM if room is None else room
     rng = np.random.default_rng(1)
     rr = _rot_y(37.0) @ _rot_x(21.0)  # arbitrary solve orientation
@@ -100,11 +115,12 @@ def _make(scale: float = 0.37, room: list | None = None, tilt: float = -8.0):
                 rotation_matrix=tuple(tuple(r) for r in r_s),
             )
         )
-        depth, normal = _render(rot, c, room)
-        samples.append(DepthSample(f, depth, normal, None))
+        depth, normal, masks = _render(rot, c, room, people)
+        static = ~np.any(masks, axis=0) if masks else None
+        samples.append(DepthSample(f, depth, normal, static, masks))
     # solve points: room surface points seen by the middle camera
     rot, c = cams[len(cams) // 2]
-    depth, _ = _render(rot, c, room)
+    depth, _, _ = _render(rot, c, room)
     fx = FX * DW / W
     pts = []
     for _ in range(3000):
@@ -240,3 +256,51 @@ def test_nuke_label_names_the_world() -> None:
     assert "World (GOOD): m, Y up, ground Y=0 (floor plane)" in render_nuke_camera_script(
         apply_world(solve, res)
     )
+
+
+PERSON = [(0.0, -4.0, 0.45, 1.8)]  # 1.8 m tall, 6 m in front of the cameras
+
+
+def test_person_check_measures_height_and_leaves_the_world() -> None:
+    solve, samples = _make(tilt=0.0, people=PERSON)
+    off = compute_world(solve, samples)
+    chk = compute_world(solve, samples, person="check")
+    assert off is not None and chk is not None
+    assert off.block.people is None
+    np.testing.assert_allclose(chk.matrix, off.matrix)  # check never moves the world
+    pp = chk.block.people
+    assert pp is not None and pp["mode"] == "check"
+    assert int(pp["measures"]) == len(samples)
+    assert float(pp["height_m"]) == pytest.approx(1.8, rel=0.04)
+    assert float(pp["camera_height_from_feet_m"]) == pytest.approx(CAM_H, rel=0.04)
+    assert chk.block.ground_source == "floor plane"  # the floor wins
+
+
+def test_person_ground_replaces_the_assumed_height() -> None:
+    no_floor = [p for p in ROOM if p[0][1] != 1.0]
+    solve, samples = _make(room=no_floor, tilt=0.0, people=PERSON)
+    res = compute_world(solve, samples, person="ground", camera_height_m=1.6)
+    assert res is not None
+    w = res.block
+    assert w.ground_source.startswith("person feet")
+    assert w.ground_confidence == "GOOD"
+    assert w.camera_height_m == pytest.approx(CAM_H, rel=0.04)
+    out = apply_world(solve, res)
+    ref = next(e for e in out.extrinsics if e.frame == w.ref_frame)
+    assert ref.translation[1] == pytest.approx(w.camera_height_m, abs=1e-6)
+    # too few people: the assumed height stays, with a note
+    res2 = compute_world(solve, samples[:3], person="ground", camera_height_m=1.6)
+    assert res2 is not None and res2.block.ground_confidence == "ASSUMED"
+    assert any("world_person" in n for n in res2.block.notes)
+
+
+def test_person_off_json_has_no_people_key() -> None:
+    solve, samples = _make(people=PERSON)
+    res = compute_world(solve, samples)
+    assert res is not None
+    assert '"people"' not in apply_world(solve, res).model_dump_json()
+    res_chk = compute_world(solve, samples, person="check")
+    assert res_chk is not None
+    assert '"people"' in apply_world(solve, res_chk).model_dump_json()
+    with pytest.raises(ValueError):
+        compute_world(solve, samples, person="maybe")

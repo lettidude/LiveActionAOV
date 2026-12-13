@@ -15,7 +15,10 @@ solve (camera path and points) into one world shared by every shot:
   with no plane, the camera's own mean up. With no floor in view the
   camera height is assumed (`world_camera_height_m`) and flagged ASSUMED;
 - **origin and heading**: on the ground under the camera at the reference
-  frame, the camera looking down -Z there.
+  frame, the camera looking down -Z there;
+- **people** (`world_person`, off by default): standing people seen whole are
+  measured in the world as a check; with "ground", their feet set the ground
+  when no floor is in view (instead of the assumed camera height).
 
 The move is one similarity (scale, rotation, translation), so every
 reprojection is unchanged; it is stored in the camera JSON (`world`
@@ -45,6 +48,14 @@ PLANE_MIN_SHARE = 0.03
 SCALE_GOOD, SCALE_WEAK = 0.05, 0.15
 UP_GOOD_DEG, UP_WEAK_DEG = 2.0, 5.0
 GROUND_GOOD, GROUND_WEAK = 0.02, 0.05
+#: People: a standing person seen whole (not touching the frame edge, taller
+#: than wide, big enough to measure); the feet need this many measures to
+#: set the ground; spread of their ground estimates (share of the camera height).
+PERSON_MIN_ASPECT = 1.6
+PERSON_MIN_PX, PERSON_MIN_FRAC = 40, 0.04
+PERSON_MIN_MEASURES = 5
+PERSON_GOOD, PERSON_WEAK = 0.05, 0.10
+PERSON_MODES = ("off", "check", "ground")
 _RANK = {"LOCKED": 0, "GOOD": 0, "WEAK": 1, "LOW": 2, "ASSUMED": 2}
 
 
@@ -52,12 +63,14 @@ _RANK = {"LOCKED": 0, "GOOD": 0, "WEAK": 1, "LOW": 2, "ASSUMED": 2}
 class DepthSample:
     """One sampled frame: metric depth (planar Z, 0 = invalid) at any
     resolution, optional camera-space normals (OpenCV: x right, y down,
-    z forward) and a static mask (True = not a tracked object)."""
+    z forward), a static mask (True = not a tracked object) and, for
+    `world_person`, one mask per person seen in the frame."""
 
     frame: int
     depth: np.ndarray
     normal: np.ndarray | None = None
     static: np.ndarray | None = None
+    people: list[np.ndarray] = field(default_factory=list)
 
 
 @dataclass
@@ -122,17 +135,22 @@ def reliable_ref_frame(solve: CameraSolve, wanted: int | None = None) -> int:
     return frames[0]
 
 
+def _fit(mask: np.ndarray, shape: tuple[int, ...]) -> np.ndarray:
+    """A bool mask resampled (nearest) to `shape`."""
+    m = np.asarray(mask, bool)
+    if m.shape == shape[:2]:
+        return m
+    yy = (np.arange(shape[0]) * m.shape[0] // shape[0]).clip(0, m.shape[0] - 1)
+    xx = (np.arange(shape[1]) * m.shape[1] // shape[1]).clip(0, m.shape[1] - 1)
+    return m[yy][:, xx]
+
+
 def _usable(sample: DepthSample) -> np.ndarray:
     d = np.asarray(sample.depth, np.float64)
     gy, gx = np.gradient(d)
     keep = (d > 1e-4) & (np.hypot(gx, gy) / np.maximum(d, 1e-4) < 0.03)
     if sample.static is not None:
-        st = np.asarray(sample.static, bool)
-        if st.shape != d.shape:
-            yy = (np.arange(d.shape[0]) * st.shape[0] // d.shape[0]).clip(0, st.shape[0] - 1)
-            xx = (np.arange(d.shape[1]) * st.shape[1] // d.shape[1]).clip(0, st.shape[1] - 1)
-            st = st[yy][:, xx]
-        keep &= st
+        keep &= _fit(sample.static, d.shape)
     return keep
 
 
@@ -301,6 +319,83 @@ def horizontal_planes(
     return out
 
 
+def _erode(mask: np.ndarray, r: int) -> np.ndarray:
+    """Binary erosion by a (2r+1) square, numpy only."""
+    if r <= 0:
+        return mask
+    pad = np.pad(mask, r, constant_values=False)
+    h, w = mask.shape
+    out = np.ones_like(mask)
+    for dy in range(2 * r + 1):
+        for dx in range(2 * r + 1):
+            out &= pad[dy : dy + h, dx : dx + w]
+    return out
+
+
+@dataclass
+class PersonMeasure:
+    frame: int
+    height: float  # world units before the unit knob (metres)
+    ground: float  # height of the feet along up, in the scaled solve frame (metres)
+    px: int  # height in pixels
+
+
+def measure_people(
+    solve: CameraSolve,
+    samples: list[DepthSample],
+    up: np.ndarray,
+    scale: float,
+    per_frame: dict[int, float],
+) -> list[PersonMeasure]:
+    """Standing people seen whole, measured in the scaled solve frame
+    (metres): height along `up` and where their feet are along `up`.
+    Depth = median depth pass over the eroded mask, each frame tied to the
+    solve by its own scale (as the lifted cloud); head and feet = the top
+    and bottom edges of the mask at that depth."""
+    ext = _ext(solve)
+    out: list[PersonMeasure] = []
+    for s in samples:
+        if not s.people or s.frame not in ext:
+            continue
+        d = np.asarray(s.depth, np.float64)
+        h, w = d.shape[:2]
+        fx, fy, cx, cy = _k_at(solve, w, h)
+        to_m = scale / per_frame[s.frame] if s.frame in per_frame else 1.0
+        rot, trans = ext[s.frame]
+        for mask in s.people:
+            m = _fit(mask, d.shape)
+            ys, xs = np.nonzero(m)
+            if len(ys) == 0:
+                continue
+            top, bot, left, right = int(ys.min()), int(ys.max()), int(xs.min()), int(xs.max())
+            hp, wp = bot - top + 1, right - left + 1
+            mv, mh = max(1, round(0.01 * h)), max(1, round(0.01 * w))
+            whole = top >= mv and bot <= h - 1 - mv and left >= mh and right <= w - 1 - mh
+            if not whole or hp < max(PERSON_MIN_PX, PERSON_MIN_FRAC * h):
+                continue
+            if hp < PERSON_MIN_ASPECT * wp:
+                continue
+            core = _erode(m, max(1, round(0.05 * wp))) & (d > 1e-4)
+            vals = d[core] if int(core.sum()) >= 20 else d[m & (d > 1e-4)]
+            if len(vals) == 0:
+                continue
+            z = float(np.median(vals)) * to_m
+            band = max(1, round(0.03 * hp))
+            u_head = float(np.median(xs[ys < top + band])) + 0.5
+            u_foot = float(np.median(xs[ys > bot - band])) + 0.5
+            ph = np.array([(u_head - cx) / fx * z, -(top - cy) / fy * z, -z])
+            pf = np.array([(u_foot - cx) / fx * z, -(bot + 1 - cy) / fy * z, -z])
+            out.append(
+                PersonMeasure(
+                    frame=s.frame,
+                    height=float((rot @ (ph - pf)) @ up),
+                    ground=float((trans * scale + rot @ pf) @ up),
+                    px=hp,
+                )
+            )
+    return out
+
+
 def angle_deg(a: np.ndarray, b: np.ndarray) -> float:
     return float(math.degrees(math.acos(min(1.0, abs(float(a @ b))))))
 
@@ -320,11 +415,14 @@ def compute_world(
     camera_height_m: float = 1.6,
     known_distance: dict[str, Any] | None = None,
     scale_override: float | None = None,
+    person: str = "off",
     seed: int = 0,
 ) -> WorldResult | None:
     """The world transform for `solve`, or None when no scale can be found."""
     if units not in ("m", "cm"):
         raise ValueError(f"world_units must be 'm' or 'cm', got {units!r}")
+    if person not in PERSON_MODES:
+        raise ValueError(f"world_person must be one of {PERSON_MODES}, got {person!r}")
     ext = _ext(solve)
     frames = sorted(ext)
     if not frames:
@@ -370,12 +468,26 @@ def compute_world(
 
     ref = reliable_ref_frame(solve, ref_frame)
     c_ref = ext[ref][1] * s_used
+    people = measure_people(solve, samples, up, s_used, per) if person != "off" else []
+    feet_h = feet_spread = None
+    if len(people) >= PERSON_MIN_MEASURES:
+        g = np.array([pm.ground for pm in people])
+        g_med = float(np.median(g))
+        feet_h = float(c_ref @ up) - g_med
+        feet_spread = float(np.median(np.abs(g - g_med))) / max(abs(feet_h), 1e-6)
+    resid: float | None
     if floor is not None:
         ground = float(floor.centre @ up)
         ground_src = "floor plane"
         cam_h = float(c_ref @ up) - ground
         resid = floor.residual / max(cam_h, 1e-6)
         ground_conf = _grade(resid, GROUND_GOOD, GROUND_WEAK)
+    elif person == "ground" and feet_h is not None and feet_h > 0:
+        cam_h = feet_h
+        ground = float(c_ref @ up) - cam_h
+        ground_src = f"person feet ({len(people)} measures)"
+        resid = feet_spread
+        ground_conf = _grade(resid, PERSON_GOOD, PERSON_WEAK)
     else:
         ground = float(c_ref @ up) - float(camera_height_m)
         ground_src = f"ASSUMED camera height {float(camera_height_m):.2f} m (no floor in view)"
@@ -419,12 +531,34 @@ def compute_world(
         for row in plane_rows:
             row["height_m"] = float(row["height_m"]) * factor
             row["residual_m"] = float(row["residual_m"]) * factor
+        for pm in people:
+            pm.height *= factor
+        if feet_h is not None:
+            feet_h *= factor
         scale_src, scale_conf = f"known distance (artist), x{factor:.4f} on {scale_src}", "LOCKED"
 
     u_mul = 100.0 if units == "cm" else 1.0
     m = np.eye(4)
     m[:3, :3] = rot * s_used * u_mul
     m[:3, 3] = -(rot @ origin) * u_mul
+
+    people_row: dict[str, float | int | str] | None = None
+    if person != "off":
+        hs = np.array([pm.height for pm in people])
+        people_row = {"mode": person, "measures": len(people)}
+        if len(people):
+            h_med = float(np.median(hs))
+            people_row["height_m"] = h_med
+            people_row["height_spread"] = float(np.median(np.abs(hs / h_med - 1.0)))
+            people_row["frames"] = len({pm.frame for pm in people})
+        if feet_h is not None and feet_spread is not None:
+            people_row["camera_height_from_feet_m"] = feet_h
+            people_row["feet_spread"] = feet_spread
+        if len(people) < PERSON_MIN_MEASURES:
+            notes.append(
+                f"world_person: {len(people)} standing people seen whole on the sampled frames "
+                f"(needs {PERSON_MIN_MEASURES})"
+            )
 
     worst = max((scale_conf, up_conf, ground_conf), key=lambda c: _RANK.get(c, 2))
     overall = "GOOD" if _RANK.get(worst, 2) == 0 else "WEAK" if _RANK[worst] == 1 else "LOW"
@@ -447,6 +581,7 @@ def compute_world(
         confidence=overall,
         planes=plane_rows,
         notes=notes,
+        people=people_row,
     )
     return WorldResult(matrix=m, block=block, per_frame_scale=per)
 
@@ -483,6 +618,7 @@ def apply_world(solve: CameraSolve, result: WorldResult) -> CameraSolve:
 
 __all__ = [
     "DepthSample",
+    "PersonMeasure",
     "Plane",
     "WorldResult",
     "angle_deg",
@@ -490,6 +626,7 @@ __all__ = [
     "compute_world",
     "horizontal_planes",
     "lift_static",
+    "measure_people",
     "reliable_ref_frame",
     "scale_from_depth",
     "solve_points",

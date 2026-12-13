@@ -238,6 +238,10 @@ class PyColmapCameraPass(UtilityPass):
         "world_known_distance": None,
         "world_scale": None,  # metres per solve unit, typed by the artist (LOCKED)
         "world_samples": 24,
+        # People seen whole (SAM "person" masks in the same job): "off"
+        # (default) | "check" = measured and reported in the world block |
+        # "ground" = also set the ground from their feet when no floor is in view.
+        "world_person": "off",
     }
 
     def __init__(self, params: dict[str, Any] | None = None) -> None:
@@ -558,6 +562,8 @@ class PyColmapCameraPass(UtilityPass):
                 "camera_height_m": round(w.camera_height_m, 3),
                 "ref_frame": w.ref_frame,
             }
+            if w.people is not None:
+                out["world"]["people"] = dict(w.people)
         elif self._world_skipped:
             out["world"] = {"applied": False, "reason": self._world_skipped}
         return out
@@ -574,10 +580,18 @@ class PyColmapCameraPass(UtilityPass):
         units = str(self.params.get("world_units") or "m").lower()
         if units not in ("m", "cm"):
             raise ValueError(f"world_units must be 'm' or 'cm', got {units!r}")
-        from live_action_aov.passes.camera.world_frame import apply_world, compute_world
+        person = str(self.params.get("world_person") or "off").lower()
+        from live_action_aov.passes.camera.world_frame import (
+            PERSON_MODES,
+            apply_world,
+            compute_world,
+        )
+
+        if person not in PERSON_MODES:
+            raise ValueError(f"world_person must be one of {PERSON_MODES}, got {person!r}")
 
         try:
-            samples = self._world_samples(reader)
+            samples = self._world_samples(reader, people=person != "off")
             ref = self.params.get("world_ref_frame")
             scale = self.params.get("world_scale")
             res = compute_world(
@@ -588,6 +602,7 @@ class PyColmapCameraPass(UtilityPass):
                 camera_height_m=float(self.params.get("world_camera_height_m") or 1.6),
                 known_distance=self.params.get("world_known_distance"),
                 scale_override=float(scale) if scale is not None else None,
+                person=person,
             )
         except Exception as e:  # the camera itself is fine: keep it
             self._world_skipped = f"{type(e).__name__}: {e}"
@@ -618,10 +633,23 @@ class PyColmapCameraPass(UtilityPass):
             w.camera_height_m,
             w.ref_frame,
         )
+        if w.people is not None:
+            pp = w.people
+            _log.info(
+                "Camera world people (%s): %s measures, median height %s m, camera height from "
+                "their feet %s m",
+                pp.get("mode"),
+                pp.get("measures"),
+                f"{float(pp['height_m']):.2f}" if "height_m" in pp else "-",
+                f"{float(pp['camera_height_from_feet_m']):.2f}"
+                if "camera_height_from_feet_m" in pp
+                else "-",
+            )
 
-    def _world_samples(self, reader: Any) -> list[Any]:
+    def _world_samples(self, reader: Any, people: bool = False) -> list[Any]:
         """MoGe-3 depth + normals on `world_samples` solved frames (model
-        loaded once, FOV pinned to the solve), with COLMAP's static masks."""
+        loaded once, FOV pinned to the solve), with COLMAP's static masks and,
+        with `people`, the SAM "person" masks of each sampled frame."""
         import cv2
 
         from live_action_aov.passes.camera.world_frame import DepthSample
@@ -646,7 +674,8 @@ class PyColmapCameraPass(UtilityPass):
                     png = self._mask_dir / f"{names[f]}.png"
                     m = cv2.imread(str(png), cv2.IMREAD_GRAYSCALE) if png.is_file() else None
                     static = m > 0 if m is not None else None
-                out.append(DepthSample(f, r["depth"], r.get("normal"), static))
+                persons = self._person_masks(f) if people else []
+                out.append(DepthSample(f, r["depth"], r.get("normal"), static, persons))
         finally:
             moge._model = None
             try:
@@ -656,6 +685,17 @@ class PyColmapCameraPass(UtilityPass):
                     torch.cuda.empty_cache()
             except ImportError:  # pragma: no cover
                 pass
+        return out
+
+    def _person_masks(self, frame: int) -> list[np.ndarray]:
+        """One bool mask per SAM "person" track present on `frame`."""
+        out = []
+        for t in self._hard_masks.values():
+            if str(t.get("label", "")).lower() != "person":
+                continue
+            frames = list(t.get("frames") or [])
+            if frame in frames:
+                out.append(np.asarray(t["stack"][frames.index(frame)]) > 0)
         return out
 
     def _drop_workdir(self) -> None:

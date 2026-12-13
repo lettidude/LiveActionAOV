@@ -21,7 +21,9 @@ recovery (from Depth Pro or user-hint) is a v2b task (spec §20.4).
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, model_serializer
 
 
 class ShotRef(BaseModel):
@@ -178,6 +180,17 @@ class WorldFrame(BaseModel):
     confidence: str = ""
     planes: list[dict[str, float | int | str]] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
+    # Only with `world_person` on: standing people measured in the world
+    # (median height, how many, spread, camera height implied by their feet).
+    # Left out of the JSON when None, so a world written without it is unchanged.
+    people: dict[str, float | int | str] | None = None
+
+    @model_serializer(mode="wrap")
+    def _drop_empty_people(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        out: dict[str, Any] = handler(self)
+        if out.get("people", 0) is None:
+            out.pop("people")
+        return out
 
 
 class CameraSolve(BaseModel):
