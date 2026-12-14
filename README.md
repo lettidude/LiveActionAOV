@@ -4,7 +4,7 @@
 
 # LiveActionAOV
 
-**Live-action plates in, Nuke-ready AOVs out.** Point it at an EXR sequence and you get per-object mattes and a Cryptomatte, depth in metres, normals, motion vectors, a solved camera, a 3D splat of the set, and a Nuke script with all of it wired up. It runs on your own machine; the only thing that ever goes over the network is the optional LTX Alpha step, and only if you point it at a ComfyUI on another box.
+**Live-action plates in, Nuke-ready AOVs out.** Point it at an EXR, PNG, JPG or TIFF sequence, or a movie, and you get per-object mattes and a Cryptomatte, depth in metres, normals, motion vectors, a solved camera, a 3D splat of the set, and a Nuke script with all of it wired up. It runs on your own machine; the only thing that ever goes over the network is the optional LTX Alpha step, and only if you point it at a ComfyUI on another box.
 
 Built by [Leonardo Paolini](#author), a VFX and 2D compositing supervisor, for the prep work that eats the first days of every shot. In development since April 2026 and in daily use on real shots; some parts are still moving, see [Status](#status).
 
@@ -76,7 +76,7 @@ Updating later: `.\update.bat` or `./update.sh`. Studio machines with no interne
 
 ## First shot, in the app
 
-1. Drop a plate folder on the shot list. The viewport shows what the models will see.
+1. Drop a plate folder (or a movie) on the shot list, or press **Add shot...** and pick a frame, a movie or a folder. When a folder holds several sequences or movies, a short list asks which ones to import. The viewport shows what the models will see.
 2. Press **Use the recommended set**, or tick the passes yourself. The defaults are the commercial-safe ones; anything non-commercial is marked **NC** and asks before it runs.
 3. In the **Masks** tab, say what to find by name (People, People + vehicles, Everything) and add your own objects: a box or 2-6 clicks, preview the mask before you commit. Each object can have its own soft-edge engine and its own `matte.rgba` slot.
 4. **Run**. Watch the log, or go for a coffee. The Output tab is one setting for every shot of the session; a single shot's frame range and crop live in **This shot**.
@@ -230,7 +230,7 @@ LiveActionAOV is glue and comp sense on top of research that other people publis
 
 Marked **NC** in the app and refused on the command line without `--allow-noncommercial`, because their licences do not allow paid work: [DSINE](https://github.com/baegwangbin/DSINE) (Imperial College London), [DepthCrafter](https://github.com/Tencent/DepthCrafter) and [NormalCrafter](https://github.com/Binyr/NormalCrafter) (both built on Stable Video Diffusion), [Depth Pro](https://github.com/apple/ml-depth-pro) (Apple), [MatAnyone](https://github.com/pq-yang/MatAnyone) (NTU S-Lab).
 
-Under the hood: [OpenImageIO](https://github.com/AcademySoftwareFoundation/OpenImageIO), [OpenColorIO](https://github.com/AcademySoftwareFoundation/OpenColorIO) and OpenEXR from the Academy Software Foundation, PyTorch, Hugging Face `transformers`, Qt for Python, `uv`, and [ComfyUI](https://github.com/comfyanonymous/ComfyUI), which runs LTX as your own separate server.
+Under the hood: [OpenImageIO](https://github.com/AcademySoftwareFoundation/OpenImageIO), [OpenColorIO](https://github.com/AcademySoftwareFoundation/OpenColorIO) and OpenEXR from the Academy Software Foundation, PyTorch, Hugging Face `transformers`, Qt for Python, `uv`, [OpenCV](https://github.com/opencv/opencv-python) (its FFmpeg build, LGPL-2.1, decodes movie plates), and [ComfyUI](https://github.com/comfyanonymous/ComfyUI), which runs LTX as your own separate server.
 
 Licences change. This table was checked against each repository on 10 November 2026; the terms in the model's own repository are the ones that count, and every sidecar EXR records which model and licence made each layer.
 

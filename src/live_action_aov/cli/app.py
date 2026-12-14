@@ -311,7 +311,16 @@ def plugins_list(
 
 @app.command("run-shot")
 def run_shot(
-    folder: Annotated[Path, typer.Argument(exists=True, file_okay=False, dir_okay=True)],
+    folder: Annotated[
+        Path,
+        typer.Argument(
+            exists=True,
+            file_okay=True,
+            dir_okay=True,
+            help="A plate folder (EXR, PNG, JPG or TIFF sequence) or a movie file "
+            "(.mov, .mp4...: converted once to frames in its shot folder).",
+        ),
+    ],
     passes: Annotated[
         str,
         typer.Option(
@@ -458,7 +467,7 @@ def run_shot(
         ),
     ] = "absolute",
 ) -> None:
-    """Run passes on the EXR sequence in `folder` and write sidecar EXRs."""
+    """Run passes on a plate (a sequence folder or a movie) and write sidecar EXRs."""
     fb_mode = flow_confidence.strip().lower()
     if fb_mode not in ("absolute", "relative"):
         console.print("[red]--flow-confidence wants `absolute` or `relative`.[/red]")
@@ -488,7 +497,34 @@ def run_shot(
         )
         raise typer.Exit(code=2)
 
-    # Discover the sequence - find one EXR, derive a `####` pattern.
+    # A movie: decode it once into its shot folder, then run on the frames.
+    shot_name = folder.name
+    shot_root: Path | None = None
+    if folder.is_file():
+        from live_action_aov.io.media_scan import is_movie
+        from live_action_aov.io.movie_ingest import (
+            SOURCE_DIR,
+            MovieError,
+            convert_movie,
+            movie_shot_root,
+        )
+
+        if not is_movie(folder):
+            console.print(f"[red]{folder.name}: give a plate folder or a movie file.[/red]")
+            raise typer.Exit(code=2)
+        shot_name = folder.stem
+        shot_root = out / shot_name if out is not None else movie_shot_root(folder)
+        console.print(f"[cyan]Movie[/cyan] {folder.name}: frames in {shot_root / SOURCE_DIR}")
+        try:
+            converted = convert_movie(folder, shot_root / SOURCE_DIR)
+        except MovieError as e:
+            console.print(f"[red]{e}[/red]")
+            raise typer.Exit(code=2) from None
+        if converted.reused:
+            console.print("  frames already converted, reusing them")
+        folder = converted.folder
+
+    # Discover the sequence - find one plate frame, derive a `####` pattern.
     pattern, frame_range, resolution, pixel_aspect = _sniff_sequence(folder)
     plate_first, plate_last = frame_range
     work_first = plate_first if first is None else int(first)
@@ -533,7 +569,7 @@ def run_shot(
                 raise typer.Exit(code=2) from None
     try:
         shot = Shot(
-            name=folder.name,
+            name=shot_name,
             folder=folder,
             proxy_long_edge=proxy_long_edge,
             window_frames=window,
@@ -546,7 +582,9 @@ def run_shot(
             pixel_aspect=pixel_aspect,
             passes_enabled=pass_names,
             output_dir=next_version_dir(
-                out / folder.name if out is not None else plate_sibling_dir(folder)
+                shot_root
+                if shot_root is not None
+                else (out / folder.name if out is not None else plate_sibling_dir(folder))
             ),
             naming=naming or "",
             crop=crop_box,
@@ -878,7 +916,10 @@ def _moge3_outputs(
 
 
 def _sniff_sequence(folder: Path) -> tuple[str, tuple[int, int], tuple[int, int], float]:
-    """Find an EXR sequence in `folder` and derive its pattern + metadata."""
+    """Find the plate sequence in `folder` and derive its pattern + metadata.
+
+    EXR first, exactly as before; a folder without EXRs takes its biggest
+    PNG / JPG / TIFF sequence."""
     # Skip sidecar EXRs from previous runs - the sidecar writer injects
     # `.utility.`, `.hero.`, or `.mask.` before the frame token (see
     # `core.output_layout.sidecar_template`). sorted() puts them before the
@@ -894,7 +935,19 @@ def _sniff_sequence(folder: Path) -> tuple[str, tuple[int, int], tuple[int, int]
         and not any(tok in p.name for tok in _SIDECAR_TOKENS)
     )
     if not exrs:
-        raise FileNotFoundError(f"No .exr files found in {folder}")
+        from live_action_aov.io.media_scan import find_sequences
+        from live_action_aov.io.readers.oiio_sequence import reader_for
+
+        seqs = find_sequences(folder, min_frames=1)
+        if not seqs:
+            raise FileNotFoundError(f"No EXR, PNG, JPG or TIFF sequence found in {folder}")
+        any_reader = reader_for(folder, seqs[0].pattern)
+        return (
+            seqs[0].pattern,
+            any_reader.frame_range(),
+            any_reader.resolution(),
+            any_reader.pixel_aspect(),
+        )
     # Pick the first one, extract its frame-number component.
     sample = exrs[0].name
     m = re.search(r"(\d{3,})(?=[^\d]*\.exr$)", sample)
