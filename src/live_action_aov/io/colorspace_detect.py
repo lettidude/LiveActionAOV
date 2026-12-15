@@ -88,11 +88,20 @@ def detect_colorspace(
     sample_pixels: np.ndarray | None = None,
     *,
     fallback: str = "lin_rec709",
+    image_format: str | None = None,
 ) -> DetectedColorspace:
     """Detect the colorspace of an EXR from its header attrs + optional
     pixel sample. Returns a structured result with the detected value,
     a human-readable reason for the UI, and a confidence flag.
+
+    `image_format` (`png`, `jpg`, `tiff`; None = EXR) marks an integer
+    still format: its sRGB tag is OpenImageIO's reading of the format, a
+    guess the artist checks, not a confident answer.
     """
+    # Frames decoded from a movie (`io.movie_ingest`): the movie's own
+    # colour tags decide, always as a guess (tags can lie).
+    if "laov:source_movie" in attrs:
+        return _detect_movie_frames(attrs, sample_pixels, fallback)
     # Ladder step 0: camera metadata wins over `oiio:ColorSpace`.
     # ARRI Raw / Sony X-OCN exports routinely ship with a LYING
     # `oiio:ColorSpace = 'lin_rec709'` header (OIIO's default stamp)
@@ -145,6 +154,16 @@ def detect_colorspace(
     # Ladder step 4: OIIO's own tag. Anything but its default stamp is a
     # real tag (e.g. written by oiiotool); the default is a guess.
     v = attrs.get("oiio:ColorSpace")
+    if image_format and isinstance(v, str) and v:
+        normalized = _normalize_colorspace_name(v)
+        return DetectedColorspace(
+            detected=normalized,
+            reason=(
+                f"{image_format.upper()} frames read as {v!r} - the usual meaning of "
+                "this format, not a promise: check the picture"
+            ),
+            confident=False,
+        )
     if isinstance(v, str) and v:
         normalized = _normalize_colorspace_name(v)
         default_stamp = normalized in ("lin_rec709", "linear")
@@ -172,6 +191,32 @@ def detect_colorspace(
     return DetectedColorspace(
         detected=fallback,
         reason=f"no signal in header — defaulting to {fallback}",
+        confident=False,
+    )
+
+
+def _detect_movie_frames(
+    attrs: dict[str, Any], sample_pixels: np.ndarray | None, fallback: str
+) -> DetectedColorspace:
+    tags = str(attrs.get("laov:movie_colour_tags", "") or "no colour tags")
+    name = str(attrs.get("laov:movie_colorspace", "") or "")
+    if name:
+        return DetectedColorspace(
+            detected=name,
+            reason=f"from the movie's colour tags ({tags}) - movie tags can be wrong: check the picture",
+            confident=False,
+        )
+    if sample_pixels is not None and sample_pixels.size > 0:
+        guess = _guess_from_pixel_range(sample_pixels)
+        if guess is not None:
+            return DetectedColorspace(
+                detected=guess.detected,
+                reason=f"movie with {tags}; {guess.reason}",
+                confident=False,
+            )
+    return DetectedColorspace(
+        detected="rec709_display",
+        reason=f"movie with {tags} - assumed Rec.709 video: check the picture",
         confident=False,
     )
 

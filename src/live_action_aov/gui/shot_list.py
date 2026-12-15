@@ -4,11 +4,15 @@ A `QListWidget` with an "Add shot…" button at the top. Each list entry
 shows the shot name + frame count; selection emits through the shared
 `ShotRegistry` so the viewport and inspector refresh together.
 
-"Add shot" opens a folder picker, auto-discovers an EXR sequence
-(skipping `.utility.` / `.hero.` / `.mask.` sidecars the way the CLI
-does), probes the first frame's header for colorspace, and registers
-a new `ShotState`. Drag-and-drop of folders onto the list is also
-wired — that's the muscle-memory VFX compers have.
+"Add shot" opens a file browser that shows the files: pick a frame, a
+movie or a folder. Plates are EXR, PNG, JPG or TIFF sequences, or movies
+(converted once to frames, `io.movie_ingest`). A folder is scanned
+(`io.media_scan`, one level of subfolders, LAOV's own outputs skipped):
+one clear plate imports straight away, otherwise a chooser lists every
+sequence and movie and the artist ticks what to import (a movie that looks
+like the preview of a sequence next to it starts unticked). Each plate's
+first frame is probed for colorspace, then a `ShotState` is registered.
+Drag and drop of folders and files onto the list goes the same way.
 
 Pass the discovery errors through to a `QMessageBox` so a bad folder
 gives a loud, recoverable failure rather than a silent no-op.
@@ -17,7 +21,6 @@ gives a loud, recoverable failure rather than a silent no-op.
 from __future__ import annotations
 
 import html
-import re
 from pathlib import Path
 
 import numpy as np
@@ -33,12 +36,13 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication,
-    QFileDialog,
+    QDialog,
     QHBoxLayout,
     QListWidget,
     QListWidgetItem,
     QMenu,
     QMessageBox,
+    QProgressDialog,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -49,9 +53,23 @@ from live_action_aov.core.pass_base import DisplayTransformParams
 from live_action_aov.gui.shot_state import ShotRegistry, ShotState
 from live_action_aov.io.colorspace_detect import detect_colorspace
 from live_action_aov.io.display_transform import DisplayTransform
+from live_action_aov.io.media_scan import (
+    FORMAT_LABELS,
+    FoundMovie,
+    FoundSequence,
+    is_image,
+    is_movie,
+    probe_image_size,
+    scan_folder,
+    sequence_for_file,
+)
 from live_action_aov.io.oiio_io import read_exr
 
-_SIDECAR_TOKENS = (".utility.", ".hero.", ".mask.")
+_NOTHING_FOUND = (
+    "No plate found in {where}.\n\nLiveActionAOV imports EXR, PNG, JPG and TIFF "
+    "sequences (frame number at the end of the name: shot.1001.exr) and movies "
+    "(.mov, .mp4, .mxf...)."
+)
 
 
 class ShotListPanel(QWidget):
@@ -119,18 +137,89 @@ class ShotListPanel(QWidget):
             event.ignore()
 
     def dropEvent(self, event: QDropEvent) -> None:
-        for url in event.mimeData().urls():
-            path = Path(url.toLocalFile())
-            if path.is_dir():
-                self._add_shot_from_folder(path)
+        paths = [Path(url.toLocalFile()) for url in event.mimeData().urls()]
         event.acceptProposedAction()
+        # Several frames of one sequence dropped together = that sequence once.
+        seen: set[tuple[Path, str]] = set()
+        for path in paths:
+            if path.is_file() and is_image(path):
+                seq = sequence_for_file(path)
+                key = (path.parent, seq.pattern if seq else path.name)
+                if key in seen:
+                    continue
+                seen.add(key)
+            self.import_path(path)
 
     # --- Actions ---
 
     def _on_add_clicked(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Select plate folder")
-        if folder:
-            self._add_shot_from_folder(Path(folder))
+        from live_action_aov.gui.import_chooser import PlateFileDialog
+
+        start = str(QSettings("LiveActionAOV", "LiveActionAOV").value("last_plate_dir", "") or "")
+        dlg = PlateFileDialog(self, start)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        path = dlg.chosen_path()
+        if path is None:
+            return
+        QSettings("LiveActionAOV", "LiveActionAOV").setValue(
+            "last_plate_dir", str(path if path.is_dir() else path.parent)
+        )
+        self.import_path(path)
+
+    def import_path(self, path: Path) -> list[ShotState]:
+        """Import whatever `path` is: a folder (scanned, chooser when there is
+        a choice), a frame of a sequence, or a movie. Returns the new shots."""
+        path = Path(path)
+        if path.is_dir():
+            return self._import_folder(path)
+        if is_movie(path):
+            shot = self._add_shot_from_movie(path)
+            return [shot] if shot is not None else []
+        if is_image(path):
+            seq = sequence_for_file(path)
+            if seq is None:
+                QMessageBox.warning(
+                    self,
+                    "Not a sequence",
+                    f"{path.name} has no frame number at the end of its name, so it is "
+                    "not part of a sequence.",
+                )
+                return []
+            seq.resolution = probe_image_size(seq.first_file)
+            shot = self._add_shot_from_sequence(seq)
+            return [shot] if shot is not None else []
+        QMessageBox.warning(self, "Not a plate", _NOTHING_FOUND.format(where=path.name))
+        return []
+
+    def _import_folder(self, folder: Path) -> list[ShotState]:
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            scan = scan_folder(folder)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if not scan.items:
+            QMessageBox.warning(self, "No plate found", _NOTHING_FOUND.format(where=folder))
+            return []
+        single = scan.single_clear_item()
+        if single is not None:
+            chosen: list[FoundSequence | FoundMovie] = [single]
+        else:
+            from live_action_aov.gui.import_chooser import ImportChooserDialog
+
+            dlg = ImportChooserDialog(scan, self)
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return []
+            chosen = dlg.chosen()
+        added = []
+        for item in chosen:
+            if isinstance(item, FoundMovie):
+                shot = self._add_shot_from_movie(item.path)
+            else:
+                shot = self._add_shot_from_sequence(item)
+            if shot is not None:
+                added.append(shot)
+        return added
 
     def _on_remove_clicked(self) -> None:
         item = self._list.currentItem()
@@ -187,14 +276,12 @@ class ShotListPanel(QWidget):
         OutputPreviewDialog(shot, versions, self).exec()
 
     def _add_shot_from_folder(self, folder: Path) -> None:
-        try:
-            pattern, frame_range, resolution, pixel_aspect, first_frame_path = _sniff_sequence(
-                folder
-            )
-        except FileNotFoundError as e:
-            QMessageBox.warning(self, "No EXR sequence found", str(e))
-            return
+        """Import a plate folder (kept for callers and tests: same as dropping
+        the folder on the list)."""
+        self._import_folder(folder)
 
+    def _add_shot_from_sequence(self, seq: FoundSequence) -> ShotState | None:
+        first_frame_path = seq.first_file
         # Probe the first frame's header + pixels for colorspace detection.
         # Pixels enable the lying-tag heuristic; the header gives the
         # authoritative answer when it exists.
@@ -202,28 +289,119 @@ class ShotListPanel(QWidget):
             pixels, attrs = read_exr(first_frame_path)
         except Exception as e:
             QMessageBox.warning(self, "Could not read first frame", str(e))
-            return
-
-        detected = detect_colorspace(attrs, sample_pixels=pixels)
-
+            return None
+        h, w = pixels.shape[:2]
+        fmt = None if seq.ext == ".exr" else FORMAT_LABELS.get(seq.ext, seq.ext).lower()
+        detected = detect_colorspace(attrs, sample_pixels=pixels, image_format=fmt)
+        par = float(attrs.get("pixelAspectRatio", 1.0)) or 1.0
         shot = ShotState(
-            name=folder.name,
-            folder=folder,
-            sequence_pattern=pattern,
-            frame_range=frame_range,
-            resolution=resolution,
-            pixel_aspect=pixel_aspect,
+            name=seq.shot_name,
+            folder=seq.folder,
+            sequence_pattern=seq.pattern,
+            frame_range=seq.frame_range,
+            resolution=(w, h),
+            pixel_aspect=par,
             detected=detected,
-            current_frame=frame_range[0],
+            current_frame=seq.frame_range[0],
         )
-        seed_exposure(shot, pixels)
+        if seq.shares_folder:
+            # Two sequences in one folder must not share one output folder.
+            shot.output_external_name = f"{seq.shot_name}_utility"
+        return self._register(shot, pixels)
+
+    def _add_shot_from_movie(self, movie: Path) -> ShotState | None:
+        """Convert a movie to frames once (inside its shot folder), then add
+        the frames as the shot's plate."""
+        from live_action_aov.io.movie_ingest import (
+            SOURCE_DIR,
+            MovieCancelledError,
+            convert_movie,
+            probe_movie,
+        )
+
+        try:
+            info = probe_movie(movie)
+        except Exception as e:
+            QMessageBox.warning(self, "Cannot read movie", str(e))
+            return None
+        # The shot folder decides where the frames go: build the shot first
+        # (session output settings included), then convert into it.
+        shot = ShotState(
+            name=movie.stem,
+            folder=movie.parent,  # replaced by the frames folder below
+            sequence_pattern="",
+            frame_range=(0, 0),
+            resolution=(info.width, info.height),
+            source_movie=movie,
+        )
+        self._inherit_or_remember(shot)
+        root = shot.resolve_output_dir()
+        if root is None:  # "one root" mode with no root chosen yet
+            shot.output_mode = "plate"
+            root = shot.resolve_output_dir()
+        assert root is not None
+        dest = root / SOURCE_DIR
+
+        progress = QProgressDialog(
+            f"Converting {movie.name} to frames (once)...", "Cancel", 0, max(info.frames, 1), self
+        )
+        progress.setWindowTitle("Import movie")
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(300)
+        try:
+            converted = convert_movie(
+                movie,
+                dest,
+                progress=lambda i, n: progress.setValue(min(i, n)),
+                cancelled=progress.wasCanceled,
+            )
+        except MovieCancelledError:
+            return None
+        except Exception as e:
+            QMessageBox.warning(self, "Movie conversion failed", str(e))
+            return None
+        finally:
+            progress.close()
+
+        first_png = converted.folder / converted.pattern.replace(
+            "####", f"{converted.frame_range[0]:04d}"
+        )
+        try:
+            pixels, attrs = read_exr(first_png)
+        except Exception as e:
+            QMessageBox.warning(self, "Could not read first frame", str(e))
+            return None
+        shot.folder = converted.folder
+        shot.sequence_pattern = converted.pattern
+        shot.frame_range = converted.frame_range
+        shot.current_frame = converted.frame_range[0]
+        shot.detected = detect_colorspace(attrs, sample_pixels=pixels)
+        return self._register(shot, pixels, inherited=True)
+
+    def _inherit_or_remember(self, shot: ShotState) -> None:
         existing = self._registry.shots()
         if existing:
             _inherit_session_settings(shot, existing[-1])
         else:
             shot.output_external_root = remembered_output_root()
             shot.output_mode = remembered_output_mode()
+
+    def _register(
+        self, shot: ShotState, pixels: np.ndarray, *, inherited: bool = False
+    ) -> ShotState:
+        seed_exposure(shot, pixels)
+        if not inherited:
+            keep_name = shot.output_external_name
+            self._inherit_or_remember(shot)
+            shot.output_external_name = keep_name
+        elif self._registry.shots():
+            # The colourspace override rule of `_inherit_session_settings`
+            # needs the detection, which a movie only has after conversion.
+            template = self._registry.shots()[-1]
+            if template.override and not (shot.detected is not None and shot.detected.confident):
+                shot.override = template.override
         self._registry.add(shot)
+        return shot
 
     # --- Registry → widget sync ---
 
@@ -440,69 +618,6 @@ def _format_item_tooltip(shot: ShotState) -> str:
         lines.append(f"Last run: {html.escape(shot.last_report_summary)}")
         lines.extend(f"⚑ {html.escape(r)}" for r in shot.last_needs_human)
     return "<br/>".join(lines)
-
-
-def _sniff_sequence(
-    folder: Path,
-) -> tuple[str, tuple[int, int], tuple[int, int], float, Path]:
-    """Discover an EXR sequence in `folder` and return `(pattern,
-    frame_range, resolution, pixel_aspect, first_frame_path)`.
-
-    Handles messy real-world folders:
-      - Multiple sequences (picks the one with the most frames).
-      - Extra files (`.lut`, `.txt`, screenshots, single-file refs) —
-        silently ignored, they don't contribute to any pattern.
-      - Sidecars from prior runs (`.utility.`, `.hero.`, `.mask.`) —
-        filtered out before sniffing so a re-added shot doesn't latch
-        onto its own output.
-
-    Algorithm: for each EXR, derive a template by replacing its final
-    digit-run before `.exr` with `#` of the same width. Group files by
-    template; pick the template with the most files. The frame range
-    comes from the min/max of the frame numbers in that group.
-    """
-    candidates = [
-        p
-        for p in folder.iterdir()
-        if p.is_file()
-        and p.suffix.lower() == ".exr"
-        and not any(tok in p.name for tok in _SIDECAR_TOKENS)
-    ]
-    if not candidates:
-        raise FileNotFoundError(f"No .exr plate files found in {folder}")
-
-    # Each file contributes a (pattern, frame_number) if the last
-    # digit-run before `.exr` is parseable; otherwise the file is
-    # silently skipped (single-frame reference, etc.).
-    groups: dict[str, list[tuple[int, Path]]] = {}
-    tail_digits_re = re.compile(r"(\d+)(?=\.exr$)", re.IGNORECASE)
-    for p in candidates:
-        m = tail_digits_re.search(p.name)
-        if not m:
-            continue
-        digits = m.group(1)
-        width = len(digits)
-        pattern = p.name[: m.start()] + ("#" * width) + p.name[m.end() :]
-        groups.setdefault(pattern, []).append((int(digits), p))
-
-    if not groups:
-        raise FileNotFoundError(
-            f"No sequenced .exr files found in {folder} "
-            "(single-file references and non-sequenced names were skipped)."
-        )
-
-    # Biggest sequence wins. Break ties by lexicographic pattern so the
-    # choice is deterministic across runs.
-    best_pattern = max(groups.keys(), key=lambda k: (len(groups[k]), -ord(k[0]) if k else 0))
-    entries = sorted(groups[best_pattern], key=lambda t: t[0])
-    frame_numbers = [f for f, _ in entries]
-    frame_range = (min(frame_numbers), max(frame_numbers))
-    first_frame_path = entries[0][1]
-
-    pixels, attrs = read_exr(first_frame_path)
-    h, w = pixels.shape[:2]
-    par = float(attrs.get("pixelAspectRatio", 1.0))
-    return best_pattern, frame_range, (w, h), par, first_frame_path
 
 
 __all__ = ["ShotListPanel"]

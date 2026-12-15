@@ -211,6 +211,7 @@ deadline = "live_action_aov.executors.deadline:DeadlineExecutorStub"
 
 [project.entry-points."live_action_aov.io.readers"]
 oiio_exr = "live_action_aov.io.readers.oiio_exr:OIIOExrReader"
+oiio_sequence = "live_action_aov.io.readers.oiio_sequence:OIIOImageSequenceReader"
 
 [project.entry-points."live_action_aov.io.writers"]
 exr  = "live_action_aov.io.writers.exr:ExrSidecarWriter"
