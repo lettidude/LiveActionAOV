@@ -254,6 +254,23 @@ class PyColmapCameraPass(UtilityPass):
         # pycolmap and PyTorch cannot share a process; True / False force it.
         "colmap_isolate": "auto",
         "keep_workdir": False,
+        # Vendor-style world (passes/camera/world_frame.py): "off" (default,
+        # the camera stays in the solve's own frame) | "auto": metric scale
+        # from MoGe-3 on `world_samples` frames, ground at Y = 0, +Y up,
+        # origin under the camera at the reference frame, looking down -Z.
+        "world_frame": "off",
+        "world_units": "m",  # "m" | "cm"
+        "world_ref_frame": None,  # None = first reliable frame
+        "world_camera_height_m": 1.6,  # used only when no floor is in view (ASSUMED)
+        # Artist lock: {"points": [[x, y, z], [x, y, z]], "metres": d}, two
+        # points read in this camera's world output (same settings).
+        "world_known_distance": None,
+        "world_scale": None,  # metres per solve unit, typed by the artist (LOCKED)
+        "world_samples": 24,
+        # People seen whole (SAM "person" masks in the same job): "off"
+        # (default) | "check" = measured and reported in the world block |
+        # "ground" = also set the ground from their feet when no floor is in view.
+        "world_person": "off",
     }
 
     def __init__(self, params: dict[str, Any] | None = None) -> None:
@@ -284,6 +301,10 @@ class PyColmapCameraPass(UtilityPass):
         self._pnp_fov_rejected: float | None = None
         # Why the solve left plain SfM for the nodal / PnP route (run report).
         self._route_why = ""
+        # world_frame: the exported frames and COLMAP masks, and why it was not applied.
+        self._frame_list: list[tuple[int, str]] = []
+        self._mask_dir: Path | None = None
+        self._world_skipped = ""
 
     # --- per-frame hooks unused (VIDEO_CLIP) ---
     def preprocess(self, frames: np.ndarray) -> Any:  # pragma: no cover
@@ -307,7 +328,9 @@ class PyColmapCameraPass(UtilityPass):
         self, reader: Any, frame_range: tuple[int, int]
     ) -> dict[int, dict[str, np.ndarray]]:
         try:
-            return self._run_shot(reader, frame_range)
+            out = self._run_shot(reader, frame_range)
+            self._apply_world_frame(reader)
+            return out
         except BaseException:
             # The workdir holds plate frames: gone on any failure, whoever
             # the caller is (emit_sidecars only runs after a success).
@@ -342,6 +365,7 @@ class PyColmapCameraPass(UtilityPass):
         if self.params.get("focal_from_metadata"):
             self._setup_lens_prior(plate_wh)
         mask_dir = self._export_masks(frame_list, solve_wh)
+        self._frame_list, self._mask_dir = frame_list, mask_dir
         if str(self.params.get("split_step", "off")).lower() == "masks":
             # First half of a split camera: the masks go next to the camera
             # (emit_sidecars), the CPU solve runs later in its own run.
@@ -480,7 +504,11 @@ class PyColmapCameraPass(UtilityPass):
         nk_path = out_dir / file_name(shot, "camera", "nk")
         ply_path = out_dir / file_name(shot, "points", "ply")
         obj_path = out_dir / file_name(shot, "points", "obj")
-        json_path.write_text(self._solve.model_dump_json(indent=2), encoding="utf-8")
+        # No `world` key at all without the option: the file stays as before.
+        exclude = {"world"} if self._solve.world is None else None
+        json_path.write_text(
+            self._solve.model_dump_json(indent=2, exclude=exclude), encoding="utf-8"
+        )
         nk_path.write_text(render_nuke_camera_script(self._solve), encoding="utf-8")
         write_points_ply(self._solve, ply_path)
         write_points_obj(self._solve, obj_path)
@@ -591,6 +619,152 @@ class PyColmapCameraPass(UtilityPass):
             )
         if self.params.get("mask_moving_objects") and self._hard_masks:
             out["static_unmasked_labels"] = list(self._static_labels)
+        if s.world is not None:
+            w = s.world
+            out["world"] = {
+                "confidence": w.confidence,
+                "units": w.units,
+                "scale_m_per_solve_unit": round(w.scale_m_per_solve_unit, 6),
+                "scale": f"{w.scale_source} ({w.scale_confidence})",
+                "up": f"{w.up_source} ({w.up_confidence})",
+                "ground": f"{w.ground_source} ({w.ground_confidence})",
+                "camera_height_m": round(w.camera_height_m, 3),
+                "ref_frame": w.ref_frame,
+            }
+            if w.people is not None:
+                out["world"]["people"] = dict(w.people)
+        elif self._world_skipped:
+            out["world"] = {"applied": False, "reason": self._world_skipped}
+        return out
+
+    # --- world_frame ---
+    def _apply_world_frame(self, reader: Any) -> None:
+        """Move the solve into the vendor-style world (option `world_frame`).
+        A failure here never loses the camera: it stays in the solve's frame."""
+        mode = str(self.params.get("world_frame") or "off").lower()
+        if mode == "off" or self._solve is None or not self._solve.extrinsics:
+            return
+        if mode != "auto":
+            raise ValueError(f"world_frame must be 'off' or 'auto', got {mode!r}")
+        units = str(self.params.get("world_units") or "m").lower()
+        if units not in ("m", "cm"):
+            raise ValueError(f"world_units must be 'm' or 'cm', got {units!r}")
+        person = str(self.params.get("world_person") or "off").lower()
+        from live_action_aov.passes.camera.world_frame import (
+            PERSON_MODES,
+            apply_world,
+            compute_world,
+        )
+
+        if person not in PERSON_MODES:
+            raise ValueError(f"world_person must be one of {PERSON_MODES}, got {person!r}")
+
+        try:
+            samples = self._world_samples(reader, people=person != "off")
+            ref = self.params.get("world_ref_frame")
+            scale = self.params.get("world_scale")
+            res = compute_world(
+                self._solve,
+                samples,
+                units=units,
+                ref_frame=int(ref) if ref is not None else None,
+                camera_height_m=float(self.params.get("world_camera_height_m") or 1.6),
+                known_distance=self.params.get("world_known_distance"),
+                scale_override=float(scale) if scale is not None else None,
+                person=person,
+            )
+        except Exception as e:  # the camera itself is fine: keep it
+            self._world_skipped = f"{type(e).__name__}: {e}"
+            _log.warning(
+                "Camera world: not applied (%s); the camera stays in the solve's own frame.",
+                self._world_skipped,
+            )
+            return
+        if res is None:
+            self._world_skipped = "no scale: too few static solve points under the depth samples"
+            _log.warning("Camera world: not applied (%s).", self._world_skipped)
+            return
+        self._solve = apply_world(self._solve, res)
+        w = res.block
+        _log.info(
+            "Camera world: %s - scale %.4f m per solve unit (%s, %s, spread %s over %d frames); "
+            "up from the %s (%s); ground: %s (%s); camera %.2f m above the ground at frame %d",
+            w.confidence,
+            w.scale_m_per_solve_unit,
+            w.scale_source,
+            w.scale_confidence,
+            f"{w.scale_spread * 100:.1f} %" if w.scale_spread is not None else "-",
+            w.scale_frames,
+            w.up_source,
+            w.up_confidence,
+            w.ground_source,
+            w.ground_confidence,
+            w.camera_height_m,
+            w.ref_frame,
+        )
+        if w.people is not None:
+            pp = w.people
+            _log.info(
+                "Camera world people (%s): %s measures, median height %s m, camera height from "
+                "their feet %s m",
+                pp.get("mode"),
+                pp.get("measures"),
+                f"{float(pp['height_m']):.2f}" if "height_m" in pp else "-",
+                f"{float(pp['camera_height_from_feet_m']):.2f}"
+                if "camera_height_from_feet_m" in pp
+                else "-",
+            )
+
+    def _world_samples(self, reader: Any, people: bool = False) -> list[Any]:
+        """MoGe-3 depth + normals on `world_samples` solved frames (model
+        loaded once, FOV pinned to the solve), with COLMAP's static masks and,
+        with `people`, the SAM "person" masks of each sampled frame."""
+        import cv2
+
+        from live_action_aov.passes.camera.world_frame import DepthSample
+        from live_action_aov.passes.normals.moge3 import MoGe3Pass
+
+        assert self._solve is not None
+        solved = sorted(e.frame for e in self._solve.extrinsics)
+        n = max(1, int(self.params.get("world_samples") or 24))
+        pick = sorted(
+            {solved[int(round(i))] for i in np.linspace(0, len(solved) - 1, min(n, len(solved)))}
+        )
+        names = dict(self._frame_list)
+        fov = _fov_x_deg(self._solve)
+        moge = MoGe3Pass({})
+        out = []
+        try:
+            for f in pick:
+                img, _ = reader.read_frame(f)
+                r = moge.infer(moge.preprocess(np.asarray(img)[None]), fov)
+                static = None
+                if self._mask_dir is not None and f in names:
+                    png = self._mask_dir / f"{names[f]}.png"
+                    m = cv2.imread(str(png), cv2.IMREAD_GRAYSCALE) if png.is_file() else None
+                    static = m > 0 if m is not None else None
+                persons = self._person_masks(f) if people else []
+                out.append(DepthSample(f, r["depth"], r.get("normal"), static, persons))
+        finally:
+            moge._model = None
+            try:
+                import torch
+
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except ImportError:  # pragma: no cover
+                pass
+        return out
+
+    def _person_masks(self, frame: int) -> list[np.ndarray]:
+        """One bool mask per SAM "person" track present on `frame`."""
+        out = []
+        for t in self._hard_masks.values():
+            if str(t.get("label", "")).lower() != "person":
+                continue
+            frames = list(t.get("frames") or [])
+            if frame in frames:
+                out.append(np.asarray(t["stack"][frames.index(frame)]) > 0)
         return out
 
     def _drop_workdir(self) -> None:
