@@ -278,6 +278,8 @@ def run_sam31_small(
     tile_work_size: int = 0,
     free_between: bool = False,
     split_dense: bool = False,
+    device: str = "",
+    no_spill: bool = False,
     info: dict[str, Any] | None = None,
 ) -> list[Sam31Track]:
     """`run_sam31` for small subjects: every seed frame in `seeds` is its own
@@ -296,6 +298,8 @@ def run_sam31_small(
     is the tile sessions' own object cap; `tile_work_size` > 0 shrinks every
     tile clip to that long side (SAM 3.1 reads about 1008 px and answers
     from low-res masks, so a bigger tile mostly costs memory);
+    `device` holds the worker to the run's card and `no_spill` to the GPU
+    memory free when it starts, as in `run_sam31`;
     `free_between` gives the GPU cache back after every session;
     `split_dense`: a tile whose session hit its object cap is tracked again
     as 2x2 smaller tiles (a second worker run, dense tiles only). `info`
@@ -316,6 +320,8 @@ def run_sam31_small(
         "checkpoint": checkpoint,
         "tile_max_objects": tile_max_objects,
         "free_between": free_between,
+        "device": device,
+        "no_spill": no_spill,
     }
     _log.info(
         "SAM 3.1 (small objects): %d frames, concepts %s, seed frames %s, %d tile(s), "
@@ -404,6 +410,8 @@ def _call_worker(
     checkpoint: str,
     tile_max_objects: int,
     free_between: bool,
+    device: str = "",
+    no_spill: bool = False,
 ) -> dict[str, Any]:
     """One worker run on `fdir` + the tile folders; its result.json."""
     n = len(list(fdir.glob("*.jpg")))
@@ -435,10 +443,15 @@ def _call_worker(
         cmd += ["--tile-max-objects", str(int(tile_max_objects))]
     if free_between:
         cmd += ["--free-between"]
+    if no_spill:
+        cmd += ["--no-spill"]
     if not primary:
         cmd += ["--no-primary"]
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "VIRTUAL_ENV"))}
     env["PYTHONUTF8"] = "1"
+    device_args, device_env = worker_device(device, env)  # same card rule as run_sam31
+    cmd += device_args
+    env.update(device_env)
     try:
         proc = subprocess.run(
             cmd, capture_output=True, text=True, timeout=timeout_s, env=env, check=False

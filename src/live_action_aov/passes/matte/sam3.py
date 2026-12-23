@@ -1379,6 +1379,8 @@ class SAM3MattePass(UtilityPass):
                 work_above=int(self.params.get("sam31_work_size_above", 1920) or 0),
                 timeout_s=float(self.params.get("sam31_timeout_s", 3600)),
                 checkpoint=str(self.params.get("sam31_checkpoint", "") or ""),
+                device=forced_device(self.device_support) or "",
+                no_spill=sam31_no_spill(self.params),
                 **run_kw,
             )
             if tiles:
