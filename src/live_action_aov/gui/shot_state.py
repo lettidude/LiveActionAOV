@@ -130,6 +130,12 @@ class ShotState:
     # zoomed tiles of the frame. Injected as the sam3_matte `small_objects`.
     small_objects: str = "auto"
 
+    # Crowd mode: SAM 3.1 also tracks the zoomed tiles as their own clips
+    # (one ID per person in a dense crowd of small people). Much slower and
+    # needs a big card, so per shot and off by default; never copied by
+    # "Apply passes to all shots". Injected as the sam3_matte `sam31_tiles`.
+    crowd_mode: bool = False
+
     # Detector + tracker for the concepts: "sam3" (built in) or "sam3.1"
     # (Meta's SAM 3.1 Object Multiplex in its own Python 3.12 environment,
     # LAOV_SAM31_PYTHON). Injected as the sam3_matte `detector`.
@@ -203,6 +209,11 @@ class ShotState:
     # touching the name field having to mean "whatever the shot is
     # called this session".
     output_external_name: str = ""
+    # A movie plate: the .mov / .mp4 the frames in `folder` were decoded
+    # from (`io.movie_ingest`). Its shot folder sits next to the movie,
+    # `<movie dir>/<movie name>_utility/`, and `folder` is that folder's
+    # `source/`. None for image-sequence plates.
+    source_movie: Path | None = None
 
     # Proxy resolution for fast iterations. `None` = plate-native.
     # Long-edge target in pixels — 1920 = 1080p, 1280 = 720p,
@@ -210,6 +221,14 @@ class ShotState:
     # executor; sidecars land at the proxy resolution (big disk
     # savings on 4K / 6K plates).
     proxy_long_edge: int | None = None
+
+    # Anamorphic plates: run the passes de-squeezed and write them back at
+    # the plate's squeeze (`Shot.desqueeze`). Per shot, next to the pixel
+    # aspect it acts on.
+    desqueeze: bool = True
+    # A quarter-size EXR per frame for trackers (`Shot.tracker_proxy`); also
+    # turns on the flow's forward-backward error channels. Session-wide.
+    tracker_proxy: bool = False
 
     # Sidecar delivery: EXR codec + bit depth. Defaults = lossless float32
     # (historic output). Bandwidth-bound jobs pick a compact lossy delivery
@@ -240,6 +259,10 @@ class ShotState:
     # summary and its "needs a human" reasons.
     last_report_summary: str = ""
     last_needs_human: list[str] = field(default_factory=list)
+    # Passes of the last run that did not run as asked: "" | "fallback" |
+    # "failed" for the mark on the row, one line each for the tooltip.
+    last_run_mark: str = ""
+    last_pass_issues: list[str] = field(default_factory=list)
 
     def resolve_output_dir(self) -> Path | None:
         """The shot's folder (its versions live inside it): next to the
@@ -247,6 +270,10 @@ class ShotState:
         if self.output_mode == "plate":
             from live_action_aov.core.output_layout import plate_sibling_dir
 
+            if self.source_movie is not None:
+                # Next to the movie (the frames' own folder is inside it).
+                movie = Path(self.source_movie)
+                return plate_sibling_dir(movie.parent / movie.stem, self.output_external_name)
             return plate_sibling_dir(self.folder, self.output_external_name)
         if self.output_external_root is None:
             return None

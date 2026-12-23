@@ -31,8 +31,27 @@ from live_action_aov.core.job import Job, PassConfig, Shot
 from live_action_aov.core.output_layout import next_version_dir, run_dir
 from live_action_aov.core.pass_base import DisplayTransformParams
 from live_action_aov.executors.local import LocalExecutor
-from live_action_aov.gui.pass_catalog import expand_models
+from live_action_aov.gui.pass_catalog import expand_models, pass_label
 from live_action_aov.gui.shot_state import ClickInstance, ShotState
+
+
+@dataclass(frozen=True)
+class PassIssue:
+    """One pass that did not run as asked."""
+
+    name: str  # plugin name
+    status: str  # "fell_back" | "failed" | "skipped"
+    what: str  # "used vitmatte, not ltx" / "failed" / "skipped"
+    reason: str = ""
+    #: A designed route (camera SfM -> rotation-only ...): said, not alarming.
+    expected: bool = False
+
+    @property
+    def label(self) -> str:
+        return pass_label(self.name)
+
+    def line(self) -> str:
+        return f"{self.label}: {self.what}" + (f" - {self.reason}" if self.reason else "")
 
 
 @dataclass(frozen=True)
@@ -49,6 +68,34 @@ class SubmitResult:
     # From the run's `logs/<shot>_v###.run_report.json` ("" when none).
     report_summary: str = ""
     needs_human: tuple[str, ...] = ()
+    #: Every pass that did not run as asked, from the same report.
+    issues: tuple[PassIssue, ...] = ()
+
+
+def read_pass_issues(shot: Shot) -> tuple[PassIssue, ...]:
+    """The passes of the run that just ended that fell back, failed or were
+    skipped, with the reason the report gives."""
+    path = shot.sidecars.get("run_report")
+    if path is None:
+        return ()
+    try:
+        from live_action_aov.core.run_report import load_report
+
+        rep = load_report(Path(path))
+    except Exception:
+        return ()
+    out: list[PassIssue] = []
+    for p in rep.passes:
+        if p.status == "fell_back":
+            for f in (f for f in p.fallbacks if not f.partial):
+                out.append(
+                    PassIssue(
+                        p.name, "fell_back", f"used {f.used}, not {f.wanted}", f.reason, f.expected
+                    )
+                )
+        elif p.status in ("failed", "skipped"):
+            out.append(PassIssue(p.name, p.status, p.status, p.reason))
+    return tuple(out)
 
 
 def read_run_report(shot: Shot) -> tuple[str, tuple[str, ...]]:
@@ -90,11 +137,14 @@ class SubmitWorker(QObject):
         # cancel() call after a clean finish is a harmless no-op.
         self._cancel: CancelToken | None = None
 
-    def submit(self, shot_state: ShotState) -> None:
-        passes = _build_pass_configs(shot_state)
+    def submit(self, shot_state: ShotState, skip: frozenset[str] = frozenset()) -> None:
+        """`skip`: plugins to leave out (not installed on this machine)."""
+        passes = passes_without(_build_pass_configs(shot_state), skip)
         job = Job(
             shot=_shot_state_to_core_shot(shot_state),
             passes=passes,
+            # One pass that fails must not cost the artist the others.
+            keep_going=True,
         )
         cancel = CancelToken()
         self._cancel = cancel
@@ -173,6 +223,7 @@ class _SubmitTask(QRunnable):
                     error=None,
                     report_summary=summary,
                     needs_human=human,
+                    issues=read_pass_issues(self.job.shot),
                 )
             )
         except CancelledError as e:
@@ -190,6 +241,7 @@ class _SubmitTask(QRunnable):
                     cancelled=True,
                     report_summary=summary,
                     needs_human=human,
+                    issues=read_pass_issues(self.job.shot),
                 )
             )
         except Exception as e:
@@ -202,6 +254,7 @@ class _SubmitTask(QRunnable):
                     error=f"{type(e).__name__}: {e}",
                     report_summary=summary,
                     needs_human=human,
+                    issues=read_pass_issues(self.job.shot),
                 )
             )
         finally:
@@ -212,6 +265,23 @@ class _SubmitTask(QRunnable):
                 self._on_finished()
             except Exception:
                 pass
+
+
+def passes_without(configs: list[PassConfig], skip: frozenset[str]) -> list[PassConfig]:
+    """`configs` minus the plugins in `skip` and whatever cannot run without
+    them (a refiner without its detector)."""
+    from live_action_aov.core.registry import get_registry
+
+    kept = [pc for pc in configs if pc.name not in skip]
+    if len(kept) == len(configs):
+        return kept
+    classes = {pc.name: get_registry().get_pass(pc.name) for pc in kept}
+    while True:
+        here = {a for pc in kept for a in classes[pc.name].provides_artifacts}
+        ok = [pc for pc in kept if set(classes[pc.name].requires_artifacts) <= here]
+        if len(ok) == len(kept):
+            return kept
+        kept = ok
 
 
 def _shot_state_to_core_shot(state: ShotState) -> Shot:
@@ -247,6 +317,8 @@ def _shot_state_to_core_shot(state: ShotState) -> Shot:
         passes_enabled=list(state.enabled_models),
         output_dir=output_dir,
         proxy_long_edge=state.proxy_long_edge,
+        desqueeze=bool(state.desqueeze),
+        tracker_proxy=bool(state.tracker_proxy),
         delivery_compression=state.delivery_compression,
         delivery_dtype=state.delivery_dtype,
         delivery_layout=state.delivery_layout,
@@ -349,6 +421,12 @@ def _sam3_matte_params(state: ShotState) -> dict[str, Any]:
     params: dict[str, Any] = {}
     if (state.small_objects or "auto") != "auto":  # "auto" is the pass default
         params["small_objects"] = state.small_objects
+    if state.crowd_mode:
+        # Crowd mode = SAM 3.1 on the zoomed tiles too; it needs small
+        # objects on, so "Off" becomes "Auto" for this shot.
+        params["sam31_tiles"] = "on"
+        if (state.small_objects or "auto") == "off":
+            params["small_objects"] = "auto"
     if (state.detector or "auto") != "auto":
         params["detector"] = state.detector
     concepts = _parse_concepts(state.sam3_concepts)
@@ -443,6 +521,9 @@ def _build_pass_configs(state: ShotState) -> list[PassConfig]:
             out.append(PassConfig(name=n, params={"pnp_fallback": False}))
         elif n == "moge3":
             out.append(PassConfig(name=n, params=_moge3_params(state.enabled_models)))
+        elif n in ("flow", "flow_megaflow") and state.tracker_proxy:
+            # Trackers want the flow's forward-backward error with the proxy.
+            out.append(PassConfig(name=n, params={"fb_residual": True}))
         else:
             out.append(PassConfig(name=n))
     # Dedicated passes for per-object engine assignments not already
@@ -517,4 +598,4 @@ _COMPARE_SUFFIX = {
 }
 
 
-__all__ = ["SubmitResult", "SubmitWorker"]
+__all__ = ["PassIssue", "SubmitResult", "SubmitWorker"]

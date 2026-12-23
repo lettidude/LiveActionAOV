@@ -49,7 +49,9 @@ import numpy as np
 from live_action_aov.core.output_layout import SPLAT_DIR, file_name, sub_dir
 from live_action_aov.core.pass_base import (
     ChannelSpec,
+    DeviceSupport,
     License,
+    MacSupport,
     PassType,
     SidecarSpec,
     TemporalMode,
@@ -102,6 +104,11 @@ class GsplatSplatPass(UtilityPass):
         commercial_tool_resale=True,
         notes="gsplat (nerfstudio-project) is Apache-2.0; no pretrained weights.",
     )
+    device_support = DeviceSupport(
+        devices=("cuda",),
+        mac=MacSupport.UNAVAILABLE,
+        mac_notes="gsplat is CUDA-only.",
+    )
     pass_type = PassType.SCENE_3D
     temporal_mode = TemporalMode.VIDEO_CLIP
     needs_full_frame = True
@@ -124,6 +131,13 @@ class GsplatSplatPass(UtilityPass):
     requires_artifacts = ["camera_solve"]
     optional_artifacts = ["sam3_hard_masks"]
     footage_dependent = True  # needs a good camera solve of the shot
+
+    @classmethod
+    def missing_setup(cls, params: dict[str, Any] | None = None) -> str:
+        import importlib.util
+
+        del params
+        return "" if importlib.util.find_spec("gsplat") else _GSPLAT_HELP
 
     DEFAULT_PARAMS: dict[str, Any] = {
         "iterations": 7000,

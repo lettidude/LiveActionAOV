@@ -32,7 +32,9 @@ import numpy as np
 
 from live_action_aov.core.pass_base import (
     ChannelSpec,
+    DeviceSupport,
     License,
+    MacSupport,
     PassType,
     TemporalMode,
     UtilityPass,
@@ -56,6 +58,7 @@ class CryptomattePass(UtilityPass):
             "SAM-License-1.0); this pass only repackages its masks."
         ),
     )
+    device_support = DeviceSupport(devices=("cpu",), mac=MacSupport.CPU)
     pass_type = PassType.SEMANTIC
     temporal_mode = TemporalMode.VIDEO_CLIP
     input_colorspace = "srgb_display"
@@ -71,11 +74,19 @@ class CryptomattePass(UtilityPass):
     provides_artifacts = ["cryptomatte_header"]
     # NEVER smooth — temporally blending hash-id channels would corrupt them.
     smoothable_channels: list[str] = []
+    # Channels the executor resamples nearest when `proxy_upscale` is
+    # "nearest" (proxy runs: sidecars are scaled back up to the plate).
+    id_channels: tuple[str, ...] = tuple(CRYPTOMATTE_CHANNELS)
 
     DEFAULT_PARAMS: dict[str, Any] = {
         # 0 = hard edges (matches SAM 3 masks). >0 = Gaussian feather radius
         # (px) faking sub-pixel coverage for softer comp edges.
         "feather": 0.0,
+        # Proxy runs: how the ID channels are scaled back up to the plate.
+        # "nearest" (default) keeps every id an object of the manifest;
+        # "linear" (the older behaviour) blends neighbouring ids along
+        # every edge into ids that name no object.
+        "proxy_upscale": "nearest",
     }
 
     def __init__(self, params: dict[str, Any] | None = None) -> None:

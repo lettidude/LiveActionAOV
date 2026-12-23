@@ -42,6 +42,52 @@ class License(BaseModel):
     notes: str = ""
 
 
+class MacSupport(str, Enum):
+    """What a pass is expected to do on an Apple Silicon Mac.
+
+    Expectations, not results: `DeviceSupport.mac_verified` stays False
+    until the pass has been run on a real Mac.
+    """
+
+    MPS = "mps"  # runs on the Apple GPU
+    MPS_FP32 = "mps_fp32"  # runs on the Apple GPU in fp32 only (no fp16 / bf16)
+    CPU = "cpu"  # no GPU model: the same code on any machine
+    CPU_ONLY = "cpu_only"  # a GPU model kept on the CPU on a Mac (Apple GPU off for it)
+    UNAVAILABLE = "unavailable"  # needs CUDA, or too heavy for a Mac
+    UNKNOWN = "unknown"  # not declared (third-party passes)
+
+
+class DeviceSupport(BaseModel):
+    """Per-pass device declaration, read by `core.device.pick_device`,
+    `liveaov doctor` and the GUI submit check.
+
+    `devices`: the torch devices the pass can be placed on, in no order
+    (the order is CUDA, MPS, CPU). The default is what every pass did
+    before Mac support: CUDA, else the CPU.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    devices: tuple[str, ...] = ("cuda", "cpu")
+    mac: MacSupport = MacSupport.UNKNOWN
+    mac_verified: bool = False
+    mac_notes: str = ""
+
+    def mac_label(self) -> str:
+        """One short phrase for the doctor table and the submit dialog."""
+        base = {
+            MacSupport.MPS: "Apple GPU",
+            MacSupport.MPS_FP32: "Apple GPU, fp32",
+            MacSupport.CPU: "CPU (no GPU model)",
+            MacSupport.CPU_ONLY: "CPU on a Mac (Apple GPU off)",
+            MacSupport.UNAVAILABLE: "not available on Mac",
+            MacSupport.UNKNOWN: "unknown",
+        }[self.mac]
+        if self.mac in (MacSupport.UNAVAILABLE, MacSupport.UNKNOWN):
+            return base
+        return base if self.mac_verified else f"{base} (unverified)"
+
+
 class PassType(str, Enum):
     """Pass family. The v2+ values are declared now so the architecture flows
     through them from day one (design §14, decision 5)."""
@@ -119,6 +165,9 @@ class UtilityPass(ABC):
     vram_estimate_gb_fn: Callable[[int, int], float] = staticmethod(lambda w, h: 0.0)
     model_native_resolution: tuple[int, int] | None = None
     supports_tiling: bool = False
+    # Where the model can run (CUDA / Apple GPU / CPU) and what is expected
+    # on a Mac. Default = CUDA, else the CPU; Mac unknown.
+    device_support: DeviceSupport = DeviceSupport()
     # True for passes that only make sense on the whole plate (a camera
     # solve, the Gaussian splat): the executor refuses them when the shot
     # has a crop, instead of solving from a quarter of the image.
@@ -170,6 +219,19 @@ class UtilityPass(ABC):
         switch outputs off narrows it, so it never smooths a channel another
         pass wrote (MoGe-3 serving only normals next to VDA's Z)."""
         return list(cls.smoothable_channels)
+
+    @classmethod
+    def stabilisable_for(cls, params: dict[str, Any]) -> list[str]:
+        """Channels the opt-in window stabiliser touches when this pass sets
+        `stabilise`. The smoothable ones; for a pass with none (video
+        models), its declared image channels (depth, normals, mattes,
+        shading), never confidences or raw copies."""
+        chans = cls.smoothable_for(params)
+        if chans:
+            return chans
+        from live_action_aov.post.temporal_stabilise import default_stabilisable
+
+        return default_stabilisable([c.name for c in cls.produces_channels])
 
     # --- Pass parameters (populated from YAML via `configure`) ---
     params: dict[str, Any]
@@ -311,6 +373,16 @@ class UtilityPass(ABC):
 
     # --- Convenience ---
     @classmethod
+    def missing_setup(cls, params: dict[str, Any] | None = None) -> str:
+        """Why this pass cannot run on this machine ("" = it can): its own
+        environment or a library that is installed apart is not there. Asked
+        before a run and to mark the pass "not installed" in the GUI, so it
+        must be cheap (no model loading, no network). Model files are checked
+        elsewhere (`models.readiness`)."""
+        del params
+        return ""
+
+    @classmethod
     def declared_license(cls) -> License:
         """Return the license of the *class* (bypasses instance state).
 
@@ -355,8 +427,10 @@ class DisplayTransformParams(BaseModel):
 
 __all__ = [
     "ChannelSpec",
+    "DeviceSupport",
     "DisplayTransformParams",
     "License",
+    "MacSupport",
     "PassProtocolError",
     "PassType",
     "SidecarSpec",

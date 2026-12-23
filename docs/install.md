@@ -41,7 +41,8 @@ uv run liveaov-gui          # three-panel prep GUI
 - **GPU**: NVIDIA with CUDA 12-capable driver. RTX 20-series and newer
   all work; RTX 30 / 40 / 50-series are covered by the `cu128` wheel.
   RTX 50-series (Blackwell) users: driver must be >= 560.x.
-- **macOS**: MPS works for some passes but is materially slower. CPU
+- **macOS (Apple Silicon)**: experimental, not yet tested on a real
+  Mac. See [Apple Silicon](#apple-silicon-m1-to-m4-experimental). CPU
   is not a supported configuration — fp16 kernels don't exist there.
 
 ## Model cache (where the weights live, and disk)
@@ -134,12 +135,12 @@ on PyPI), so the install string is a `git+https://…@<tag>` URL.
 # CORE — the commercial-safe default passes, nothing else:
 #   • Depth   → Depth Anything V2 (Apache-2.0)
 #   • Normals → MoGe-3 (MIT)
-#   • Matte   → SAM 3 + ViTMatte (SAM-License / MIT)
+#   • Matte   → SAM 3 + ViTMatte (SAM-License / MIT code, Apache-2.0 weights)
 uv tool install "git+https://github.com/lettidude/LiveActionAOV@v0.5.1" --torch-backend=auto
 
 # EVERY PASS — adds the optional backends (DepthCrafter, NormalCrafter,
 # Video Depth Anything, DepthPro, MatAnyone2). ~4 GB more for diffusers +
-# accelerate. Some of these are CC-BY-NC-4.0 (see licensing below).
+# accelerate. Some of these are non-commercial (see licensing below).
 uv tool install "live-action-aov[all] @ git+https://github.com/lettidude/LiveActionAOV@v0.5.1" --torch-backend=auto
 ```
 
@@ -184,12 +185,12 @@ what you use:
 
 ```bash
 uv sync --extra dev                                      # core only
-uv pip install 'live-action-aov[depthcrafter]'           # CC-BY-NC-4.0
-uv pip install 'live-action-aov[normalcrafter]'          # CC-BY-NC-4.0
+uv pip install 'live-action-aov[depthcrafter]'           # non-commercial (Tencent licence)
+uv pip install 'live-action-aov[normalcrafter]'          # non-commercial in the app (built on SVD)
 uv pip install 'live-action-aov[video_depth_anything]'   # Apache-2.0
-uv pip install 'live-action-aov[depthpro]'               # CC-BY-NC-4.0
+uv pip install 'live-action-aov[depthpro]'               # non-commercial (Apple ML Research licence)
 uv pip install 'live-action-aov[birefnet]'               # MIT (soft-edge matte refiner)
-uv pip install 'live-action-aov[matanyone2]'             # CC-BY-NC-4.0
+uv pip install 'live-action-aov[matanyone2]'             # non-commercial (NTU S-Lab licence)
 ```
 
 Combine later with the `all` meta if you want everything:
@@ -335,13 +336,42 @@ load fp16 by default (DepthCrafter, NormalCrafter) will be slow or
 fall back to fp32. Commercial-safe passes (RAFT, DA-V2, MoGe-3, SAM3,
 ViTMatte) run fine.
 
-### Apple Silicon (M1 / M2 / M3)
+### Apple Silicon (M1 to M4, experimental)
 
-The default PyPI torch wheel includes MPS support. Skip the CUDA
-swap entirely — `install.sh` already does this on macOS. Most
-fp32 passes work via MPS (slower than CUDA but useable). fp16 passes
-are hit-or-miss depending on MPS kernel coverage; the GUI will
-refuse Submit and explain when a pass isn't available.
+**Not yet tested on a real Mac.** What follows is what the code is
+built to do; treat it as a preview until it has been run on Apple
+hardware.
+
+- `install.sh` uses the default PyPI torch wheel on macOS, which
+  includes MPS (the Apple GPU). There is no CUDA swap to do.
+- The passes pick their device in this order: an NVIDIA card, then
+  the Apple GPU, then the CPU. On the Apple GPU they run in fp32
+  (half precision stays NVIDIA-only), so expect them to be slower
+  than on an RTX card.
+- Expected to run on the Apple GPU: depth (Depth Anything v2, Video
+  Depth Anything, Depth Pro), normals (DSINE), the matte refiners
+  (ViTMatte, RVM, BiRefNet, MatAnyone2), motion (RAFT, MegaFlow). The
+  camera solve (COLMAP), Cryptomatte, the chroma key and the screen
+  pull have no GPU model and run on the CPU.
+- SAM 3, which finds and tracks the objects for the mattes, runs on
+  the CPU on a Mac for now: the Apple GPU is off for it, so mattes
+  take longer there.
+- Not on Mac yet: MoGe-3, the default normals (its refiner needs
+  Triton, which has no Mac build), and with it the default steady
+  depth in metres (it takes its metres from MoGe-3) and the
+  camera's PnP fallback; the Gaussian splat background (its
+  rasterizer needs CUDA); DepthCrafter and NormalCrafter (video
+  diffusion); Marigold; the SAM 3.1 detector (its own CUDA
+  environment; SAM 3 is used instead).
+- `liveaov doctor --mac` prints this per pass. In the GUI, Submit
+  stops when a queued shot uses a pass the Mac cannot run, and asks
+  before running passes that have not been checked on a Mac yet.
+- `LAOV_DEVICE` forces a device for every pass: `cpu`, `mps`,
+  `cuda`, `cuda:1`, or `auto` (the default order). A device the
+  machine or the pass does not have falls back to the default order
+  with a warning. The SAM 3.1 detector follows it too: `cuda:1`
+  runs it on that card, and on `cpu` or `mps` the matte pass uses
+  SAM 3 instead (SAM 3.1 needs an NVIDIA card).
 
 ### AMD GPUs (ROCm)
 
@@ -368,10 +398,12 @@ you have GPU access.
 
 ## Non-commercial model licensing
 
-Some models (DepthCrafter, DepthPro, NormalCrafter, MatAnyone2) are
-distributed under **CC-BY-NC-4.0**. This restricts the **model
-outputs** from being used commercially, regardless of what licence
-this tool itself ships under.
+Some models are not for paid work: DepthCrafter (Tencent's research-only
+licence), DepthPro (Apple ML Research licence), MatAnyone2 (NTU S-Lab
+licence), DSINE (Imperial College licence) and NormalCrafter (built on
+Stable Video Diffusion; kept non-commercial here until cleared). Their
+outputs are not for commercial work, regardless of what licence this
+tool itself ships under.
 
 The GUI flags these with a warning marker in the Passes tab and pops
 a per-submit consent dialog before running a batch that uses them.

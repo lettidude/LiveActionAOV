@@ -15,6 +15,9 @@ Outputs (spec §5.1, channels.py):
 - `motion.x` / `motion.y`  — forward flow at frame f (f → f+1) in pixels at plate res
 - `back.x` / `back.y`      — backward flow at frame f (f → f-1) in pixels
 - `flow.confidence`        — F-B consistency in [0, 1]; 1 = perfectly consistent
+- `motion_fb.x/y`, `back_fb.x/y` (opt-in, `fb_residual`) — the raw
+  forward-backward error of `motion` / `back` as a vector in plate pixels
+  (0 = the two directions agree; its length is the error in pixels)
 
 Artifacts emitted to downstream consumers (FlowCache + smoother):
 - `forward_flow` / `backward_flow` — per-frame `(2, H, W)` arrays
@@ -37,14 +40,19 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core.device import pick_device
 from live_action_aov.core.pass_base import (
     ChannelSpec,
+    DeviceSupport,
     License,
+    MacSupport,
     PassType,
     TemporalMode,
     UtilityPass,
 )
 from live_action_aov.io.channels import (
+    CH_BACK_FB_X,
+    CH_BACK_FB_Y,
     CH_BACK_X,
     CH_BACK_Y,
     CH_BACKWARD_U,
@@ -53,6 +61,8 @@ from live_action_aov.io.channels import (
     CH_FLOW_OCCLUSION,
     CH_FORWARD_U,
     CH_FORWARD_V,
+    CH_MOTION_FB_X,
+    CH_MOTION_FB_Y,
     CH_MOTION_X,
     CH_MOTION_Y,
 )
@@ -61,6 +71,7 @@ from live_action_aov.shared.optical_flow.consistency import (
     DEFAULT_FB_ALPHA2_PX,
     check_fb_mode,
     fb_confidence,
+    fb_residual,
     inference_scale,
 )
 
@@ -73,6 +84,11 @@ class RAFTPass(UtilityPass):
         commercial_use=True,
         commercial_tool_resale=True,
         notes="RAFT (Teed & Deng 2020). Weights ship with torchvision under BSD-3.",
+    )
+    device_support = DeviceSupport(
+        devices=("cuda", "mps", "cpu"),
+        mac=MacSupport.MPS_FP32,
+        mac_notes="fp16 is CUDA-only.",
     )
     pass_type = PassType.MOTION
     temporal_mode = TemporalMode.PAIR
@@ -90,11 +106,16 @@ class RAFTPass(UtilityPass):
             name=CH_FLOW_OCCLUSION,
             description="Occlusion mask (1 - flow.confidence), [0,1] — 1 = occluded",
         ),
-        # Nuke-native aliases (same data, VectorBlur-friendly naming).
-        ChannelSpec(name=CH_FORWARD_U, description="Alias of motion.x for Nuke VectorBlur"),
-        ChannelSpec(name=CH_FORWARD_V, description="Alias of motion.y for Nuke VectorBlur"),
-        ChannelSpec(name=CH_BACKWARD_U, description="Alias of back.x for Nuke VectorBlur"),
-        ChannelSpec(name=CH_BACKWARD_V, description="Alias of back.y for Nuke VectorBlur"),
+        # Nuke-native aliases (VectorBlur-friendly naming, Nuke axes: v up).
+        ChannelSpec(name=CH_FORWARD_U, description="motion.x for Nuke VectorBlur"),
+        ChannelSpec(name=CH_FORWARD_V, description="-motion.y for Nuke VectorBlur (v up)"),
+        ChannelSpec(name=CH_BACKWARD_U, description="back.x for Nuke VectorBlur"),
+        ChannelSpec(name=CH_BACKWARD_V, description="-back.y for Nuke VectorBlur (v up)"),
+        # Opt-in (`fb_residual`): written only when the param is on.
+        ChannelSpec(name=CH_MOTION_FB_X, description="Forward-backward error of motion, x (px)"),
+        ChannelSpec(name=CH_MOTION_FB_Y, description="Forward-backward error of motion, y (px)"),
+        ChannelSpec(name=CH_BACK_FB_X, description="Forward-backward error of back, x (px)"),
+        ChannelSpec(name=CH_BACK_FB_Y, description="Forward-backward error of back, y (px)"),
     ]
     provides_artifacts = [
         "forward_flow",
@@ -116,6 +137,9 @@ class RAFTPass(UtilityPass):
         "fb_alpha2_px": DEFAULT_FB_ALPHA2_PX,
         "inference_resolution": 520,  # target max-side in px (multiple of 8)
         "num_flow_updates": 12,  # RAFT iters; raft_large default
+        # Also write the raw forward-backward error of both directions
+        # (`motion_fb.*`, `back_fb.*`, plate pixels) for trackers.
+        "fb_residual": False,
     }
 
     def __init__(self, params: dict[str, Any] | None = None) -> None:
@@ -159,7 +183,7 @@ class RAFTPass(UtilityPass):
             raise ValueError(f"Unknown RAFT backend: {backend!r}")
 
         self._transforms = weights.transforms()
-        self._device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self._device = pick_device(self.device_support)
         self._dtype = (
             torch.float16
             if self.params["precision"] == "fp16" and self._device.type == "cuda"
@@ -258,7 +282,20 @@ class RAFTPass(UtilityPass):
         conf_np = conf[0].cpu().numpy().astype(np.float32)
         motion_x, motion_y = fwd_np[0], fwd_np[1]
         back_x, back_y = bwd_np[0], bwd_np[1]
+        extra: dict[str, np.ndarray] = {}
+        if self.params.get("fb_residual"):
+            # Forward error lives at frame f (with motion), backward error
+            # at frame f+1 (with back); run_shot files them that way.
+            f_err = _fb_residual(fwd_plate, bwd_plate)[0].cpu().numpy().astype(np.float32)
+            b_err = _fb_residual(bwd_plate, fwd_plate)[0].cpu().numpy().astype(np.float32)
+            extra = {
+                CH_MOTION_FB_X: f_err[0],
+                CH_MOTION_FB_Y: f_err[1],
+                CH_BACK_FB_X: b_err[0],
+                CH_BACK_FB_Y: b_err[1],
+            }
         return {
+            **extra,
             # Spec §5.1 canonical names
             CH_MOTION_X: motion_x,
             CH_MOTION_Y: motion_y,
@@ -269,12 +306,8 @@ class RAFTPass(UtilityPass):
             # compers who want "mask where the vectors are unreliable"
             # shouldn't have to invert in Nuke.
             CH_FLOW_OCCLUSION: (1.0 - conf_np).astype(np.float32),
-            # Nuke-native aliases (same arrays — EXR zip compresses the
-            # duplication to near-zero disk overhead).
-            CH_FORWARD_U: motion_x,
-            CH_FORWARD_V: motion_y,
-            CH_BACKWARD_U: back_x,
-            CH_BACKWARD_V: back_y,
+            # Nuke-native aliases. Nuke's y axis points up, so v is negated.
+            **_nuke_aliases(motion_x, motion_y, back_x, back_y),
         }
 
     # ------------------------------------------------------------------
@@ -293,6 +326,9 @@ class RAFTPass(UtilityPass):
         pair_fwd: dict[int, np.ndarray] = {}  # fwd at frame f = flow f → f+1
         pair_bwd: dict[int, np.ndarray] = {}  # bwd at frame f+1 = flow f+1 → f
         pair_conf: dict[int, np.ndarray] = {}  # confidence of fwd at f
+        want_err = bool(self.params.get("fb_residual"))
+        pair_fwd_err: dict[int, np.ndarray] = {}  # FB error of fwd at f
+        pair_bwd_err: dict[int, np.ndarray] = {}  # FB error of bwd at f+1
 
         plate_h: int | None = None
         plate_w: int | None = None
@@ -308,9 +344,16 @@ class RAFTPass(UtilityPass):
             pair_fwd[f] = np.stack([channels[CH_MOTION_X], channels[CH_MOTION_Y]], axis=0)
             pair_bwd[f + 1] = np.stack([channels[CH_BACK_X], channels[CH_BACK_Y]], axis=0)
             pair_conf[f] = channels[CH_FLOW_CONFIDENCE]
+            if want_err:
+                pair_fwd_err[f] = np.stack(
+                    [channels[CH_MOTION_FB_X], channels[CH_MOTION_FB_Y]], axis=0
+                )
+                pair_bwd_err[f + 1] = np.stack(
+                    [channels[CH_BACK_FB_X], channels[CH_BACK_FB_Y]], axis=0
+                )
 
         # Assemble per-frame channel dicts. Endpoints get zero-valued flow.
-        all_flow_channels = (
+        all_flow_channels: tuple[str, ...] = (
             CH_MOTION_X,
             CH_MOTION_Y,
             CH_BACK_X,
@@ -322,6 +365,14 @@ class RAFTPass(UtilityPass):
             CH_BACKWARD_U,
             CH_BACKWARD_V,
         )
+        if want_err:
+            all_flow_channels = (
+                *all_flow_channels,
+                CH_MOTION_FB_X,
+                CH_MOTION_FB_Y,
+                CH_BACK_FB_X,
+                CH_BACK_FB_Y,
+            )
         if plate_h is None or plate_w is None:
             # Single-frame shot — nothing to compute.
             zero = np.zeros((1, 1), dtype=np.float32)
@@ -343,12 +394,17 @@ class RAFTPass(UtilityPass):
                 CH_BACK_Y: bwd[1],
                 CH_FLOW_CONFIDENCE: conf,
                 CH_FLOW_OCCLUSION: (1.0 - conf).astype(np.float32),
-                # Nuke-native aliases (same arrays)
-                CH_FORWARD_U: fwd[0],
-                CH_FORWARD_V: fwd[1],
-                CH_BACKWARD_U: bwd[0],
-                CH_BACKWARD_V: bwd[1],
+                # Nuke-native aliases (v up)
+                **_nuke_aliases(fwd[0], fwd[1], bwd[0], bwd[1]),
             }
+            if want_err:
+                # Endpoints (no flow that way) get zero error, like the flow.
+                f_err = pair_fwd_err.get(f, zero2)
+                b_err = pair_bwd_err.get(f, zero2)
+                out[f][CH_MOTION_FB_X] = f_err[0]
+                out[f][CH_MOTION_FB_Y] = f_err[1]
+                out[f][CH_BACK_FB_X] = b_err[0]
+                out[f][CH_BACK_FB_Y] = b_err[1]
             # Stash for artifact emission.
             self._forward[f] = fwd
             self._backward[f] = bwd
@@ -378,6 +434,22 @@ class RAFTPass(UtilityPass):
 # ----------------------------------------------------------------------
 # Helpers
 # ----------------------------------------------------------------------
+
+
+def _nuke_aliases(
+    fwd_x: np.ndarray, fwd_y: np.ndarray, bwd_x: np.ndarray, bwd_y: np.ndarray
+) -> dict[str, np.ndarray]:
+    """forward/backward .u/.v in Nuke's axes: u right, v UP.
+
+    motion.* / back.* stay in image space (y down). VectorBlur, IDistort and
+    VectorGenerator all treat +v as up, so the aliases negate y.
+    """
+    return {
+        CH_FORWARD_U: fwd_x,
+        CH_FORWARD_V: (-fwd_y).astype(np.float32),
+        CH_BACKWARD_U: bwd_x,
+        CH_BACKWARD_V: (-bwd_y).astype(np.float32),
+    }
 
 
 def _linear_to_display(x: np.ndarray) -> np.ndarray:
@@ -415,6 +487,14 @@ def _upscale_flow_to_plate(
     bwd_up[:, 0] *= sx
     bwd_up[:, 1] *= sy
     return fwd_up, bwd_up
+
+
+def _fb_residual(a: Any, b: Any) -> Any:
+    """Forward-backward error of flow `a` against the reverse flow `b`.
+
+    For pixel p: `a[p] + b[p + a[p]]` (b sampled bilinearly, border clamped),
+    a `(B, 2, H, W)` vector in pixels. Zero where the two flows agree."""
+    return fb_residual(a, b)[0]
 
 
 def _fb_consistency(

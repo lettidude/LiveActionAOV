@@ -53,8 +53,11 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core.device import cuda_index, forced_device, pick_device
 from live_action_aov.core.pass_base import (
+    DeviceSupport,
     License,
+    MacSupport,
     PassType,
     TemporalMode,
     UtilityPass,
@@ -71,14 +74,67 @@ from live_action_aov.passes.matte.boxmask import (
     union_box,
 )
 from live_action_aov.passes.matte.rank import (
+    SLOT_ORDER,
     HeroOverride,
     Instance,
     RankWeights,
     is_scenery_label,
+    mean_coverage,
     rank_and_assign,
 )
 
 _log = logging.getLogger(__name__)
+
+# Shown in the log when crowd mode (`sam31_tiles` "on") runs; the GUI and the
+# CLI say the same before the run starts.
+CROWD_MODE_WARNING = (
+    "Crowd mode is on (SAM 3.1 tiles): for a dense crowd of small people that needs one ID "
+    "per person. Expect a much longer matte run (many times the normal time) and a full "
+    "big GPU (32 GB class); leave it off on shots without a crowd."
+)
+
+
+def _crowd_summary(info: dict[str, Any], n_tiles: int, absorbed: int, swap: Any) -> dict[str, Any]:
+    """Crowd mode's run-report entry: tiles, sessions, sessions that hit the
+    per-session object cap, sessions skipped or empty, time and GPU peak,
+    plus the absorb and swap-guard counts; `line` = one readable line."""
+    ss = list(info.get("sessions", []))
+    capped = [s for s in ss if s.get("cap_hit")]
+    skipped = [s for s in ss if "skipped" in s]
+    empty = [s for s in ss if s.get("empty")]
+    split = sum(1 for s in ss if s.get("split"))
+    times = [float(s["seconds"]) for s in ss if s.get("seconds") is not None]
+    out: dict[str, Any] = {
+        "tiles": n_tiles,
+        "sessions": len(ss),
+        "sessions_cap_hit": len(capped),
+        "sessions_skipped": len(skipped),
+        "sessions_empty": len(empty),
+        "sessions_split": split,
+        "worker_seconds": round(float(info.get("seconds") or 0.0), 1),
+        "session_seconds_max": round(max(times), 1) if times else None,
+        "peak_vram_gb": info.get("peak_vram_gb"),
+        "tile_tracks_absorbed": absorbed,
+    }
+    if swap is not None:
+        out["swap_guard"] = {
+            "flagged": swap.events,
+            "stretches_dropped": swap.dropped_stretches,
+            "splits": swap.splits,
+            "joined_back": swap.rejoined,
+        }
+    caps = sorted({int(s.get("cap") or 0) for s in capped})
+    out["line"] = (
+        f"{n_tiles} tiles, {len(ss)} sessions"
+        + (f" ({split} on smaller tiles)" if split else "")
+        + f", {len(capped)} hit the per-session object cap"
+        + (f" ({', '.join(str(c) for c in caps)})" if caps else "")
+        + f", {len(skipped) + len(empty)} skipped or empty (no points)"
+        + f", {absorbed} tile pieces absorbed"
+        + (f", swap guard {swap.events} flagged" if swap is not None else "")
+        + f"; SAM 3.1 {out['worker_seconds']:.0f} s, peak {out['peak_vram_gb']} GB."
+    )
+    return out
 
 
 def _available_ram_bytes() -> int | None:
@@ -96,16 +152,27 @@ def _available_ram_bytes() -> int | None:
         return None
 
 
-def _total_vram_gb() -> float | None:
-    """The first CUDA card's memory in GB, or None when it can't be read."""
+def _total_vram_gb(index: int = 0) -> float | None:
+    """A CUDA card's memory in GB (the first one unless `index` says
+    otherwise), or None when it can't be read."""
     try:
         import torch
 
         if not torch.cuda.is_available():
             return None
-        return float(torch.cuda.get_device_properties(0).total_memory) / 2**30
+        return float(torch.cuda.get_device_properties(index).total_memory) / 2**30
     except Exception:
         return None
+
+
+def _free_vram_gb(index: int = 0) -> tuple[float, float] | None:
+    """(free, total) GB of a CUDA card as the driver sees it, all processes
+    included, or None when it can't be read. Asks nvidia-smi (no CUDA
+    context of our own); torch when that is missing."""
+    from live_action_aov.core.vram import card_memory, torch_memory
+
+    got = card_memory(index) or torch_memory(index)
+    return None if got is None else (got[0] / 2**30, got[1] / 2**30)
 
 
 def _mask_ram_message(n_inst: int, n_frames: int, h: int, w: int, peak_bytes: int) -> str:
@@ -230,6 +297,12 @@ class SAM3MattePass(UtilityPass):
             "upstream LICENSE before any defense-adjacent deployment."
         ),
     )
+    # No "mps": on a Mac SAM 3 stays on the CPU for now (NVIDIA, else CPU).
+    device_support = DeviceSupport(
+        devices=("cuda", "cpu"),
+        mac=MacSupport.CPU_ONLY,
+        mac_notes="SAM 3 runs on the CPU on a Mac for now (slower): the Apple GPU is off for it. The SAM 3.1 detector runs in its own CUDA environment: not on Mac.",
+    )
     pass_type = PassType.SEMANTIC
     temporal_mode = TemporalMode.VIDEO_CLIP
     input_colorspace = "srgb_display"
@@ -251,8 +324,8 @@ class SAM3MattePass(UtilityPass):
         # and up, "max" on 3x3 (each tile reaches the model zoomed in); "off"
         # = full frame only. Tiles on, the size floor is `min_object_px` (box
         # height in plate px) instead of `min_area_fraction`, which dropped
-        # anyone shorter than ~1/5 of the frame (ALEXA 65 beach plate: 0 of
-        # ~180 people; 3x3 tiles find ~90% of those 12-96 px tall).
+        # anyone shorter than ~1/5 of the frame: large crowds of small people
+        # are mostly missed at full frame; tiling recovers most of them.
         "small_objects": "auto",
         "tile_overlap": 0.2,
         "min_object_px": 10,
@@ -342,7 +415,29 @@ class SAM3MattePass(UtilityPass):
             "user_priority": 0.0,
         },
         "max_heroes": 4,
-        "heroes": [],  # user overrides: [{"track_id": 17, "slot": "r"}]
+        # How the `matte.rgba` hero slots are filled: "score" = the ranking
+        # weights above; "coverage" = mean coverage of the frame over the
+        # shot, biggest first (`matte.r` = the biggest subject). The slots
+        # are locked for the whole shot either way.
+        "hero_order": "score",
+        # User overrides, each claims its slot before the order above:
+        # {"track_id": 17, "slot": "r"}, {"name": "person_3", "slot": "g"}
+        # (the object's Cryptomatte name, as in the run report), or
+        # {"box": [x1, y1, x2, y2], "frame": 1040, "slot": "b",
+        # "ref_size": [w, h]}: the object covering most of that box on that
+        # frame (plate numbering; default the sample frame).
+        "heroes": [],
+        # Crowds: more objects than `crowd_warn_above` logs a warning (it
+        # slows the matte refiners and SAM down a lot); `crowd_cap` > 0
+        # keeps only the N biggest detected objects (mean coverage; user
+        # clicks are always kept), 0 = keep all.
+        "crowd_warn_above": 20,
+        "crowd_cap": 0,
+        # The seed frame shows none of the concepts (a range cut where
+        # nobody is in shot yet): look again on other frames (first, last,
+        # quarter points) before giving an empty result. Off = the empty
+        # result, as before.
+        "reseed_empty": True,
         # Interactive click-to-mask prompts (GUI viewport, v0.3). Each entry:
         # {"name": str, "seed_frame": int (plate numbering), "points":
         # [[x, y, label], ...] (label 1=fg, 0=bg), "box": [x1, y1, x2, y2] |
@@ -365,7 +460,13 @@ class SAM3MattePass(UtilityPass):
         # memory on a long clip), the shot is redone with SAM 3 and the log
         # says so. Asking for "sam3.1" by name never falls back.
         "detector": "auto",
-        "sam31_min_vram_gb": 22.0,
+        "sam31_min_vram_gb": 24.0,
+        # `sam31_no_spill`: hold SAM 3.1 to the GPU memory free when it starts.
+        # A shot that does not fit then stops at once and is redone with SAM 3,
+        # instead of the driver spilling it into system RAM (Windows) and the
+        # run crawling. "auto" = on when `detector` is "auto" (there is a SAM 3
+        # to fall back to), off when SAM 3.1 is asked for by name. false = as before.
+        "sam31_no_spill": "auto",
         "sam31_python": "",  # its python.exe; "" = $LAOV_SAM31_PYTHON
         "sam31_checkpoint": "",  # "" = sam3.1_multiplex.pt from the HF cache
         "sam31_timeout_s": 3600,
@@ -373,6 +474,126 @@ class SAM3MattePass(UtilityPass):
         # much of the frame on its biggest frame, on at least that many frames.
         "sam31_min_peak_coverage": 0.005,
         "sam31_min_frames": 3,
+        # SAM 3.1 with `small_objects` on ("off" = the run above, unchanged).
+        # Objects per session: `sam31_max_objects` (the model's own default
+        # is lower than a crowd). One session per seed frame in
+        # `sam31_seed_frames` ("auto" = "multi" with `small_objects` "max",
+        # else "single"; "multi" = `sample_frame` first, then the first and
+        # last frame and every `sam31_seed_every` frames; "single" =
+        # `sample_frame` only). A session other than the first one that
+        # SAM 3.1 fails on is logged and skipped.
+        # `sam31_tiles`: "on" = CROWD MODE: the plate's tiles each tracked
+        # as their own zoomed clip too, "off" (default). Opt-in per shot, for
+        # a dense crowd of small people that needs one ID per person: many
+        # sessions, so a much longer run and a big card. Needs
+        # `small_objects` "auto" or "max" (2x2 / 3x3 tiles). Crowd mode only
+        # (each 0 / "off" = tiles as before these options):
+        # `sam31_tile_absorb`: a tile track that lies at least this much
+        # inside a whole-frame track of the same label (on
+        # `sam31_tile_absorb_frames` of its frames) and is a piece of it
+        # (reaches a tile edge inside the frame on `sam31_tile_absorb_cut` of
+        # its frames, or is `sam31_tile_absorb_size` of its size) is absorbed
+        # into it: big people are not cut into one ID per tile.
+        # `sam31_tile_max_objects`: object cap of the tile sessions (0 =
+        # `sam31_max_objects`). `sam31_tile_split` "dense": a tile whose
+        # session hit its cap is tracked again as 2x2 smaller tiles.
+        # `sam31_tile_work_size`: long side (px) every tile clip is shrunk
+        # to (0 = the `sam31_work_size` rule): the model reads ~1008 px, a
+        # bigger tile mostly costs GPU memory. `sam31_free_between`: give the
+        # GPU cache back between sessions.
+        # `sam31_swap_guard` ("auto" = on in crowd mode, "on", "off"): an ID
+        # whose mask moves further than `sam31_swap_jump` x half its size
+        # (the bigger of the two readings; a half-hidden person never) AND
+        # changes size more than `sam31_swap_area` times between frames has
+        # jumped onto a neighbour: a stretch that comes back within
+        # `sam31_swap_stretch` frames is dropped, else the ID is split there
+        # (split pieces that continue each other are joined back).
+        # `sam31_work_size`: long side (px) a clip SAM 3.1 sees is shrunk to
+        # when its long side is over `sam31_work_size_above` (big plates
+        # only: its memory grows with objects x frames x clip size, and a
+        # full-res big plate with a high object cap can outgrow the card;
+        # smaller input runs as is). 0 = never shrink. Floor: present
+        # on `sam31_min_frames` frames, `min_object_px` tall and
+        # `sam31_small_min_peak_coverage` of the frame.
+        # `sam31_merge`: how the sessions' tracks become one per object.
+        # "tracks" (`sam31_merge` module): the same object linked across
+        # sessions (`sam31_link_iou`; tracks that coexist under
+        # `sam31_conflict_iou` stay two), a track lost and found again in
+        # place stitched (`sam31_stitch_iou`, up to `sam31_stitch_gap`
+        # frames), sudden whole-frame readings dropped (`sam31_glitch_*`),
+        # and duplicates merged. "duplicates": duplicates only. Duplicates:
+        # the smaller lies `sam31_merge_containment` inside the other on
+        # `sam31_merge_frames` of their shared frames and is at least
+        # `sam31_merge_size_ratio` of its size (a hand inside its body, a
+        # person inside a group mask: not merged). "auto" = "tracks" when
+        # there is more than one session, else "duplicates".
+        "sam31_max_objects": 64,
+        "sam31_post_batch": 0,  # frames post-processed at once; 0 = the model's
+        "sam31_seed_frames": "auto",
+        # Several seed frames ("multi") are for close-ups with small parts
+        # such as ears that one seed frame misses; slower (one session per
+        # seed frame). Which concepts get them: "all" (recommended), or a list
+        # (e.g. ["ears"]; not recommended: a part seeded alone
+        # loses the other concepts around it and comes out weaker); the other
+        # concepts keep the primary seed only (faster).
+        "sam31_seed_concepts": "all",
+        "sam31_seed_every": 40,
+        "sam31_tiles": "off",
+        # Crowd mode: scenery concepts (`scenery_labels`: sky, water, building,
+        # tree ...) are tracked on the whole frame only, never on the zoomed
+        # tiles, where a tile's piece of sky can come back as its own
+        # rectangular object. True = every concept on the tiles too (as before).
+        "sam31_tile_scenery": False,
+        "sam31_tile_absorb": 0.7,  # 0 = off
+        "sam31_tile_absorb_frames": 0.5,
+        "sam31_tile_absorb_cut": 0.25,
+        "sam31_tile_absorb_size": 0.5,
+        "sam31_tile_max_objects": 128,
+        "sam31_tile_split": "off",
+        "sam31_tile_work_size": 1008,
+        "sam31_free_between": True,
+        "sam31_swap_guard": "auto",
+        "sam31_swap_jump": 1.0,
+        "sam31_swap_area": 3.0,
+        "sam31_swap_stretch": 8,
+        "sam31_work_size": 1024,
+        "sam31_work_size_above": 1920,
+        "sam31_small_min_peak_coverage": 0.0003,
+        "sam31_merge": "auto",
+        "sam31_merge_containment": 0.6,
+        "sam31_merge_frames": 0.6,
+        "sam31_merge_size_ratio": 0.5,
+        "sam31_link_iou": 0.5,
+        "sam31_conflict_iou": 0.3,
+        "sam31_stitch_iou": 0.3,
+        "sam31_stitch_gap": 8,  # 0 = no stitch
+        "sam31_glitch_factor": 6.0,  # 0 = no glitch filter
+        "sam31_glitch_min_jump": 0.05,
+        "sam31_glitch_window": 0,  # frames either side; 0 = whole-track median
+        # Over-merge guard of "tracks": a merge is refused when, on at least
+        # `sam31_split_frames` shared frames and `sam31_split_share` of them,
+        # the two tracks together fall into separate blobs and one of them
+        # (at least `sam31_split_guard` of their area) belongs to one track
+        # only: one ID would hold two people most of the time they meet.
+        # Defaults are cautious: a split now and then is a stray frame.
+        "sam31_split_guard": 0.25,  # 0 = off
+        "sam31_split_frames": 3,
+        "sam31_split_share": 0.5,
+        # Concept mix-up guard of "tracks" (several seed frames): a secondary
+        # seed's track that covers (at least this IoU) a region the primary
+        # seed gave to another concept loses that frame, so an extra seed
+        # cannot read a face as "ears" and take its pixels. 0 = off.
+        # "auto" = 0.5 when SAM 3.1 looks on several seed frames, else off
+        # (one seed frame: nothing to guard, output unchanged).
+        "sam31_concept_guard": "auto",
+        # Several SAM 3.1 sessions (`small_objects` "max") need the card to
+        # themselves: with less than `sam31_max_free_vram_gb` free on the
+        # GPU (another job on it, or a smaller card) SAM 3.1 spills into
+        # system RAM and runs many times slower. "warn" logs it, "refuse"
+        # stops SAM 3.1 for the shot (`detector` "auto" then uses SAM 3),
+        # "off" skips the check.
+        "sam31_max_vram_check": "warn",
+        "sam31_max_free_vram_gb": 28.0,
     }
 
     def __init__(self, params: dict[str, Any] | None = None) -> None:
@@ -404,6 +625,11 @@ class SAM3MattePass(UtilityPass):
         # part track_id -> whole track_id ("hair" -> "person").
         self._parent: dict[int, int] = {}
         self._heroes: list[Any] = []  # list[rank.HeroSlot]
+        self._n_frames = 1
+        self._crowd_warning = ""
+        self._crowd_mode: dict[str, Any] = {}
+        self._crowd_dropped: list[str] = []
+        self._reseeded = ""
         self._concepts_found: list[str] = []
         self._plate_shape: tuple[int, int] = (0, 0)
         # Flow snapshot (optional) — used for motion-energy feature when
@@ -455,7 +681,7 @@ class SAM3MattePass(UtilityPass):
         )
 
         repo = str(self.params["model_id"])
-        self._device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self._device = pick_device(self.device_support)
         self._dtype = torch.float32
 
         # SAM 3 (and other Meta releases) are gated on the HF Hub. The raw
@@ -509,8 +735,8 @@ class SAM3MattePass(UtilityPass):
         """Detect on local frame `k`. In proxy mode the detector reads the
         ORIGINAL plate (same colour transform) and the masks are scaled to
         the proxy: SAM 3's tracker works at ~1008 px either way, but a 1K
-        proxy hides people the 4K plate shows (beach plate, 24-48 px tall:
-        6/31 found on the proxy, 31/31 on the plate)."""
+        proxy hides people the 4K plate shows (very small people on a wide
+        plate are mostly lost on the proxy and found on the plate)."""
         h, w = int(frames.shape[1]), int(frames.shape[2])
         reader = getattr(self, "_reader", None)
         full = getattr(reader, "read_frame_full_res", None)
@@ -913,10 +1139,16 @@ class SAM3MattePass(UtilityPass):
         ok, _ = sam31_bridge.available(self.params)
         if not ok:
             return "sam3", "SAM 3.1 is not installed: `liveaov setup-sam31`"
-        need = float(self.params.get("sam31_min_vram_gb", 22.0))
-        vram = _total_vram_gb()
+        # LAOV_DEVICE reaches SAM 3.1 too: it is an NVIDIA-only model in
+        # its own process, so on another device the concepts go to SAM 3.
+        forced = forced_device(self.device_support)
+        if forced is not None and not forced.startswith("cuda"):
+            return "sam3", f"SAM 3.1 needs an NVIDIA card, this run is on {forced} (LAOV_DEVICE)"
+        need = float(self.params.get("sam31_min_vram_gb", 24.0))
+        card = cuda_index(forced)
+        vram = _total_vram_gb() if card is None else _total_vram_gb(card)
         if vram is not None and vram < need:
-            return "sam3", f"SAM 3.1 wants a {need:.0f} GB card, this one has {vram:.0f} GB"
+            return "sam3", f"SAM 3.1 wants a {need:.0f} GB card, this one has {vram:.1f} GB"
         return "sam3.1", "installed"
 
     def _add_sam31(
@@ -937,6 +1169,8 @@ class SAM3MattePass(UtilityPass):
             python,
             timeout_s=float(self.params.get("sam31_timeout_s", 3600)),
             checkpoint=str(self.params.get("sam31_checkpoint", "") or ""),
+            device=forced_device(self.device_support) or "",
+            no_spill=sam31_no_spill(self.params),
         )
         min_cov = float(self.params.get("sam31_min_peak_coverage", 0.005))
         min_frames = int(self.params.get("sam31_min_frames", 3))
@@ -962,6 +1196,362 @@ class SAM3MattePass(UtilityPass):
             self._priority[next_id] = 0
             kept += 1
         _log.info("SAM 3.1: %d object(s) kept of %d.", kept, len(found))
+
+    def _sam31_seeds(self, n: int, seed_local: int) -> list[int]:
+        """Local seed frames of the small-objects SAM 3.1 run, the primary
+        (`sample_frame`) first."""
+        from live_action_aov.passes.matte.sam31_merge import seed_frames
+
+        mode = str(self.params.get("sam31_seed_frames", "auto")).lower()
+        if mode == "auto":
+            big = str(self.params.get("small_objects", "auto")).lower() == "max"
+            mode = "multi" if big else "single"
+        if mode != "multi":
+            return [seed_local]
+        return seed_frames(n, seed_local, int(self.params.get("sam31_seed_every", 40) or 0))
+
+    def _sam31_merge_config(self, n_seeds: int = 1, primary_seed: int | None = None) -> Any:
+        """Merge settings; `n_seeds` = seed frames of the run (the concept
+        guard's "auto" turns on with more than one), `primary_seed` = its
+        primary seed frame (the guard protects that seed's tracks)."""
+        from live_action_aov.passes.matte.sam31_merge import MergeConfig
+
+        g = self.params.get
+        guard = g("sam31_concept_guard", "auto")
+        if str(guard).lower() == "auto":
+            guard = 0.5 if n_seeds > 1 else 0.0
+        return MergeConfig(
+            link_iou=float(g("sam31_link_iou", 0.5)),
+            conflict_iou=float(g("sam31_conflict_iou", 0.3)),
+            stitch_iou=float(g("sam31_stitch_iou", 0.3)),
+            stitch_gap=int(g("sam31_stitch_gap", 8) or 0),
+            glitch_factor=float(g("sam31_glitch_factor", 6.0) or 0.0),
+            glitch_min_jump=float(g("sam31_glitch_min_jump", 0.05)),
+            glitch_window=int(g("sam31_glitch_window", 0) or 0),
+            dup_containment=float(g("sam31_merge_containment", 0.6)),
+            dup_frames=float(g("sam31_merge_frames", 0.6) or 0.0),
+            dup_size_ratio=float(g("sam31_merge_size_ratio", 0.5)),
+            split_guard=float(g("sam31_split_guard", 0.25) or 0.0),
+            split_frames=int(g("sam31_split_frames", 3) or 1),
+            split_share=float(g("sam31_split_share", 0.5) or 0.0),
+            concept_guard=float(guard or 0.0),
+            primary_seed=primary_seed,
+        )
+
+    def _sam31_vram_preflight(self, n_sessions: int) -> None:
+        """Before a several-session SAM 3.1 run: warn (or refuse) when the
+        GPU has less free memory than it needs (`sam31_max_vram_check`)."""
+        mode = str(self.params.get("sam31_max_vram_check", "warn")).lower()
+        if mode == "off" or n_sessions <= 1:
+            return
+        card = cuda_index(forced_device(self.device_support))
+        got = _free_vram_gb() if card is None else _free_vram_gb(card)
+        if got is None:
+            return
+        free, total = got
+        need = float(self.params.get("sam31_max_free_vram_gb", 28.0))
+        if free >= need:
+            return
+        used = total - free
+        msg = (
+            f"SAM 3.1 Max: the GPU has {free:.1f} GB free of {total:.1f} GB ({used:.1f} GB in "
+            f"use by other programs or jobs); it wants about {need:.0f} GB. Short of that it "
+            f"spills into system RAM and runs many times slower. Free the GPU (close other "
+            f"GPU jobs), or use small_objects auto for this shot."
+        )
+        if mode == "refuse":
+            raise RuntimeError(msg)
+        _log.warning(msg)
+
+    def _add_sam31_small(
+        self, frames: np.ndarray, concepts: list[str], seed_local: int, first: int
+    ) -> None:
+        """`_add_sam31` with `small_objects` on: object cap lifted, a relative
+        size floor, with "max" several seed frames whose tracks are merged
+        into one per object, optionally the plate's tiles tracked as zoomed
+        clips (see DEFAULT_PARAMS)."""
+        from live_action_aov.passes.matte import sam31_bridge
+
+        python = sam31_bridge.find_python(self.params)
+        n, h, w = int(frames.shape[0]), int(frames.shape[1]), int(frames.shape[2])
+        dh, dw = getattr(self, "_det_hw", None) or (h, w)
+        tiles: list[tuple[int, int, int, int]] = []
+        plate_frame: Any = None
+        big = str(self.params.get("small_objects", "auto")).lower() == "max"
+        crowd = str(self.params.get("sam31_tiles", "off")).lower() == "on"
+        if crowd:
+            _log.warning(CROWD_MODE_WARNING)
+            g = self._tile_grid(dh, dw) if big else max(2, self._tile_grid(dh, dw))
+            tiles = sam31_bridge.tile_windows(
+                dh, dw, g, float(self.params.get("tile_overlap", 0.2))
+            )
+            # Proxy mode: tiles are cut from the original plate, which shows
+            # the small people the proxy has already lost.
+            full = getattr(getattr(self, "_reader", None), "read_frame_full_res", None)
+            if tiles and (dh, dw) != (h, w):
+                if full is None:
+                    tiles = []
+                else:
+                    plate_frame = lambda k: np.asarray(full(first + k)[0], dtype=np.float32)  # noqa: E731
+        seeds = self._sam31_seeds(n, seed_local)
+        # (concepts, their seed frames) per worker run: one run, or with
+        # `sam31_seed_concepts` a list, the others on the primary seed first.
+        runs = [(concepts, seeds)]
+        pick = self.params.get("sam31_seed_concepts", "all")
+        if len(seeds) > 1 and isinstance(pick, list | tuple):
+            want = {str(c).lower() for c in pick}
+            multi = [c for c in concepts if c.lower() in want]
+            single = [c for c in concepts if c.lower() not in want]
+            runs = [(cs, sd) for cs, sd in ((single, seeds[:1]), (multi, seeds)) if cs]
+            _log.info(
+                "SAM 3.1: several seed frames for %s; primary seed only for %s.",
+                multi or "no concept",
+                single or "no concept",
+            )
+        # Seed frames actually run (a `sam31_seed_concepts` list that matches
+        # no concept leaves the primary seed only).
+        n_seeds = max(len(sd) for _, sd in runs)
+        self._sam31_vram_preflight(n_seeds * (1 + len(tiles)))
+        gp = self.params.get
+        info: dict[str, Any] = {}
+        crowd_kw: dict[str, Any] = {}
+        if tiles:
+            crowd_kw = {
+                "tile_max_objects": _capped(
+                    int(gp("sam31_tile_max_objects", 0) or 0), int(gp("crowd_cap", 0) or 0)
+                ),
+                "tile_work_size": int(gp("sam31_tile_work_size", 0) or 0),
+                "free_between": bool(gp("sam31_free_between", False)),
+                "split_dense": str(gp("sam31_tile_split", "off")).lower() == "dense",
+            }
+        # (concepts, seed frames, tiles) per worker run.
+        plan = [(cs, sd, tiles) for cs, sd in runs]
+        if tiles and not bool(gp("sam31_tile_scenery", False)):
+            is_scenery = _scenery_label_test(gp("scenery_labels", "auto"))
+            plan = []
+            for cs, sd in runs:
+                fg = [c for c in cs if not is_scenery(c)]
+                bg = [c for c in cs if is_scenery(c)]
+                plan += [(fg, sd, tiles)] if fg else []
+                plan += [(bg, sd, [])] if bg else []
+            whole = [c for cs, _sd, rt in plan if not rt for c in cs]
+            if whole:
+                _log.info("SAM 3.1 crowd: scenery %s tracked on the whole frame only.", whole)
+        found = []
+        for run_concepts, run_seeds, run_tiles in plan:
+            run_info: dict[str, Any] = {}
+            run_kw: dict[str, Any] = {**crowd_kw, "info": run_info} if tiles else crowd_kw
+            got = sam31_bridge.run_sam31_small(
+                frames,
+                run_concepts,
+                run_seeds,
+                python,
+                max_objects=_capped(
+                    int(self.params.get("sam31_max_objects", 64) or 0),
+                    int(self.params.get("crowd_cap", 0) or 0),
+                ),
+                post_batch=int(self.params.get("sam31_post_batch", 0) or 0),
+                tiles=run_tiles,
+                plate_frame=plate_frame,
+                plate_hw=(dh, dw),
+                work_size=int(self.params.get("sam31_work_size", 1024) or 0),
+                work_above=int(self.params.get("sam31_work_size_above", 1920) or 0),
+                timeout_s=float(self.params.get("sam31_timeout_s", 3600)),
+                checkpoint=str(self.params.get("sam31_checkpoint", "") or ""),
+                device=forced_device(self.device_support) or "",
+                no_spill=sam31_no_spill(self.params),
+                **run_kw,
+            )
+            if tiles:
+                _add_run_info(info, run_info, got, tiles)
+            found += got
+        tiles = list(info.get("tiles", tiles))
+        absorbed = 0
+        if tiles and float(gp("sam31_tile_absorb", 0) or 0) > 0:
+            from live_action_aov.passes.matte.sam31_crowd import absorb_tile_tracks
+
+            found, arep = absorb_tile_tracks(
+                found,
+                tiles,
+                (dh, dw),
+                contain=float(gp("sam31_tile_absorb", 0.7)),
+                frames=float(gp("sam31_tile_absorb_frames", 0.5)),
+                cut_frames=float(gp("sam31_tile_absorb_cut", 0.25)),
+                size_ratio=float(gp("sam31_tile_absorb_size", 0.5)),
+            )
+            absorbed = arep.absorbed
+            _log.info(
+                "SAM 3.1 crowd: %d of %d tile track(s) absorbed into a whole-frame track "
+                "(pieces of a bigger object cut by a tile).",
+                arep.absorbed,
+                arep.tile_tracks,
+            )
+        min_frames = int(self.params.get("sam31_min_frames", 3))
+        min_cov = float(self.params.get("sam31_small_min_peak_coverage", 0.0003))
+        # `min_object_px` is plate px: scaled to these frames (1K proxy of 4K).
+        min_px = max(2.0, float(self.params.get("min_object_px", 10)) * h / float(dh))
+        # A tile track's coverage is of its tile (the clip SAM 3.1 saw), in frame px.
+        sy, sx = h / float(dh), w / float(dw)
+        seen = [0.0] + [(y1 - y0) * sy * (x1 - x0) * sx for y0, x0, y1, x1 in tiles]
+        n_sessions = len(seeds) * (1 + len(tiles))
+        how = str(self.params.get("sam31_merge", "auto")).lower()
+        if how == "auto":
+            how = "tracks" if n_sessions > 1 else "duplicates"
+        if how == "tracks":
+            kept = self._sam31_merge_tracks(
+                found, min_px, min_cov, min_frames, seen, n_seeds=n_seeds, primary_seed=seeds[0]
+            )
+        else:
+            kept = self._sam31_merge_duplicates(found, min_px, min_cov, min_frames, seen)
+        swap = str(gp("sam31_swap_guard", "auto")).lower()
+        srep: Any = None
+        if swap == "on" or (swap == "auto" and crowd and tiles):
+            from live_action_aov.passes.matte.sam31_crowd import swap_guard
+
+            kept, srep = swap_guard(
+                kept,
+                jump=float(gp("sam31_swap_jump", 1.0)),
+                area_ratio=float(gp("sam31_swap_area", 3.0)),
+                max_stretch=int(gp("sam31_swap_stretch", 8) or 0),
+            )
+            kept = [
+                t
+                for t in kept
+                if sam31_bridge.keep_small(t, min_px, min_cov, min_frames, seen[t.src])
+            ]
+            _log.info(
+                "SAM 3.1 swap guard: %d jump(s) flagged on %d track(s): %d stretch(es) dropped "
+                "(%d frames), %d split(s), %d piece(s) joined back; %d object(s) after the floor.",
+                srep.events,
+                srep.tracks,
+                srep.dropped_stretches,
+                srep.dropped_frames,
+                srep.splits,
+                srep.rejoined,
+                len(kept),
+            )
+        if tiles:
+            self._crowd_mode = _crowd_summary(info, len(tiles), absorbed, srep)
+            _log.warning("SAM 3.1 crowd mode: %s", self._crowd_mode["line"])
+        used = {i.track_id for i in self._instances}
+        next_id = 1
+        for t in kept:
+            while next_id in used:
+                next_id += 1
+            used.add(next_id)
+            masks = MaskDict((first + k, t.masks[k]) for k in range(n))
+            self._instances.append(_DetectedInstance(next_id, t.label, masks))
+            self._priority[next_id] = 0
+        _log.info(
+            "SAM 3.1: %d object(s) kept from %d session(s).",
+            len(kept),
+            sum(len(sd) * (1 + len(rt)) * len(cs) for cs, sd, rt in plan),
+        )
+
+    def _sam31_merge_duplicates(
+        self, found: list[Any], min_px: float, min_cov: float, min_frames: int, seen: list[float]
+    ) -> list[Any]:
+        """Floor, then duplicates merged (`sam31_merge` "duplicates")."""
+        from live_action_aov.passes.matte import sam31_bridge
+
+        small = [
+            t for t in found if sam31_bridge.keep_small(t, min_px, min_cov, min_frames, seen[t.src])
+        ]
+        _log.info(
+            "SAM 3.1: %d object(s) over the floor (%d frames, %.1f px tall, %.2f%% of frame) of %d.",
+            len(small),
+            min_frames,
+            min_px,
+            100 * min_cov,
+            len(found),
+        )
+        kept, merged = sam31_bridge.merge_duplicates(
+            small,
+            contain=float(self.params.get("sam31_merge_containment", 0.6)),
+            frames_frac=float(self.params.get("sam31_merge_frames", 0.6)),
+            size_ratio=float(self.params.get("sam31_merge_size_ratio", 0.5)),
+        )
+        for a, b in merged:
+            _log.info(
+                "SAM 3.1: '%s' (src %d seed %d obj %d) is the same as src %d seed %d obj %d - merged.",
+                small[a].label,
+                small[a].src,
+                small[a].seed,
+                small[a].obj_id,
+                small[b].src,
+                small[b].seed,
+                small[b].obj_id,
+            )
+        return kept
+
+    def _sam31_merge_tracks(
+        self,
+        found: list[Any],
+        min_px: float,
+        min_cov: float,
+        min_frames: int,
+        seen: list[float],
+        n_seeds: int = 1,
+        primary_seed: int | None = None,
+    ) -> list[Any]:
+        """The sessions' tracks merged into one per object (`sam31_merge`
+        "tracks"), then the floor on the merged tracks (a stitched track
+        counts all its frames)."""
+        from live_action_aov.passes.matte import sam31_bridge
+
+        merged, rep, frames = sam31_bridge.merge_sessions(
+            found, self._sam31_merge_config(n_seeds, primary_seed)
+        )
+        _log.info(
+            "SAM 3.1: %d raw track(s) -> %d object(s) (%d linked across sessions, "
+            "%d fragments stitched, %d duplicates merged, %d glitch frames dropped, "
+            "%d merge(s) refused by the over-merge guard, %d frame(s) left out by the "
+            "concept guard).",
+            rep.raw_tracks,
+            rep.objects,
+            rep.linked,
+            rep.stitched,
+            rep.duplicates,
+            rep.glitch_frames,
+            rep.refused_split,
+            rep.concept_frames,
+        )
+        for why, score, ta, tb in rep.merges:
+            if why.startswith("refused-split"):
+                _log.info(
+                    "SAM 3.1: %s merge refused (score %.2f, seed %d obj %d + seed %d obj %d): "
+                    "%s frames showed a second object.",
+                    why.split("(")[-1].rstrip(")"),
+                    score,
+                    *ta,
+                    *tb,
+                    why.split()[1],
+                )
+        kept = []
+        for t, (saw, bad, held) in zip(merged, frames, strict=True):
+            ok = sam31_bridge.keep_small(t, min_px, min_cov, min_frames, seen[t.src])
+            _log.info(
+                "SAM 3.1: '%s' object (seed %d obj %d): its tracks saw it on %d frame(s), "
+                "%d glitch frame(s) dropped, it holds %d%s.",
+                t.label,
+                t.seed,
+                t.obj_id,
+                saw,
+                bad,
+                held,
+                "" if ok else " - under the floor, dropped",
+            )
+            if ok:
+                kept.append(t)
+        _log.info(
+            "SAM 3.1: %d object(s) over the floor (%d frames, %.1f px tall, %.2f%% of frame) of %d.",
+            len(kept),
+            min_frames,
+            min_px,
+            100 * min_cov,
+            len(merged),
+        )
+        return kept
 
     def _track_objects(
         self,
@@ -1418,6 +2008,8 @@ class SAM3MattePass(UtilityPass):
         self._plate_shape = (plate_h, plate_w)
 
         seed_local = _pick_seed_frame(n_frames, self.params["sample_frame"])
+        self._n_frames = n_frames
+        self._crowd_warning, self._crowd_dropped, self._reseeded = "", [], ""
 
         concepts = [str(c) for c in self.params["concepts"]]
         # Box crops (test fakes and older overrides return dense masks).
@@ -1433,6 +2025,18 @@ class SAM3MattePass(UtilityPass):
         if concepts:
             _log.info("SAM3 matte: detector %s (%s).", "SAM 3.1" if use31 else "SAM 3", why)
         seeds = [] if use31 else self._detect_frame(frames, seed_local, concepts)
+        cap = int(self.params.get("crowd_cap", 0) or 0)
+        if cap > 0 and len(seeds) > cap:
+            # Track only the biggest: a crowd costs tracker time per object.
+            keep = sorted(seeds, key=lambda s: (-float(s[2].sum()), s[0]))[:cap]
+            ids = {s[0] for s in keep}
+            self._crowd_dropped = [crypto_name(s[1], s[0]) for s in seeds if s[0] not in ids]
+            self._crowd_warning = (
+                f"crowd: {len(seeds)} objects on the seed frame, tracked the {cap} biggest "
+                f"(crowd_cap); dropped {len(seeds) - cap}"
+            )
+            _log.warning("SAM3 matte: %s.", self._crowd_warning)
+            seeds = [s for s in seeds if s[0] in ids]
 
         # Pre-flight host-RAM check (fail fast, before the minutes-long track).
         # Peak host RAM is dominated by holding every instance's whole-clip mask
@@ -1474,7 +2078,8 @@ class SAM3MattePass(UtilityPass):
         # Size floor: `_size_ok` (box height with tiles on, area fraction off).
         area_floor = None
 
-        def seed_objs(found: list[Any]) -> list[dict[str, Any]]:
+        def seed_objs(found: list[Any], at: int | None = None) -> list[dict[str, Any]]:
+            seed_at = seed_local if at is None else at
             out: list[dict[str, Any]] = []
             for track_id, label, seed_mask in found:
                 if seed_mask.shape != (plate_h, plate_w):
@@ -1486,7 +2091,7 @@ class SAM3MattePass(UtilityPass):
                     {
                         "obj_id": track_id,
                         "label": label,
-                        "seed_local": seed_local,
+                        "seed_local": seed_at,
                         "mask": seed_mask,
                         "priority": 0,
                     }
@@ -1567,7 +2172,15 @@ class SAM3MattePass(UtilityPass):
         self._track_objects(frames, objs, first, area_floor)
         if use31 and concepts:
             try:
-                self._add_sam31(frames, concepts, seed_local, first)
+                if str(self.params.get("small_objects", "auto")).lower() == "off":
+                    if str(self.params.get("sam31_tiles", "off")).lower() == "on":
+                        _log.warning(
+                            "Crowd mode (sam31_tiles on) needs small objects Auto or Max; "
+                            "small objects is Off for this shot, so crowd mode is ignored."
+                        )
+                    self._add_sam31(frames, concepts, seed_local, first)
+                else:
+                    self._add_sam31_small(frames, concepts, seed_local, first)
             except RuntimeError as e:
                 if str(self.params.get("detector", "auto")).lower() != "auto":
                     raise
@@ -1575,11 +2188,43 @@ class SAM3MattePass(UtilityPass):
                 _log.warning("SAM 3.1 failed, using SAM 3 for this shot: %s", str(e)[-400:])
                 use31 = False
                 self.detector_used = "sam3"
-                self.detector_reason = "SAM 3.1 failed on this shot"
-                self.detector_fallback = str(e)[-300:]
+                self.detector_reason, self.detector_fallback = sam31_failure(str(e))
                 fallback = seed_objs(self._detect_frame(frames, seed_local, concepts))
                 if fallback:
                     self._track_objects(frames, fallback, first, area_floor)
+
+        # --- Empty seed frame: look on other frames -----------------------
+        found_any = any(self._priority.get(i.track_id, 0) == 0 for i in self._instances)
+        if concepts and not found_any and bool(self.params.get("reseed_empty", True)):
+            for alt in reseed_frames(n_frames, seed_local):
+                if use31:
+                    try:
+                        if str(self.params.get("small_objects", "auto")).lower() == "off":
+                            self._add_sam31(frames, concepts, alt, first)
+                        else:
+                            self._add_sam31_small(frames, concepts, alt, first)
+                    except RuntimeError as e:
+                        _log.warning("SAM 3.1 re-seed on frame %d failed: %s", first + alt, e)
+                        continue
+                else:
+                    more = seed_objs(self._detect_frame(frames, alt, concepts), alt)
+                    if more:
+                        self._track_objects(frames, more, first, area_floor)
+                if any(self._priority.get(i.track_id, 0) == 0 for i in self._instances):
+                    self._reseeded = (
+                        f"seed frame {first + seed_local} showed none of {concepts}: "
+                        f"re-seeded on frame {first + alt}"
+                    )
+                    _log.warning("SAM3 matte: %s.", self._reseeded)
+                    seed_local = alt
+                    break
+            else:
+                _log.warning(
+                    "SAM3 matte: none of %s found on the seed frame or on frames %s: "
+                    "no objects for this range.",
+                    concepts,
+                    [first + a for a in reseed_frames(n_frames, seed_local)],
+                )
 
         # --- Re-detection: objects that enter later / the tracker lost ---
         stride = self.params.get("redetect_stride")
@@ -1587,6 +2232,7 @@ class SAM3MattePass(UtilityPass):
             self._redetect(frames, concepts, int(stride), seed_local, first, area_floor)
         if self._user_concepts:
             _warn_unmatched_concepts(concepts, {i.label for i in self._instances})
+        self._apply_crowd_cap(n_frames)
 
         # --- One owner per pixel -------------------------------------------
         if bool(self.params.get("exclusive_masks", True)) and len(self._instances) > 1:
@@ -1668,11 +2314,7 @@ class SAM3MattePass(UtilityPass):
 
         # Build the light Instance objects and rank them.
         rank_weights = RankWeights(**self.params["ranking"])
-        overrides = [
-            HeroOverride(track_id=int(h["track_id"]), slot=h["slot"])
-            for h in (self.params.get("heroes") or [])
-            if "track_id" in h and "slot" in h
-        ]
+        overrides = self._hero_overrides(first, plate_h, plate_w, seed_local)
         # A click object the user gave a slot to (GUI Masks tab).
         live = {i.track_id for i in self._instances}
         taken: set[str] = {str(o.slot) for o in overrides}
@@ -1690,7 +2332,17 @@ class SAM3MattePass(UtilityPass):
             n_clip_frames=n_frames,
             max_heroes=int(self.params["max_heroes"]),
             overrides=overrides,
+            order=str(self.params.get("hero_order", "score") or "score").lower(),
         )
+        self._n_frames = n_frames
+        for h in self._heroes:
+            _log.info(
+                "SAM3 matte: slot %s = %s (%s), mean coverage %.2f%% of frame.",
+                h.slot,
+                crypto_name(h.label, h.track_id),
+                crypto_hex(h.label, h.track_id),
+                100.0 * mean_coverage(h.instance, n_frames),
+            )
         hero_ids = {h.track_id for h in self._heroes}
         held = [i for i in ranked_input if i.scenery and i.track_id not in hero_ids]
         if held and len(self._heroes) == int(self.params["max_heroes"]):
@@ -1701,6 +2353,70 @@ class SAM3MattePass(UtilityPass):
                 ", ".join(f"{i.label}_{i.track_id}" for i in held),
             )
         return per_frame
+
+    def _apply_crowd_cap(self, n_frames: int) -> None:
+        """`crowd_warn_above` / `crowd_cap` on the detected objects (user
+        clicks always stay and never count)."""
+        det = [i for i in self._instances if self._priority.get(i.track_id, 0) == 0]
+        warn_n = int(self.params.get("crowd_warn_above", 0) or 0)
+        cap = int(self.params.get("crowd_cap", 0) or 0)
+
+        def cover(inst: _DetectedInstance) -> float:
+            tot = sum(_area_fraction(m) for m in inst.masks.values() if m is not None)
+            return tot / max(n_frames, 1)
+
+        if cap > 0 and len(det) > cap:
+            ranked = sorted(det, key=lambda i: (-cover(i), i.track_id))
+            drop = {i.track_id for i in ranked[cap:]}
+            self._crowd_dropped += [crypto_name(i.label, i.track_id) for i in ranked[cap:]]
+            self._instances = [i for i in self._instances if i.track_id not in drop]
+            self._crowd_warning = (
+                f"crowd: {len(det)} objects found, kept the {cap} biggest (crowd_cap); "
+                f"dropped {len(drop)}"
+            )
+            _log.warning("SAM3 matte: %s: %s.", self._crowd_warning, ", ".join(self._crowd_dropped))
+        elif warn_n > 0 and len(det) > warn_n:
+            self._crowd_warning = (
+                f"crowd: {len(det)} objects (more than {warn_n}): the matte refiners take "
+                f"much longer; set crowd_cap to keep only the biggest"
+            )
+            _log.warning("SAM3 matte: %s.", self._crowd_warning)
+
+    def _hero_overrides(
+        self, first: int, plate_h: int, plate_w: int, seed_local: int
+    ) -> list[HeroOverride]:
+        """The `heroes` param as slot overrides: by track id, by Cryptomatte
+        name, or by a box drawn on a frame. An entry that names nothing in
+        this run is logged and skipped."""
+        out: list[HeroOverride] = []
+        taken: set[str] = set()
+        live = {i.track_id: i for i in self._instances}
+        by_name = {crypto_name(i.label, i.track_id): i.track_id for i in self._instances}
+        for h in self.params.get("heroes") or []:
+            slot = str(h.get("slot", "")).lower()
+            if slot not in SLOT_ORDER or slot in taken:
+                continue
+            tid: int | None = None
+            if "track_id" in h:
+                tid = int(h["track_id"])
+            elif h.get("name"):
+                tid = by_name.get(str(h["name"]))
+            elif h.get("box"):
+                f = int(h.get("frame", first + seed_local))
+                ref = h.get("ref_size") or None
+                sx = plate_w / float(ref[0]) if ref and float(ref[0]) > 0 else 1.0
+                sy = plate_h / float(ref[1]) if ref and float(ref[1]) > 0 else 1.0
+                b = h["box"]
+                box = (float(b[0]) * sx, float(b[1]) * sy, float(b[2]) * sx, float(b[3]) * sy)
+                tid = box_owner(list(live.values()), f, box)
+            if tid is None or tid not in live:
+                _log.warning(
+                    "SAM3 matte: hero %s for slot %s matches no object - skipped.", h, slot
+                )
+                continue
+            out.append(HeroOverride(track_id=tid, slot=slot))  # type: ignore[arg-type]
+            taken.add(slot)
+        return out
 
     def _to_rank_instance(
         self,
@@ -1788,13 +2504,36 @@ class SAM3MattePass(UtilityPass):
             )
         concepts = [str(c) for c in (self.params.get("concepts") or [])]
         found = {i.label for i in self._instances}
+        slots = self.slot_table()
+        slot_of = {int(r["id"]): r["slot"] for r in slots}
+        for o in objects:
+            o["crypto_name"] = crypto_name(o["name"], int(o["id"]))
+            o["crypto_id"] = crypto_hex(o["name"], int(o["id"]))
+            known = [a for a in o["area"] if a is not None]
+            o["mean_area"] = round(sum(known) / max(self._n_frames, 1), 6)
+            if int(o["id"]) in slot_of:
+                o["slot"] = slot_of[int(o["id"])]
+        extra: dict[str, Any] = {"concepts": concepts, "slots": slots}
+        if self._crowd_mode:
+            extra["crowd_mode"] = dict(self._crowd_mode)
+        if self._crowd_dropped:
+            extra["crowd_dropped"] = list(self._crowd_dropped)
         out: dict[str, Any] = {
             "engine": self.detector_used,
             "engine_reason": self.detector_reason,
             "objects": objects,
             "metrics": {"matte.objects": len(objects)},
-            "extra": {"concepts": concepts},
+            "extra": extra,
         }
+        warnings: list[str] = []
+        if self._crowd_mode:
+            warnings.append("Crowd mode (SAM 3.1 tiles): " + str(self._crowd_mode["line"]))
+        if self._crowd_warning:
+            warnings.append(self._crowd_warning)
+        if self._reseeded:
+            warnings.append(self._reseeded)
+        if warnings:
+            out["warnings"] = warnings
         if self.detector_fallback:
             out["fallbacks"] = [
                 {"wanted": "sam3.1", "used": "sam3", "reason": self.detector_fallback}
@@ -1810,6 +2549,22 @@ class SAM3MattePass(UtilityPass):
                 if c not in found
             ]
         return out
+
+    def slot_table(self) -> list[dict[str, Any]]:
+        """Hero slot -> object: Cryptomatte name and id, mean coverage of the
+        frame over the shot, frames present (run report `extra.slots`)."""
+        return [
+            {
+                "slot": h.slot,
+                "id": int(h.track_id),
+                "label": h.label,
+                "crypto_name": crypto_name(h.label, h.track_id),
+                "crypto_id": crypto_hex(h.label, h.track_id),
+                "mean_area": round(mean_coverage(h.instance, self._n_frames), 6),
+                "frames_present": len(h.instance.frames),
+            }
+            for h in self._heroes
+        ]
 
     def emit_artifacts(self) -> dict[str, dict[int, Any]]:
         if not self._instances and not self._heroes:
@@ -1863,6 +2618,10 @@ class SAM3MattePass(UtilityPass):
                     # Reference the frames where the instance is present so
                     # the refiner can skip empty frames cheaply.
                     "frames": list(h.instance.frames),
+                    # Slot -> Cryptomatte table (sidecar header + run report).
+                    "crypto_name": crypto_name(h.label, h.track_id),
+                    "crypto_id": crypto_hex(h.label, h.track_id),
+                    "mean_area": round(mean_coverage(h.instance, self._n_frames), 6),
                 }
             )
 
@@ -2422,10 +3181,117 @@ def _pick_seed_frame(n_frames: int, sample_frame: Any) -> int:
     return n_frames // 2
 
 
+def sam31_no_spill(params: dict[str, Any]) -> bool:
+    """`sam31_no_spill` as a yes/no: "auto" holds SAM 3.1 to the free GPU
+    memory only when the detector is "auto", where SAM 3 takes over a shot
+    that does not fit."""
+    value = params.get("sam31_no_spill", "auto")
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text == "auto":
+            return str(params.get("detector", "auto")).strip().lower() == "auto"
+        return text in ("1", "true", "yes", "on")
+    return bool(value)
+
+
+def sam31_failure(message: str) -> tuple[str, str]:
+    """(the run report's engine reason, the fallback reason) for a SAM 3.1
+    run that failed and was redone with SAM 3. Out of GPU memory gets a
+    plain sentence: torch's own message is long and its tail says nothing."""
+    low = message.lower()
+    if "out of memory" in low or "outofmemoryerror" in low:
+        return (
+            "SAM 3.1 ran out of GPU memory on this shot",
+            "SAM 3.1 needs more GPU memory than the card had free for this shot (longer "
+            "shots and more objects need more); SAM 3 made the mattes instead. A shorter "
+            "frame range or a free card keeps SAM 3.1.",
+        )
+    return "SAM 3.1 failed on this shot", message[-300:]
+
+
 def _mean_or_zero(values: list[float]) -> float:
     if not values:
         return 0.0
     return float(sum(values) / len(values))
 
 
-__all__ = ["SAM3MattePass"]
+def _add_run_info(
+    info: dict[str, Any], run: dict[str, Any], tracks: list[Any], tiles: list[Any]
+) -> None:
+    """Fold one SAM 3.1 worker run's crowd `run` info into the run-wide
+    `info` (several runs with `sam31_seed_concepts`): sessions added up,
+    worker time summed, peak kept. Sub-tiles a run split off are appended
+    after the earlier runs' sub-tiles, and that run's tracks and sessions
+    renumbered to match (src 0 = frames, 1..n_tiles = tiles, then sub-tiles)."""
+    n_tiles = len(tiles)
+    used = list(run.get("tiles") or tiles)
+    base = list(info.get("tiles") or used[:n_tiles])
+    off = len(base) - n_tiles  # sub-tiles of the earlier runs
+    if off:
+        for t in tracks:
+            if t.src > n_tiles:
+                t.src += off
+    sessions = [
+        {**s, "src": int(s["src"]) + off} if off and int(s.get("src", 0)) > n_tiles else dict(s)
+        for s in run.get("sessions", [])
+    ]
+    info["tiles"] = base + used[n_tiles:]
+    info["sessions"] = list(info.get("sessions", [])) + sessions
+    info["seconds"] = float(info.get("seconds") or 0.0) + float(run.get("seconds") or 0.0)
+    info["peak_vram_gb"] = max(
+        float(info.get("peak_vram_gb") or 0.0), float(run.get("peak_vram_gb") or 0.0)
+    )
+
+
+def _capped(max_objects: int, cap: int) -> int:
+    """SAM 3.1's per-session object cap with `crowd_cap` (0 = no cap)."""
+    if cap <= 0:
+        return max_objects
+    return cap if max_objects <= 0 else min(max_objects, cap)
+
+
+def crypto_name(label: str, track_id: int) -> str:
+    """The object's Cryptomatte name (`cryptomatte` pass: `<label>_<id>`)."""
+    return f"{label or 'object'}_{int(track_id)}"
+
+
+def crypto_hex(label: str, track_id: int) -> str:
+    """The object's Cryptomatte id as the manifest writes it (8 hex digits)."""
+    from live_action_aov.io.cryptomatte import name_to_id
+
+    return name_to_id(crypto_name(label, track_id))[1]
+
+
+def reseed_frames(n_frames: int, tried: int) -> list[int]:
+    """Other seed frames to look on when `tried` showed nothing: the first
+    and last frame, then the quarter points, nearest to `tried` first."""
+    if n_frames <= 1:
+        return []
+    cands = [0, n_frames - 1, n_frames // 4, (3 * n_frames) // 4, n_frames // 2]
+    out = list(dict.fromkeys(c for c in cands if c != tried))
+    return sorted(out, key=lambda c: (abs(c - tried), c))
+
+
+def box_owner(
+    instances: list[Any], frame: int, box: tuple[float, float, float, float]
+) -> int | None:
+    """Track id of the object covering most of `box` (x1, y1, x2, y2, frame
+    px) on `frame`; None when none does. Parts lose to wholes only by area."""
+    x1, y1, x2, y2 = (int(round(v)) for v in box)
+    best, best_px = None, 0
+    for inst in instances:
+        m = inst.masks.get(frame)
+        if m is None:
+            continue
+        bm = BoxMask.from_dense(m)
+        y0, x0, yy, xx = bm.box
+        iy0, ix0, iy1, ix1 = max(y0, y1), max(x0, x1), min(yy, y2), min(xx, x2)
+        if iy1 <= iy0 or ix1 <= ix0:
+            continue
+        px = int(np.count_nonzero(bm.crop[iy0 - y0 : iy1 - y0, ix0 - x0 : ix1 - x0]))
+        if px > best_px:
+            best, best_px = int(inst.track_id), px
+    return best
+
+
+__all__ = ["SAM3MattePass", "box_owner", "crypto_hex", "crypto_name", "reseed_frames"]

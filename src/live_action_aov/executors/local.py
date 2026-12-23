@@ -39,19 +39,41 @@ from live_action_aov.core.registry import get_registry
 from live_action_aov.core.run_report import RunReportBuilder, report_path, write_report
 from live_action_aov.core.work_dir import make_work_dir
 from live_action_aov.executors.base import Executor
+from live_action_aov.io.channels import (
+    CH_BACK_X,
+    CH_BACK_Y,
+    CH_FLOW_CONFIDENCE,
+    CH_MOTION_X,
+    CH_MOTION_Y,
+    CH_N_X,
+    CH_N_Y,
+    CH_N_Z,
+    CH_Z,
+    CRYPTOMATTE_CHANNELS,
+    FLOW_FB_CHANNELS,
+    FLOW_VECTOR_CHANNELS,
+)
+from live_action_aov.io.movie_ingest import read_sidecar as read_movie_sidecar
 from live_action_aov.io.oiio_io import OiioError
 from live_action_aov.io.readers.crop import wrap_if_crop
+from live_action_aov.io.readers.desqueeze import is_squeezed, wrap_if_desqueeze
 from live_action_aov.io.readers.display_transform_reader import (
     DisplayTransformedReader,
     LinearizedReader,
 )
-from live_action_aov.io.readers.oiio_exr import OIIOExrReader
+from live_action_aov.io.readers.oiio_sequence import reader_for
 from live_action_aov.io.readers.proxy import wrap_if_proxy
 from live_action_aov.io.writers.exr import ExrSidecarWriter
-from live_action_aov.io.writers.nuke_comp import pass_group
+from live_action_aov.io.writers.nuke_comp import (
+    MatteInfo,
+    engine_name,
+    matte_engine_label,
+    pass_group,
+)
 from live_action_aov.shared.optical_flow.cache import FlowCache
 
 METADATA_NAMESPACE = "liveaov"
+NORMAL_XYZ = (CH_N_X, CH_N_Y, CH_N_Z)
 
 _log = logging.getLogger(__name__)
 
@@ -59,22 +81,37 @@ _log = logging.getLogger(__name__)
 def provenance_key(pass_name: str) -> str:
     """Header key segment for a pass's provenance (`liveaov/<key>/model` ...).
 
-    Nuke's Cryptomatte node scans EVERY metadata key for the substring
-    ``cryptomatte/`` and treats what precedes it as a Cryptomatte layer id;
-    ``liveaov/cryptomatte/commercial`` made Nuke 13.2v6 segfault the moment the
-    node evaluated (bisected by rewriting the header; the four
-    ``liveaov/cryptomatte/*`` keys alone reproduce it, every other key is
-    fine). So no provenance key may contain that substring: the cryptomatte
-    pass is recorded under ``liveaov/cryptomatte_pass/...``.
+    Older Nuke Cryptomatte nodes crash on any NON-string header attribute
+    whose name contains "cryptomatte" (`liveaov/cryptomatte/commercial`, then
+    `liveaov/cryptomatte_pass/commercial`). So no provenance key contains the
+    word: the cryptomatte pass is recorded under ``liveaov/crypto_pass/...``
+    (readers accept the older prefixes too, see `io.crypto_header`).
 
-    The mapping is injective, so two passes never share provenance keys: a
-    name ending in ``cryptomatte`` or in ``_pass`` gets ``_pass`` appended,
-    every other name is kept (``cryptomatte`` -> ``cryptomatte_pass``, a
-    registered ``cryptomatte_pass`` -> ``cryptomatte_pass_pass``).
+    A name containing ``cryptomatte`` gets it shortened to ``crypto`` plus a
+    ``_pass`` suffix; a name already ending in ``_pass`` gets ``_pass``
+    appended; every other name is kept. `provenance_keys` resolves the
+    (contrived) names that would still meet.
     """
-    if pass_name.endswith(("cryptomatte", "_pass")):
+    if "cryptomatte" in pass_name:
+        return pass_name.replace("cryptomatte", "crypto") + "_pass"
+    if pass_name.endswith("_pass"):
         return pass_name + "_pass"
     return pass_name
+
+
+def provenance_keys(pass_names: list[str]) -> dict[str, str]:
+    """`provenance_key` for each pass of a run, never two the same: a key
+    already taken gets `_2`, `_3` ... in run order."""
+    out: dict[str, str] = {}
+    taken: set[str] = set()
+    for name in pass_names:
+        key = provenance_key(name)
+        k, i = key, 2
+        while k in taken:
+            k, i = f"{key}_{i}", i + 1
+        taken.add(k)
+        out[name] = k
+    return out
 
 
 def _retry_io(
@@ -232,9 +269,19 @@ class LocalExecutor(Executor):
                     "Clear the crop or untick these passes."
                 )
 
-        raw_reader: Any = OIIOExrReader(shot.folder, shot.sequence_pattern)
+        raw_reader: Any = reader_for(shot.folder, shot.sequence_pattern)
         # Crop first (plate pixels), then proxy: a proxy scales the crop.
         raw_reader = wrap_if_crop(raw_reader, shot.crop)
+        # Anamorphic: de-squeeze after the crop (plate pixels), before the
+        # proxy (which then scales square pixels). Write-back in write_frames.
+        desqueezed = _desqueeze_wanted(shot, [cls for _pc, cls in resolved])
+        raw_reader = wrap_if_desqueeze(raw_reader, shot.pixel_aspect, desqueezed)
+        if desqueezed:
+            _log.info(
+                "Pixel aspect %.3f: passes run de-squeezed at %dx%d, written back at the plate's squeeze",
+                float(shot.pixel_aspect),
+                *raw_reader.resolution(),
+            )
         # Proxy resolution for fast iterations. Wraps the raw reader
         # with a resize-on-read shim before the display transform sees
         # anything, so exposure analysis runs on the downsampled clip
@@ -302,17 +349,25 @@ class LocalExecutor(Executor):
             if node.name in failed_passes:
                 return set()  # failed in an earlier window: not retried
             missing = [a for a in cls.requires_artifacts if not arts.get(a)]
-            if missing and failed_passes:
+            culprits = list(failed_passes)
+            if job.keep_going:
+                # Any pass may fail here: blame only the ones it needed.
+                culprits = [
+                    n
+                    for n in failed_passes
+                    if set(resolved_by_name[n][1].provides_artifacts) & set(missing)
+                ]
+            if missing and culprits:
                 # Its input came from a pass that failed on this footage.
                 _log.warning(
                     "%s skipped: needs %s (%s failed)",
                     node.name,
                     ", ".join(missing),
-                    ", ".join(failed_passes),
+                    ", ".join(culprits),
                 )
                 failed_passes[node.name] = f"needs {', '.join(missing)}"
                 rr.pass_skipped(
-                    node.name, f"needs {', '.join(missing)} ({', '.join(failed_passes)} failed)"
+                    node.name, f"needs {', '.join(missing)} ({', '.join(culprits)} failed)"
                 )
                 return set()
             pass_params = dict(pc.params)
@@ -343,13 +398,23 @@ class LocalExecutor(Executor):
                     vram_gb=_vram_peak_gib(),
                     instance=instance,
                 )
-                if not cls.footage_dependent:
+                if not cls.footage_dependent and not job.keep_going:
                     raise
                 _log.error(
-                    "%s failed on this footage, the rest of the run is kept: %s", node.name, e
+                    "%s failed%s, the rest of the run is kept: %s",
+                    node.name,
+                    " on this footage" if cls.footage_dependent else "",
+                    e,
                 )
-                _log.debug("%s traceback", node.name, exc_info=True)
-                failed_passes[node.name] = str(e)
+                _log.log(
+                    logging.DEBUG if cls.footage_dependent else logging.ERROR,
+                    "%s traceback",
+                    node.name,
+                    exc_info=True,
+                )
+                failed_passes[node.name] = (
+                    str(e) if cls.footage_dependent else f"{type(e).__name__}: {e}"
+                )
                 return set()
             finally:
                 # Free this pass's GPU model before the next one loads. Peak
@@ -386,6 +451,20 @@ class LocalExecutor(Executor):
                     _log.debug("unload() failed for %s", node.name, exc_info=True)
                 del instance
                 _free_gpu_memory()
+
+        def probe_or_fail(node: PassNode) -> dict[str, Any]:
+            try:
+                return probe_node(node)
+            except CancelledError:
+                raise
+            except Exception as e:
+                if not job.keep_going:
+                    raise
+                _log.error("%s failed, the rest of the run is kept: %s", node.name, e)
+                _log.error("%s traceback", node.name, exc_info=True)
+                failed_passes[node.name] = f"{type(e).__name__}: {e}"
+                rr.pass_failed(node.name, failed_passes[node.name])
+                return {}
 
         def apply_posts(
             per_frame_channels: dict[int, dict[str, Any]],
@@ -436,6 +515,46 @@ class LocalExecutor(Executor):
             if has_depth and has_normals and "ssao" not in existing_post_names:
                 auto_post.append(PostConfig(name="ssao", params={}))
 
+            # --- Opt-in flow-warped window stabiliser (`stabilise: median |
+            # mean | blend` on any pass). Replaces that pass's EMA and runs
+            # before the derived posts (P, AO) so they see the steady values.
+            # Off by default: with no pass asking, nothing here changes.
+            stab_post: list[PostConfig] = []
+            stabilised: set[str] = set()
+            for node in ordered:
+                pc, cls = resolved_by_name[node.name]
+                stab_mode = _stabilise_mode(
+                    pc.params.get("stabilise", getattr(cls, "DEFAULT_PARAMS", {}).get("stabilise"))
+                )
+                if stab_mode is None:
+                    continue
+                if not flow_available:
+                    _log.warning(
+                        "%s: stabilise needs a motion pass in the same job; left as is.",
+                        node.name,
+                    )
+                    continue
+                merged = {**getattr(cls, "DEFAULT_PARAMS", {}), **pc.params}
+                chans = cls.stabilisable_for(merged)
+                if not chans:
+                    continue
+                stab_post.append(
+                    PostConfig(
+                        name="temporal_stabilise",
+                        params={
+                            "applied_to": chans,
+                            "mode": stab_mode,
+                            "window": int(merged.get("stabilise_window", 5)),
+                            "_auto_for": node.name,
+                            **(
+                                {"thin_guard": bool(merged.get("stabilise_thin_guard", True))}
+                                if stab_mode == "median_mean"
+                                else {}
+                            ),
+                        },
+                    )
+                )
+                stabilised.add(node.name)
             # Flow-confidence mode of the flow pass, handed on to the
             # auto-wired smoothers so both read the same forward-backward test.
             # Absolute (the default) adds nothing: params and output unchanged.
@@ -459,6 +578,8 @@ class LocalExecutor(Executor):
 
             if flow_available:
                 for node in ordered:
+                    if node.name in stabilised:
+                        continue
                     pc, cls = resolved_by_name[node.name]
                     smooth_param = pc.params.get(
                         "smooth", getattr(cls, "DEFAULT_PARAMS", {}).get("smooth")
@@ -493,9 +614,13 @@ class LocalExecutor(Executor):
             # alphas, so it always runs last - after any smoother.
             if arts.get("sam3_hard_masks") and "matte_layering" not in existing_post_names:
                 auto_post.append(PostConfig(name="matte_layering", params={}))
+            if stab_post:
+                auto_post = stab_post + auto_post
             posts = list(job.post) + auto_post
-            posts = [p for p in posts if p.name != "matte_layering"] + [
-                p for p in posts if p.name == "matte_layering"
+            # Last: the matte layering, then a holdout (it reads the final mattes).
+            last = ("matte_layering", "holdout")
+            posts = [p for p in posts if p.name not in last] + [
+                p for name in last for p in posts if p.name == name
             ]
 
             # --- Post-processors (user-configured + auto-wired smoothers) ---
@@ -510,8 +635,11 @@ class LocalExecutor(Executor):
                 post_instance = post_cls(post_cfg.params)
                 if hasattr(post_instance, "ingest_artifacts"):
                     post_instance.ingest_artifacts(arts)
+                post_kw: dict[str, Any] = {"shot": shot}
+                if getattr(post_instance, "needs_plate", False):
+                    post_kw["plate_reader"] = reader
                 per_frame_channels = post_instance.apply(
-                    per_frame_channels, flows, shot.name, shot=shot
+                    per_frame_channels, flows, shot.name, **post_kw
                 )
                 # Capture any resolved state the post left on itself
                 # (e.g. PositionFromDepth stamps intrinsics_source +
@@ -551,6 +679,11 @@ class LocalExecutor(Executor):
                 # every frame: a run in windows must not change a key from
                 # one window to the next.
                 attrs_base = _base_attrs(shot, job, arts, applied_post)
+                if desqueezed:
+                    attrs_base[f"{METADATA_NAMESPACE}/input/pixel_aspect"] = float(
+                        shot.pixel_aspect
+                    )
+                    attrs_base[f"{METADATA_NAMESPACE}/input/processing"] = "desqueezed"
             if whole:
                 report(0.9, "Writing sidecars…")
 
@@ -585,7 +718,28 @@ class LocalExecutor(Executor):
                 else {}
             )
             needs_upscale = False
-            if shot.proxy_long_edge is not None:
+            # Channels resampled NEAREST instead of bilinear (ID channels: a
+            # blend of two Cryptomatte hash ids is a third, random id). Opt-in
+            # per pass (`proxy_upscale: "nearest"` on the cryptomatte pass);
+            # empty = every channel bilinear, as before.
+            nearest_channels: set[str] = set()
+            for node in ordered:
+                pc_n, cls_n = resolved_by_name[node.name]
+                ids = tuple(getattr(cls_n, "id_channels", ()) or ())
+                if not ids:
+                    continue
+                merged = {
+                    **(getattr(cls_n, "DEFAULT_PARAMS", {}) or {}),
+                    **pc_n.params,
+                    **shot.pass_overrides.get(node.name, {}),
+                }
+                if str(merged.get("proxy_upscale", "linear")) == "nearest":
+                    nearest_channels.update(ids)
+            # De-squeezed run: ID channels are never blended on the way back
+            # to the plate's squeeze (a mix of two Cryptomatte hash ids names
+            # no object), normals are made unit length again.
+            desq_nearest: set[str] = set(CRYPTOMATTE_CHANNELS) if desqueezed else set()
+            if shot.proxy_long_edge is not None or desqueezed:
                 # Check the first channel's shape against plate res.
                 for cdict in per_frame_channels.values():
                     for arr in cdict.values():
@@ -616,7 +770,13 @@ class LocalExecutor(Executor):
                     # sidecars, like the camera track): nothing to write.
                     continue
                 if needs_upscale:
-                    channels = _upscale_channels_to_plate(channels, plate_h, plate_w)
+                    channels = _upscale_channels_to_plate(
+                        channels,
+                        plate_h,
+                        plate_w,
+                        nearest=nearest_channels | desq_nearest,
+                        renormalize_normals=desqueezed,
+                    )
                 out_path = sidecar_dir / sidecar_template.format(frame=frame_idx)
                 # (path, channels, path of the lossless Cryptomatte sibling)
                 targets: list[tuple[Path, dict[str, Any], Path]]
@@ -643,10 +803,11 @@ class LocalExecutor(Executor):
                     ]
                 attrs = dict(attrs_base)
                 attrs[f"{METADATA_NAMESPACE}/frame"] = frame_idx
+                prov_keys = provenance_keys([n.name for n in ordered])
                 for node in ordered:
                     _, cls = resolved_by_name[node.name]
                     lic = cls.declared_license()
-                    key = provenance_key(node.name)
+                    key = prov_keys[node.name]
                     attrs[f"{METADATA_NAMESPACE}/{key}/model"] = cls.name
                     attrs[f"{METADATA_NAMESPACE}/{key}/version"] = cls.version
                     attrs[f"{METADATA_NAMESPACE}/{key}/license"] = lic.spdx
@@ -684,6 +845,23 @@ class LocalExecutor(Executor):
                         written_channels.setdefault(ch_name, t_path)
                     if shot.stability_qc:
                         qc_index.setdefault(frame_idx, {}).update(dict.fromkeys(t_channels, t_path))
+                if shot.tracker_proxy:
+                    t_path = sidecar_dir / frame_template(shot, "tracker", sub="tracker").format(
+                        frame=frame_idx
+                    )
+                    t_path.parent.mkdir(parents=True, exist_ok=True)
+                    _retry_io(
+                        partial(
+                            _write_tracker_proxy,
+                            t_path,
+                            channels,
+                            attrs,
+                            float(shot.tracker_proxy_scale),
+                            float(shot.pixel_aspect),
+                            window,
+                        ),
+                        what=f"tracker proxy write {t_path.name}",
+                    )
                 if first_written is None:
                     first_written = targets[0][0] if targets else out_path
 
@@ -738,7 +916,7 @@ class LocalExecutor(Executor):
                         run_node(node, shot.frame_range, clip_channels, artifacts, FlowCache(), {})
                         _spill_save(spill, node.name, clip_channels)
                         del clip_channels
-                    pinned = {n.name: probe_node(n) for n in win_nodes}
+                    pinned = {n.name: probe_or_fail(n) for n in win_nodes}
                     n_fade = max(0, int(shot.window_overlap) // 2)
                     tail: dict[int, dict[str, Any]] = {}
                     for wi, (run_a, run_b, core_a, core_b) in enumerate(spans):
@@ -785,6 +963,8 @@ class LocalExecutor(Executor):
                 finally:
                     shutil.rmtree(spill, ignore_errors=True)
 
+            if job.keep_going and ordered and len(failed_passes) == len(ordered):
+                raise RuntimeError("no pass worked. " + _failure_lines(failed_passes))
             shot.sidecars["utility"] = first_written or sidecar_dir
             try:
                 _write_display_cloud(shot, sidecar_dir, written_channels, per_pass, reader)
@@ -799,6 +979,7 @@ class LocalExecutor(Executor):
                     written_channels,
                     per_pass,
                     writer._delivery_corrupts_crypto(),
+                    _matte_info(ordered, resolved_by_name, shot, rr),
                 )
                 if comp is not None:
                     shot.sidecars["comp"] = comp
@@ -889,6 +1070,10 @@ class LocalExecutor(Executor):
         for tag, path in (instance.emit_sidecars(shot) or {}).items():
             shot.sidecars[tag] = Path(path)
         return wrote
+
+
+def _failure_lines(failed: dict[str, str]) -> str:
+    return "; ".join(f"{n}: {why}" for n, why in failed.items())
 
 
 def _stability_qc(
@@ -1057,22 +1242,19 @@ def _vram_peak_gib() -> float | None:
 
 
 def _free_gpu_memory() -> None:
-    """Run a GC pass + release torch's cached CUDA blocks back to the driver.
+    """Run a GC pass + release torch's cached GPU blocks back to the driver
+    (CUDA, or the Apple GPU on a Mac).
 
     Called after each pass unloads its model so the freed allocations are
     actually returned (torch caches them otherwise) before the next pass —
-    or the next shot — loads. No-op when torch/CUDA aren't present.
+    or the next shot — loads. No-op when torch or a GPU aren't present.
     """
     import gc
 
-    gc.collect()
-    try:
-        import torch
+    from live_action_aov.core.device import empty_cache
 
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-    except Exception:
-        pass
+    gc.collect()
+    empty_cache()
 
 
 def _smooth_wanted(value: Any) -> bool:
@@ -1094,6 +1276,26 @@ def _smooth_wanted(value: Any) -> bool:
     if isinstance(value, (int, float)):
         return bool(value)
     return False
+
+
+def _stabilise_mode(value: Any) -> str | None:
+    """Resolve a pass's `stabilise` param: None (off) or a stabiliser mode.
+
+    Off: None / False / "off" / "false" / "no" / "". On: "median", "mean",
+    "blend", "median_mean"; True / "on" / "true" mean "median".
+    """
+    if value is None or value is False:
+        return None
+    if value is True:
+        return "median"
+    v = str(value).strip().lower()
+    if v in {"", "off", "false", "no", "0", "none"}:
+        return None
+    if v in {"on", "true", "yes", "1"}:
+        return "median"
+    if v in {"median", "mean", "blend", "median_mean"}:
+        return v
+    raise ValueError(f"stabilise: expected off, median, mean, blend or median_mean, got {value!r}")
 
 
 def _node_for(pc: PassConfig, cls: type[UtilityPass]) -> PassNode:
@@ -1190,6 +1392,7 @@ def _write_comp_script(
     written_channels: dict[str, Path],
     per_pass: bool,
     crypto_split: bool,
+    matte_info: MatteInfo | None = None,
 ) -> Path | None:
     """`<shot>.comp.nk`: every output of the run wired up in Nuke."""
     from live_action_aov.io.writers.nuke_comp import CompRead, write_comp_script
@@ -1248,7 +1451,44 @@ def _write_comp_script(
         points_obj_rel=pts_rel,
         points_tex_rel=tex_rel,
         crypto_rel_pattern=crypto_rel,
+        matte_info=matte_info,
+        plate_colorspace=shot.colorspace,
     )
+
+
+def _matte_info(
+    ordered: list[PassNode],
+    resolved_by_name: dict[str, tuple[PassConfig, type[UtilityPass]]],
+    shot: Shot,
+    rr: RunReportBuilder,
+) -> MatteInfo:
+    """Which engines made the mattes, for the comp script's labels: the
+    refiner that wrote `matte.rgba` (and what the run report says it really
+    used: LTX falls back to ViTMatte), and the detector of `mask.*`."""
+    info = MatteInfo()
+    for node in ordered:
+        pc, cls = resolved_by_name[node.name]
+        pr = rr.passes.get(node.name)
+        if pr is None or pr.status != "ran":
+            continue
+        params = {
+            **getattr(cls, "DEFAULT_PARAMS", {}),
+            **pc.params,
+            **shot.pass_overrides.get(node.name, {}),
+        }
+        provides = set(getattr(cls, "provides_artifacts", ()) or ())
+        if "matte_heroes" in provides and not params.get("channel_suffix"):
+            # A suffixed refiner (compare mode) writes its own layers.
+            info.matte = matte_engine_label(
+                cls.name,
+                pr.engine,
+                str(pr.extra.get("mode", "")),
+                partial=any(f.partial for f in pr.fallbacks),
+            )
+            info.soft_masks = bool(params.get("refine_all_masks"))
+        if "sam3_hard_masks" in provides:
+            info.detector = engine_name(pr.engine or cls.name)
+    return info
 
 
 def _base_attrs(
@@ -1271,6 +1511,15 @@ def _base_attrs(
         f"{METADATA_NAMESPACE}/input/tonemap": shot.transform.tonemap,
         f"{METADATA_NAMESPACE}/input/eotf": shot.transform.output_eotf,
     }
+    # A movie plate: where the frames came from, its timecode and rate.
+    movie = read_movie_sidecar(Path(shot.folder))
+    if movie is not None:
+        info = movie.get("movie") or {}
+        base[f"{METADATA_NAMESPACE}/input/source_movie"] = str(info.get("path", ""))
+        if info.get("timecode"):
+            base[f"{METADATA_NAMESPACE}/input/timecode_start"] = str(info["timecode"])
+        if info.get("fps"):
+            base[f"{METADATA_NAMESPACE}/input/fps"] = float(info["fps"])
     # Parallax estimate (flow artifact) — one scalar per shot, exposed as a
     # header attribute so downstream passes can route (v2a).
     parallax = artifacts.get("parallax_estimate") or {}
@@ -1282,6 +1531,9 @@ def _base_attrs(
             pass
         base[f"{METADATA_NAMESPACE}/flow/direction"] = "bidirectional"
         base[f"{METADATA_NAMESPACE}/flow/unit"] = "pixels_at_plate_res"
+        # forward/backward .v point UP (Nuke axes); motion/back .y point down.
+        # Absent on older renders, where the aliases still pointed down.
+        base[f"{METADATA_NAMESPACE}/flow/nuke_aliases_v"] = "up"
     # Depth-pass normalization constants (trap 5 — per-clip, not per-frame).
     for art_key, attr_key in (
         ("depth_norm_min", "depth/normalization/min"),
@@ -1327,6 +1579,12 @@ def _base_attrs(
             base[f"{prefix}/label"] = str(hero.get("label", ""))
             base[f"{prefix}/track_id"] = int(hero.get("track_id", 0))
             base[f"{prefix}/score"] = float(hero.get("score", 0.0))
+            # Slot -> Cryptomatte table: which crypto object this slot is.
+            if hero.get("crypto_name"):
+                base[f"{prefix}/crypto_name"] = str(hero["crypto_name"])
+                base[f"{prefix}/crypto_id"] = str(hero.get("crypto_id", ""))
+            if hero.get("mean_area") is not None:
+                base[f"{prefix}/mean_area"] = float(hero["mean_area"])
     # Temporal smoothers — stamped under `smooth/`.
     smoothers = [p for p in applied_post if p["name"] == "temporal_smooth"]
     if smoothers:
@@ -1350,6 +1608,15 @@ def _base_attrs(
                     p["params"]["fb_threshold_px"]
                 )
         base[f"{METADATA_NAMESPACE}/smooth/post_processors"] = ",".join(tagged)
+    # Window stabilisers (opt-in) — own keys under `smooth/`, so a run without
+    # them writes exactly the header it wrote before they existed.
+    for p in [p for p in applied_post if p["name"] == "temporal_stabilise"]:
+        auto_for = p["params"].get("_auto_for")
+        key = f"{p['name']}::{auto_for}" if auto_for else p["name"]
+        base[f"{METADATA_NAMESPACE}/smooth/{key}/algorithm"] = p["algorithm"]
+        base[f"{METADATA_NAMESPACE}/smooth/{key}/applied_to"] = ",".join(p["applied_to"])
+        base[f"{METADATA_NAMESPACE}/smooth/{key}/mode"] = str(p["params"].get("mode", ""))
+        base[f"{METADATA_NAMESPACE}/smooth/{key}/window"] = int(p["params"].get("window", 0))
 
     # Position derivation — lives under `position/`.
     positions = [p for p in applied_post if p["name"] == "position_from_depth"]
@@ -1395,8 +1662,14 @@ def _upscale_channels_to_plate(
     channels: dict[str, Any],
     plate_h: int,
     plate_w: int,
+    nearest: set[str] | frozenset[str] = frozenset(),
+    renormalize_normals: bool = False,
 ) -> dict[str, Any]:
     """Upscale each per-frame channel array back to plate resolution.
+
+    Channels named in `nearest` are resampled nearest-neighbour: ID channels
+    (Cryptomatte hash ids and their paired coverage) must never be blended,
+    a bilinear mix of two ids is a third id that names no object.
 
     Proxy mode ran passes at a smaller resolution for speed; sidecars
     should still match the plate so comp can use them without an
@@ -1407,27 +1680,19 @@ def _upscale_channels_to_plate(
     run_shot after its own internal resize step, so by the time we
     get here normals are unit-length at the proxy resolution and the
     bilinear upscale introduces tiny sub-unit drift that's
-    indistinguishable in comp. Flow channels (motion.x/y etc.) are
-    pixel-magnitude fields — bilinear upscale is topologically
-    correct but the magnitudes need to scale by the upscale ratio
-    (pixels mean different things at different resolutions). We
-    apply that correction inline.
+    indistinguishable in comp. `renormalize_normals` (de-squeezed runs)
+    makes N unit length again after the resample. Flow channels
+    (motion.x/y etc.) are pixel-magnitude fields — bilinear upscale is
+    topologically correct but the magnitudes need to scale by the
+    upscale ratio, per axis (an anamorphic write-back stretches one axis
+    only). We apply that correction inline.
     """
     import cv2
 
     upscaled: dict[str, Any] = {}
     scale_w: float | None = None
     scale_h: float | None = None
-    flow_channels = {
-        "motion.x",
-        "motion.y",
-        "back.x",
-        "back.y",
-        "forward.u",
-        "forward.v",
-        "backward.u",
-        "backward.v",
-    }
+    flow_channels = set(FLOW_VECTOR_CHANNELS)
     for name, arr in channels.items():
         if arr.ndim < 2 or (arr.shape[0] == plate_h and arr.shape[1] == plate_w):
             upscaled[name] = arr
@@ -1435,7 +1700,8 @@ def _upscale_channels_to_plate(
         if scale_w is None:
             scale_h = plate_h / arr.shape[0]
             scale_w = plate_w / arr.shape[1]
-        up = cv2.resize(arr, (plate_w, plate_h), interpolation=cv2.INTER_LINEAR)
+        interp = cv2.INTER_NEAREST if name in nearest else cv2.INTER_LINEAR
+        up = cv2.resize(arr, (plate_w, plate_h), interpolation=interp)
         if name in flow_channels:
             # Flow vectors are in source-pixel units. When we upscale
             # the field, each vector's magnitude scales with the
@@ -1445,7 +1711,117 @@ def _upscale_channels_to_plate(
             axis_scale = scale_w if name.endswith((".x", ".u")) else scale_h
             up = up * float(axis_scale or 1.0)
         upscaled[name] = up.astype(arr.dtype, copy=False)
+    if renormalize_normals and all(c in upscaled for c in NORMAL_XYZ):
+        import numpy as np
+
+        n = np.stack([np.asarray(upscaled[c], dtype=np.float32) for c in NORMAL_XYZ], axis=-1)
+        length = np.linalg.norm(n, axis=-1, keepdims=True)
+        n = np.where(length > 1e-6, n / np.maximum(length, 1e-6), n)
+        for i, c in enumerate(NORMAL_XYZ):
+            upscaled[c] = n[..., i].astype(np.float32)
     return upscaled
+
+
+def _desqueeze_wanted(shot: Shot, classes: list[type[UtilityPass]]) -> bool:
+    """`Shot.desqueeze` on an anamorphic plate, and nothing in the run that
+    needs the plate's own pixels (a camera solve / splat writes a camera for
+    the plate as it is: those runs keep the plate squeezed)."""
+    if not getattr(shot, "desqueeze", False) or not is_squeezed(shot.pixel_aspect):
+        return False
+    whole = [c.name for c in classes if getattr(c, "needs_full_frame", False)]
+    if whole:
+        _log.warning(
+            "De-squeeze skipped: %s runs on the plate's own pixels (pixel aspect %.3f)",
+            ", ".join(whole),
+            float(shot.pixel_aspect),
+        )
+        return False
+    return True
+
+
+#: Channels the tracker proxy carries: flow both ways (+ its error), depth,
+#: and every matte. Vector values stay in the passes' (plate) pixels.
+_TRACKER_POINT_SAMPLED = frozenset({CH_Z})
+_TRACKER_CHANNELS = frozenset(
+    {CH_MOTION_X, CH_MOTION_Y, CH_BACK_X, CH_BACK_Y, CH_FLOW_CONFIDENCE, *FLOW_FB_CHANNELS, CH_Z}
+)
+_TRACKER_PREFIXES = ("mask.", "matte.", "mask_object.")
+TRACKER_PROXY_COMPRESSION = "zips"
+TRACKER_PROXY_DTYPE = "float16"
+
+
+def tracker_proxy_channels(
+    channels: dict[str, Any], scale: float
+) -> tuple[dict[str, Any], tuple[int, int]]:
+    """The tracker proxy's channels at `scale` of their size, and that size.
+
+    Flow, mattes and confidences are area-averaged; Z is point-sampled at
+    each proxy pixel's centre (an average would invent a depth between the
+    foreground and the background). Vector values are NOT rescaled: a tracker
+    reads the proxy at (x * scale, y * scale) and gets plate pixels back."""
+    import cv2
+    import numpy as np
+
+    keep = {
+        n: a
+        for n, a in channels.items()
+        if getattr(a, "ndim", 0) >= 2
+        and (n in _TRACKER_CHANNELS or n.startswith(_TRACKER_PREFIXES))
+    }
+    if not keep:
+        return {}, (0, 0)
+    h, w = next(iter(keep.values())).shape[:2]
+    tw, th = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
+    ys = np.clip(((np.arange(th) + 0.5) * h / th).astype(np.int64), 0, h - 1)
+    xs = np.clip(((np.arange(tw) + 0.5) * w / tw).astype(np.int64), 0, w - 1)
+    out: dict[str, Any] = {}
+    for n, a in keep.items():
+        a = np.asarray(a, dtype=np.float32)
+        if (tw, th) == (w, h):
+            out[n] = a
+        elif n in _TRACKER_POINT_SAMPLED:
+            out[n] = np.ascontiguousarray(a[np.ix_(ys, xs)])
+        else:
+            out[n] = cv2.resize(a, (tw, th), interpolation=cv2.INTER_AREA)
+    return out, (tw, th)
+
+
+def _write_tracker_proxy(
+    path: Path,
+    channels: dict[str, Any],
+    attrs: dict[str, Any],
+    scale: float,
+    pixel_aspect: float,
+    window: dict[str, Any],
+) -> None:
+    """One small EXR for trackers next to the passes (`Shot.tracker_proxy`)."""
+    small, (tw, th) = tracker_proxy_channels(channels, scale)
+    if not small:
+        return
+    h, w = channels[next(iter(small))].shape[:2]
+    meta = {k: v for k, v in attrs.items() if not str(k).startswith("cryptomatte/")}
+    meta[f"{METADATA_NAMESPACE}/tracker_proxy/scale_x"] = tw / w
+    meta[f"{METADATA_NAMESPACE}/tracker_proxy/scale_y"] = th / h
+    meta[f"{METADATA_NAMESPACE}/tracker_proxy/source_size"] = f"{w}x{h}"
+    meta[f"{METADATA_NAMESPACE}/tracker_proxy/vector_unit"] = "source_pixels"
+    win: dict[str, Any] = {}
+    if window:
+        ox, oy = window["origin"]
+        fw, fh = window["full_size"]
+        sx, sy = tw / w, th / h
+        win = {
+            "origin": (int(round(ox * sx)), int(round(oy * sy))),
+            "full_size": (max(1, int(round(fw * sx))), max(1, int(round(fh * sy)))),
+        }
+    ExrSidecarWriter._write_one(
+        path,
+        small,
+        meta,
+        pixel_aspect,
+        TRACKER_PROXY_COMPRESSION,
+        TRACKER_PROXY_DTYPE,
+        **win,
+    )
 
 
 __all__ = ["LocalExecutor"]

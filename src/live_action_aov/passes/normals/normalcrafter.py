@@ -73,9 +73,12 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core.device import pick_device
 from live_action_aov.core.pass_base import (
     ChannelSpec,
+    DeviceSupport,
     License,
+    MacSupport,
     PassType,
     TemporalMode,
     UtilityPass,
@@ -89,17 +92,19 @@ class NormalCrafterPass(UtilityPass):
     name = "normalcrafter"
     version = "0.2.0"
     license = License(
-        spdx="MIT+Apache-2.0+SVD-NC",
+        spdx="MIT+Apache-2.0+SVD-Community",
         commercial_use=False,
         commercial_tool_resale=False,
         notes=(
-            "NormalCrafter is built on Stable Video Diffusion, whose "
-            "commercial terms are non-permissive. NormalCrafter's own "
-            "code is MIT and the retrained weights are Apache-2.0, but "
-            "the package inherits SVD-NC restrictions. Gated behind "
+            "NormalCrafter's own code is MIT and its weights are Apache-2.0, "
+            "but it is built on Stable Video Diffusion, now under the Stability "
+            "AI Community License (paid use only below a revenue threshold, "
+            "with registration), and its authors ask for business enquiries. "
+            "Kept non-commercial here until that is cleared. Gated behind "
             "--allow-noncommercial."
         ),
     )
+    device_support = DeviceSupport(mac=MacSupport.UNAVAILABLE, mac_notes="fp16 video diffusion.")
     pass_type = PassType.GEOMETRIC
     temporal_mode = TemporalMode.VIDEO_CLIP
     temporal_window = 14
@@ -209,7 +214,7 @@ class NormalCrafterPass(UtilityPass):
             variant="fp16" if use_fp16 else None,
         )
 
-        self._device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self._device = pick_device(self.device_support)
         self._dtype = weight_dtype
 
         offload = self.params.get("cpu_offload")

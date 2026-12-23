@@ -32,6 +32,7 @@ emit `shot_updated` so the viewport re-renders with the new settings.
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
@@ -101,6 +102,8 @@ class InspectorPanel(QWidget):
     # "Preview mask (this frame)" — MainWindow routes this to the viewport,
     # which owns the preview image + the single-frame SAM 3 engine.
     mask_preview_requested = Signal()
+    #: Undo point / Clear points: the previewed mask no longer matches.
+    mask_prompts_edited = Signal()
     #: Masks tab "Auto": preview by itself after every click or box.
     mask_auto_preview_toggled = Signal(bool)
     #: Masks tab "Go to" : scrub the viewer to an object's seed frame.
@@ -323,6 +326,9 @@ class InspectorPanel(QWidget):
         # Row widget per catalog entry: non-commercial rows hide while the
         # Models > "Show non-commercial models" setting is off.
         self._model_rows: dict[str, QWidget] = {}
+        # "not installed" / "not downloaded" next to a pass that cannot run
+        # here yet; filled by refresh_pass_setup().
+        self._setup_markers: dict[str, QLabel] = {}
         self._off_radios: dict[str, QRadioButton] = {}
         self._category_groups: dict[str, QButtonGroup] = {}
         # Collapsible section containers so users can hide categories
@@ -425,6 +431,10 @@ class InspectorPanel(QWidget):
                 license_marker.setStyleSheet(
                     f"color: {colour}; font-size: 10pt; padding-right: 2px;"
                 )
+                setup_marker = QLabel("")
+                setup_marker.setVisible(False)
+                self._setup_markers[entry.key] = setup_marker
+                row_layout.addWidget(setup_marker)
                 row_layout.addWidget(license_marker)
                 section_layout.addWidget(row)
 
@@ -440,6 +450,7 @@ class InspectorPanel(QWidget):
             )
 
         self.apply_noncommercial_visibility()
+        self.refresh_pass_setup()
 
         # SAM 3 concepts — free-text list of what SAM 3 should detect.
         # Drives BOTH the Matte and Cryptomatte passes (they share the
@@ -505,14 +516,34 @@ class InspectorPanel(QWidget):
             "SAM 3 sees about 1000 px: on a 4K plate a 40 px person reaches it as 10 px "
             "and is missed. Auto/Max also run detection on overlapping zoomed tiles "
             "(the tracker always follows the full frame), and keep objects down to "
-            "~10 px tall. Max finds ~90% of 12-96 px people; costs a few seconds per "
-            "re-detection frame. Small objects keep SAM's edge (anti-aliased)."
+            "~10 px tall. Max finds most small, far people; costs a few seconds per "
+            "re-detection frame. Small objects keep SAM's edge (anti-aliased). "
+            "With SAM 3.1, Max looks on several frames instead of tiles and joins each "
+            "person into one track; slower."
         )
         self._small_objects_combo.currentIndexChanged.connect(self._on_small_objects_changed)
         small_row = QHBoxLayout()
         self._small_objects_label = QLabel("Small objects:")
         small_row.addWidget(self._small_objects_label)
         small_row.addWidget(self._small_objects_combo, stretch=1)
+
+        # Crowd mode (per shot, opt-in): SAM 3.1 tracks the zoomed tiles too.
+        self._crowd_check = QCheckBox("Crowd mode - one ID per person in a dense crowd (slow)")
+        self._crowd_check.setToolTip(
+            "For a dense crowd of small people that needs its own ID per person "
+            "(Cryptomatte picks). SAM 3.1 also tracks the zoomed tiles of the frame "
+            "as their own clips: it reaches people the whole-frame search never sees, "
+            "but the matte step takes many times longer and wants a big card "
+            "(32 GB class). This shot only; leave it off on shots without a crowd. "
+            "SAM 3.1 detector only; turns Small objects Off into Auto."
+        )
+        self._crowd_check.toggled.connect(self._on_crowd_toggled)
+        self._crowd_warning = QLabel(
+            "Crowd mode: expect a much longer matte run and a full 32 GB card."
+        )
+        self._crowd_warning.setStyleSheet("color: #c08040; font-size: 10pt;")
+        self._crowd_warning.setWordWrap(True)
+        self._crowd_warning.setVisible(False)
 
         # Detector: SAM 3 (built in) or SAM 3.1 Object Multiplex.
         self._detector_combo = QComboBox()
@@ -563,6 +594,8 @@ class InspectorPanel(QWidget):
         adv_layout.setContentsMargins(16, 0, 0, 0)
         adv_layout.setSpacing(4)
         adv_layout.addLayout(small_row)
+        adv_layout.addWidget(self._crowd_check)
+        adv_layout.addWidget(self._crowd_warning)
         adv_layout.addLayout(detector_row)
         adv_layout.addWidget(self._refine_all_check)
         adv_layout.addWidget(self._outline_check)
@@ -687,10 +720,9 @@ class InspectorPanel(QWidget):
         preview_layout.addSpacing(12)
         preview_layout.addWidget(_section_label("Pixel aspect"))
         pa_hint = QLabel(
-            "Anamorphic desqueeze for the VIEWER only (sidecars stay in "
-            "pixel space). Auto-filled from the EXR header; override it "
-            "here when the header lies (1.0 = square pixels, 2.0 = 2x "
-            "anamorphic)."
+            "Auto-filled from the EXR header; override it here when the "
+            "header lies (1.0 = square pixels, 2.0 = 2x anamorphic). The "
+            "viewer always shows the plate de-squeezed."
         )
         pa_hint.setStyleSheet("color: #888; font-size: 9pt;")
         pa_hint.setWordWrap(True)
@@ -702,6 +734,15 @@ class InspectorPanel(QWidget):
         self._pixel_aspect_spin.setValue(1.0)
         self._pixel_aspect_spin.valueChanged.connect(self._on_pixel_aspect_changed)
         preview_layout.addWidget(self._pixel_aspect_spin)
+        self._desqueeze_check = QCheckBox("Run the passes de-squeezed (anamorphic)")
+        self._desqueeze_check.setToolTip(
+            "The models see square pixels; every pass is written back at the "
+            "plate's own size and squeeze (Cryptomatte ids stay exact, motion "
+            "vectors in plate pixels). No effect at pixel aspect 1.0. Not used "
+            "when the run solves a camera or a splat."
+        )
+        self._desqueeze_check.toggled.connect(self._on_desqueeze_toggled)
+        preview_layout.addWidget(self._desqueeze_check)
         preview_layout.addSpacing(12)
         preview_layout.addWidget(self._reset_btn)
         preview_layout.addStretch()
@@ -792,6 +833,15 @@ class InspectorPanel(QWidget):
         layout_hint.setWordWrap(True)
         output_layout.addWidget(layout_hint)
         output_layout.addWidget(self._layout_combo)
+        self._tracker_check = QCheckBox("Tracker proxy (quarter-size flow + Z + mattes)")
+        self._tracker_check.setToolTip(
+            "Also writes passes/tracker/: a small EXR per frame with the flow "
+            "(both ways, with its forward-backward error), Z and the mattes, so a "
+            "tracker does not have to decode the full utility EXR. Vectors are in "
+            "plate pixels."
+        )
+        self._tracker_check.toggled.connect(self._on_tracker_toggled)
+        output_layout.addWidget(self._tracker_check)
         output_layout.addSpacing(16)
         output_layout.addWidget(_section_label("File naming"))
         naming_hint = QLabel(
@@ -1081,6 +1131,12 @@ class InspectorPanel(QWidget):
             self._exposure_slider.setValue(int(round(ev * 10)))
             self._exposure_spin.setValue(ev)
             self._pixel_aspect_spin.setValue(float(shot.pixel_aspect or 1.0))
+            self._desqueeze_check.blockSignals(True)
+            self._desqueeze_check.setChecked(bool(shot.desqueeze))
+            self._desqueeze_check.blockSignals(False)
+            self._tracker_check.blockSignals(True)
+            self._tracker_check.setChecked(bool(shot.tracker_proxy))
+            self._tracker_check.blockSignals(False)
 
             self._rebuild_range_and_crop(shot)
             self._rebuild_naming(shot)
@@ -1163,6 +1219,10 @@ class InspectorPanel(QWidget):
             so = self._small_objects_combo.findData(shot.small_objects or "auto")
             self._small_objects_combo.setCurrentIndex(max(so, 0))
             self._small_objects_combo.blockSignals(False)
+            self._crowd_check.blockSignals(True)
+            self._crowd_check.setChecked(bool(shot.crowd_mode))
+            self._crowd_check.blockSignals(False)
+            self._crowd_warning.setVisible(bool(shot.crowd_mode))
             self._detector_combo.blockSignals(True)
             di = self._detector_combo.findData(shot.detector or "auto")
             self._detector_combo.setCurrentIndex(max(di, 0))
@@ -1530,6 +1590,12 @@ class InspectorPanel(QWidget):
             return
         self._current.small_objects = str(self._small_objects_combo.itemData(idx) or "auto")
 
+    def _on_crowd_toggled(self, checked: bool) -> None:
+        self._crowd_warning.setVisible(bool(checked))
+        if self._building or self._current is None:
+            return
+        self._current.crowd_mode = bool(checked)
+
     def _on_detector_changed(self, idx: int) -> None:
         if self._building or self._current is None:
             return
@@ -1558,6 +1624,7 @@ class InspectorPanel(QWidget):
         self._default_engine_combo.setEnabled("sam3_matte_on" in enabled)
         self._small_objects_combo.setEnabled("sam3_matte_on" in enabled)
         self._small_objects_label.setEnabled("sam3_matte_on" in enabled)
+        self._crowd_check.setEnabled("sam3_matte_on" in enabled)
         self._detector_combo.setEnabled("sam3_matte_on" in enabled)
         self._detector_label.setEnabled("sam3_matte_on" in enabled)
         from live_action_aov.gui.pass_catalog import expand_models
@@ -1604,6 +1671,24 @@ class InspectorPanel(QWidget):
             entry = find_entry(key)
             row.setVisible(entry is None or entry.commercial or show or key in enabled)
 
+    def refresh_pass_setup(self) -> None:
+        """Mark the passes this machine cannot run (yet). Read again after the
+        Models window and before every Run."""
+        from live_action_aov.gui.pass_catalog import find_entry
+        from live_action_aov.models.readiness import pass_readiness
+
+        for key, marker in self._setup_markers.items():
+            entry = find_entry(key)
+            found = [pass_readiness(p) for p in entry.expansion] if entry is not None else []
+            bad = [r for r in found if r.state == "missing"]
+            late = [r for r in found if r.state == "download"]
+            marker.setText("not installed" if bad else "not downloaded" if late else "")
+            marker.setToolTip("\n".join(r.reason for r in bad + late))
+            marker.setStyleSheet(
+                f"color: {'#e0a040' if bad else '#8f9196'}; font-size: 8pt; padding-right: 4px;"
+            )
+            marker.setVisible(bool(bad or late))
+
     def refresh_engine_note(self) -> None:
         self._update_preview_refiner_note()
 
@@ -1646,6 +1731,7 @@ class InspectorPanel(QWidget):
             return
         self._refresh_mask_list()
         self._registry.notify_updated(self._current)
+        self.mask_prompts_edited.emit()
 
     def _on_mask_clear_points(self) -> None:
         inst = self._active_mask_instance()
@@ -1655,6 +1741,7 @@ class InspectorPanel(QWidget):
         inst.box = None
         self._refresh_mask_list()
         self._registry.notify_updated(self._current)
+        self.mask_prompts_edited.emit()
 
     def _on_mask_selected(self, row: int) -> None:
         if self._building:
@@ -1706,6 +1793,18 @@ class InspectorPanel(QWidget):
         item = self._mask_list.currentItem()
         if item is not None:
             item.setText(self._mask_item_text(inst))
+
+    def _on_desqueeze_toggled(self, on: bool) -> None:
+        if self._building or self._current is None:
+            return
+        self._current.desqueeze = bool(on)
+        self._registry.notify_updated(self._current)
+
+    def _on_tracker_toggled(self, on: bool) -> None:
+        if self._building or self._current is None:
+            return
+        self._current.tracker_proxy = bool(on)
+        self._broadcast_output_to_all_shots()
 
     def _on_proxy_changed(self, idx: int) -> None:
         if self._building or self._current is None:
@@ -1795,6 +1894,7 @@ class InspectorPanel(QWidget):
             shot.output_mode = active.output_mode
             shot.output_external_root = active.output_external_root
             shot.proxy_long_edge = active.proxy_long_edge
+            shot.tracker_proxy = active.tracker_proxy
             shot.delivery_compression = active.delivery_compression
             shot.delivery_dtype = active.delivery_dtype
             shot.delivery_layout = active.delivery_layout
@@ -2036,4 +2136,4 @@ def _machine() -> tuple[hardware.Hardware, bool]:
         _MACHINE = (hardware.detect(), sam31_bridge.available({})[0])
     hw, sam31 = _MACHINE
     _total, free = hardware.detect_ram()
-    return hardware.Hardware(hw.gpu_name, hw.vram_gb, hw.ram_gb, free), sam31
+    return dataclasses.replace(hw, ram_free_gb=free), sam31
