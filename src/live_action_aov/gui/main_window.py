@@ -466,7 +466,10 @@ class MainWindow(QMainWindow):
         if state == comfy_status.DOWN and not chosen:
             colour = "#8f9196"  # off, and nothing asks for it
         self._comfy_light.setText(f"● {text}")
-        self._comfy_light.setStyleSheet(f"QToolButton {{ color: {colour}; border: none; }}")
+        self._comfy_light.setStyleSheet(
+            f"QToolButton {{ color: {colour}; border: none; padding-right: 10px; }}"
+            "QToolButton::menu-indicator { image: none; }"
+        )
         self._comfy_light.setToolTip(self._comfy.message)
         off = state == comfy_status.DOWN
         here = comfy_status.is_this_machine(comfy_dialog.comfy_url())

@@ -20,9 +20,9 @@ from __future__ import annotations
 from collections.abc import Callable, Hashable, Sequence
 from typing import Any
 
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import QApplication, QPushButton, QStyle, QWidget
+from PySide6.QtCore import QObject, QPointF, QRunnable, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap, QPolygonF
+from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
 from live_action_aov.gui.preview_loader import DECODE_LOCK
 
@@ -232,6 +232,23 @@ def _size(pm: QPixmap) -> int:
     return pm.width() * pm.height() * 4
 
 
+def _icon(pause: bool) -> QIcon:
+    """Drawn here: the system's own are black, unreadable on the dark theme."""
+    pm = QPixmap(32, 32)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(228, 228, 228))
+    if pause:
+        p.drawRect(7, 5, 6, 22)
+        p.drawRect(19, 5, 6, 22)
+    else:
+        p.drawPolygon(QPolygonF([QPointF(8, 4), QPointF(27, 16), QPointF(8, 28)]))
+    p.end()
+    return QIcon(pm)
+
+
 class PlayButton(QPushButton):
     """Play / Pause, following a `Player`."""
 
@@ -242,8 +259,7 @@ class PlayButton(QPushButton):
         self.show_playing(False)
 
     def show_playing(self, playing: bool) -> None:
-        sp = QStyle.StandardPixmap
-        self.setIcon(self.style().standardIcon(sp.SP_MediaPause if playing else sp.SP_MediaPlay))
+        self.setIcon(_icon(playing))
         self.setText("Pause" if playing else "Play")
 
 
