@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from live_action_aov.core import device
 from live_action_aov.passes.matte import sam31_bridge
 from live_action_aov.passes.matte.sam3 import SAM3MattePass
 
@@ -50,17 +51,36 @@ def test_small_path_refuses_a_non_nvidia_device(monkeypatch: pytest.MonkeyPatch)
         sam31_bridge.run_sam31_small(FRAMES, ["person"], [0], "py312", device="cpu")
 
 
-def test_the_pass_sends_the_forced_device(monkeypatch: pytest.MonkeyPatch) -> None:
+def _device_the_pass_sends(monkeypatch: pytest.MonkeyPatch, *, cuda: bool) -> list[str]:
+    """What the matte pass hands the small path with LAOV_DEVICE=cuda:1, on a
+    machine with or without an NVIDIA card (faked: the test runs anywhere)."""
+    import torch
+
     got: list[str] = []
 
     def fake_small(frames, concepts, seeds, python, **kw):  # type: ignore[no-untyped-def]
         got.append(kw["device"])
         return []
 
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: cuda)
+    monkeypatch.setattr(device, "_warned", set())
     monkeypatch.setattr(sam31_bridge, "run_sam31_small", fake_small)
     monkeypatch.setattr(sam31_bridge, "find_python", lambda p: "py312")
-    monkeypatch.setenv("LAOV_DEVICE", "cuda:1")
+    monkeypatch.setenv(device.ENV_VAR, "cuda:1")
     p = SAM3MattePass({"concepts": ["person"]})
     p._instances, p._priority = [], {}
     p._add_sam31_small(np.full((30, 40, 50, 3), 0.5, np.float32), ["person"], 15, 1)
-    assert got == ["cuda:1"]
+    return got
+
+
+def test_the_pass_sends_the_forced_device(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _device_the_pass_sends(monkeypatch, cuda=True) == ["cuda:1"]
+
+
+def test_a_forced_card_that_is_not_there_is_ignored_with_a_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Same rule as every pass: no such device = said in the log, then auto.
+    with caplog.at_level("WARNING"):
+        assert _device_the_pass_sends(monkeypatch, cuda=False) == [""]
+    assert "LAOV_DEVICE='cuda:1': no such device on this machine" in caplog.text
