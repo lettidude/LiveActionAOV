@@ -422,13 +422,15 @@ def _format_item_label(shot: ShotState) -> str:
     start, end = shot.frame_range
     n = end - start + 1
     marker = _STATUS_MARKER.get(shot.status, "")
+    front = ""
     if shot.status == "done" and shot.last_run_mark:
-        marker = f"⚠ done, {_RUN_MARK.get(shot.last_run_mark, shot.last_run_mark)}"
+        front = "⚠ "  # before the name: a long one pushes the rest out of view
+        marker = f"done, {_RUN_MARK.get(shot.last_run_mark, shot.last_run_mark)}"
     suffix = f"   {marker}" if marker else ""
     if shot.status in ("done", "failed", "cancelled") and shot.last_needs_human:
         # The run report's "needs a human" count: look before you comp.
         suffix += f"   ⚑ {len(shot.last_needs_human)}"
-    return f"{shot.name}   ({n} fr){suffix}"
+    return f"{front}{shot.name}   ({n} fr){suffix}"
 
 
 def _format_item_tooltip(shot: ShotState) -> str:

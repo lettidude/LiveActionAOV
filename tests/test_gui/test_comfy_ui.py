@@ -211,7 +211,8 @@ def test_run_mark_and_row() -> None:
     s.status = "done"
     assert _format_item_label(s).endswith("✓ done")
     s.last_run_mark, s.last_pass_issues = "fallback", [_FELL.line()]
-    assert _format_item_label(s).endswith("⚠ done, fallback used")
+    label = _format_item_label(s)
+    assert label.startswith(f"⚠ {s.name}") and label.endswith("done, fallback used")
     assert "LTX Alpha mattes: used vitmatte, not ltx - ComfyUI &lt;off&gt;" in (
         _format_item_tooltip(s)
     )

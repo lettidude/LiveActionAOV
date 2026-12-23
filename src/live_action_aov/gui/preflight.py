@@ -90,10 +90,7 @@ def ask_ltx(parent: QWidget | None, why: str, shots: list[str], can_start: bool)
     box = QMessageBox(parent)
     box.setIcon(QMessageBox.Icon.Warning)
     box.setWindowTitle("LTX Alpha mattes need ComfyUI")
-    box.setText(
-        f"These shots are set to LTX Alpha mattes: {', '.join(shots)}.\n\n{why}\n\n"
-        "Without it their mattes are made with ViTMatte."
-    )
+    box.setText(f"These shots are set to LTX Alpha mattes: {', '.join(shots)}.\n\n{why}")
     start = settings = None
     if can_start:
         start = box.addButton("Start ComfyUI", QMessageBox.ButtonRole.AcceptRole)
