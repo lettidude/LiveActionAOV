@@ -311,6 +311,16 @@ class UtilityPass(ABC):
 
     # --- Convenience ---
     @classmethod
+    def missing_setup(cls, params: dict[str, Any] | None = None) -> str:
+        """Why this pass cannot run on this machine ("" = it can): its own
+        environment or a library that is installed apart is not there. Asked
+        before a run and to mark the pass "not installed" in the GUI, so it
+        must be cheap (no model loading, no network). Model files are checked
+        elsewhere (`models.readiness`)."""
+        del params
+        return ""
+
+    @classmethod
     def declared_license(cls) -> License:
         """Return the license of the *class* (bypasses instance state).
 

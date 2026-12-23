@@ -302,17 +302,25 @@ class LocalExecutor(Executor):
             if node.name in failed_passes:
                 return set()  # failed in an earlier window: not retried
             missing = [a for a in cls.requires_artifacts if not arts.get(a)]
-            if missing and failed_passes:
+            culprits = list(failed_passes)
+            if job.keep_going:
+                # Any pass may fail here: blame only the ones it needed.
+                culprits = [
+                    n
+                    for n in failed_passes
+                    if set(resolved_by_name[n][1].provides_artifacts) & set(missing)
+                ]
+            if missing and culprits:
                 # Its input came from a pass that failed on this footage.
                 _log.warning(
                     "%s skipped: needs %s (%s failed)",
                     node.name,
                     ", ".join(missing),
-                    ", ".join(failed_passes),
+                    ", ".join(culprits),
                 )
                 failed_passes[node.name] = f"needs {', '.join(missing)}"
                 rr.pass_skipped(
-                    node.name, f"needs {', '.join(missing)} ({', '.join(failed_passes)} failed)"
+                    node.name, f"needs {', '.join(missing)} ({', '.join(culprits)} failed)"
                 )
                 return set()
             pass_params = dict(pc.params)
@@ -343,13 +351,23 @@ class LocalExecutor(Executor):
                     vram_gb=_vram_peak_gib(),
                     instance=instance,
                 )
-                if not cls.footage_dependent:
+                if not cls.footage_dependent and not job.keep_going:
                     raise
                 _log.error(
-                    "%s failed on this footage, the rest of the run is kept: %s", node.name, e
+                    "%s failed%s, the rest of the run is kept: %s",
+                    node.name,
+                    " on this footage" if cls.footage_dependent else "",
+                    e,
                 )
-                _log.debug("%s traceback", node.name, exc_info=True)
-                failed_passes[node.name] = str(e)
+                _log.log(
+                    logging.DEBUG if cls.footage_dependent else logging.ERROR,
+                    "%s traceback",
+                    node.name,
+                    exc_info=True,
+                )
+                failed_passes[node.name] = (
+                    str(e) if cls.footage_dependent else f"{type(e).__name__}: {e}"
+                )
                 return set()
             finally:
                 # Free this pass's GPU model before the next one loads. Peak
@@ -386,6 +404,20 @@ class LocalExecutor(Executor):
                     _log.debug("unload() failed for %s", node.name, exc_info=True)
                 del instance
                 _free_gpu_memory()
+
+        def probe_or_fail(node: PassNode) -> dict[str, Any]:
+            try:
+                return probe_node(node)
+            except CancelledError:
+                raise
+            except Exception as e:
+                if not job.keep_going:
+                    raise
+                _log.error("%s failed, the rest of the run is kept: %s", node.name, e)
+                _log.error("%s traceback", node.name, exc_info=True)
+                failed_passes[node.name] = f"{type(e).__name__}: {e}"
+                rr.pass_failed(node.name, failed_passes[node.name])
+                return {}
 
         def apply_posts(
             per_frame_channels: dict[int, dict[str, Any]],
@@ -738,7 +770,7 @@ class LocalExecutor(Executor):
                         run_node(node, shot.frame_range, clip_channels, artifacts, FlowCache(), {})
                         _spill_save(spill, node.name, clip_channels)
                         del clip_channels
-                    pinned = {n.name: probe_node(n) for n in win_nodes}
+                    pinned = {n.name: probe_or_fail(n) for n in win_nodes}
                     n_fade = max(0, int(shot.window_overlap) // 2)
                     tail: dict[int, dict[str, Any]] = {}
                     for wi, (run_a, run_b, core_a, core_b) in enumerate(spans):
@@ -785,6 +817,8 @@ class LocalExecutor(Executor):
                 finally:
                     shutil.rmtree(spill, ignore_errors=True)
 
+            if job.keep_going and ordered and len(failed_passes) == len(ordered):
+                raise RuntimeError("no pass worked. " + _failure_lines(failed_passes))
             shot.sidecars["utility"] = first_written or sidecar_dir
             try:
                 _write_display_cloud(shot, sidecar_dir, written_channels, per_pass, reader)
@@ -889,6 +923,10 @@ class LocalExecutor(Executor):
         for tag, path in (instance.emit_sidecars(shot) or {}).items():
             shot.sidecars[tag] = Path(path)
         return wrote
+
+
+def _failure_lines(failed: dict[str, str]) -> str:
+    return "; ".join(f"{n}: {why}" for n, why in failed.items())
 
 
 def _stability_qc(
@@ -1248,6 +1286,7 @@ def _write_comp_script(
         points_obj_rel=pts_rel,
         points_tex_rel=tex_rel,
         crypto_rel_pattern=crypto_rel,
+        plate_colorspace=shot.colorspace,
     )
 
 

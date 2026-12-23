@@ -7,6 +7,18 @@ uses [semantic versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Play / Pause in the viewer and in Preview output** (button or space bar). Loops over the shot, or
+  over the frames chosen in *This shot*; frames stay in memory at preview size. In Preview output,
+  depth and motion keep one display range while a layer plays, so flicker can be judged.
+- **ComfyUI status in the app.** A light in the status bar says whether the ComfyUI used for LTX Alpha
+  is ready. While LTX Alpha is the matte engine and ComfyUI is not ready, a banner offers *Start
+  ComfyUI* or *Use ViTMatte*, and **Run** asks first: start it, continue with ViTMatte, or cancel.
+  Choose once how to start it in *Models > ComfyUI for LTX Alpha* (*Start it with*). The app never
+  closes a ComfyUI.
+- **A notice at the end of a run** lists every pass that used another engine, failed or was skipped,
+  with the reason, and the shot list marks those shots.
+- **Passes that are not installed say so before Run.** The Passes tab and the Models window mark what is
+  missing on this machine, and Run offers to go on without those passes.
 - **Models window and `liveaov models`.** Every model file the passes use is now listed with its
   size, licence, whether it is in the default (commercial-safe) set, and whether it is on this
   machine (menu *Models > Models...*, or `liveaov models list`). *Verify* (`liveaov models verify`)
@@ -140,6 +152,12 @@ uses [semantic versioning](https://semver.org/).
   `BUSL-1.1`, was `MIT`. Nothing else changes: they still run for paid work without asking.
 
 ### Fixed
+- **One pass that fails no longer stops the others** when running from the app: the rest of the shot is
+  still made, and the notice at the end says what is missing. The command line still stops at the
+  first failure, as before.
+- **Undo point and Clear points refresh the matte preview** instead of leaving the old one on screen.
+- **The comp script's plate Read has the shot's colourspace** (detected, or the one you chose), so
+  display and log plates open right in Nuke.
 - **Gaussian splat: one frame could come out washed out** while the others were fine. Fixed; the
   report gains `holdout_psnr_min_db` and `polish_steps`, and the log warns about a weak frame. Areas
   the camera never saw behind the masked objects are still a guess: check `splat.A`.

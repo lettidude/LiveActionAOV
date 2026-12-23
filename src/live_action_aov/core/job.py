@@ -286,6 +286,11 @@ class Job(BaseModel):
     # `{"limits": {...}, "policy": {...}}` over `core.verdicts` defaults.
     report_thresholds: dict[str, Any] = Field(default_factory=dict)
 
+    # A pass that fails is reported and the others still run (their results
+    # are written); the run fails only when no pass worked. Off: the first
+    # failure stops the run, except for passes that depend on the footage.
+    keep_going: bool = False
+
     # Farm-shaped fields — LocalExecutor ignores in v1.
     priority: int = 50
     pool: str = "gpu"

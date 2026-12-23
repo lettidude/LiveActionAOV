@@ -101,6 +101,8 @@ class InspectorPanel(QWidget):
     # "Preview mask (this frame)" — MainWindow routes this to the viewport,
     # which owns the preview image + the single-frame SAM 3 engine.
     mask_preview_requested = Signal()
+    #: Undo point / Clear points: the previewed mask no longer matches.
+    mask_prompts_edited = Signal()
     #: Masks tab "Auto": preview by itself after every click or box.
     mask_auto_preview_toggled = Signal(bool)
     #: Masks tab "Go to" : scrub the viewer to an object's seed frame.
@@ -323,6 +325,9 @@ class InspectorPanel(QWidget):
         # Row widget per catalog entry: non-commercial rows hide while the
         # Models > "Show non-commercial models" setting is off.
         self._model_rows: dict[str, QWidget] = {}
+        # "not installed" / "not downloaded" next to a pass that cannot run
+        # here yet; filled by refresh_pass_setup().
+        self._setup_markers: dict[str, QLabel] = {}
         self._off_radios: dict[str, QRadioButton] = {}
         self._category_groups: dict[str, QButtonGroup] = {}
         # Collapsible section containers so users can hide categories
@@ -425,6 +430,10 @@ class InspectorPanel(QWidget):
                 license_marker.setStyleSheet(
                     f"color: {colour}; font-size: 10pt; padding-right: 2px;"
                 )
+                setup_marker = QLabel("")
+                setup_marker.setVisible(False)
+                self._setup_markers[entry.key] = setup_marker
+                row_layout.addWidget(setup_marker)
                 row_layout.addWidget(license_marker)
                 section_layout.addWidget(row)
 
@@ -440,6 +449,7 @@ class InspectorPanel(QWidget):
             )
 
         self.apply_noncommercial_visibility()
+        self.refresh_pass_setup()
 
         # SAM 3 concepts — free-text list of what SAM 3 should detect.
         # Drives BOTH the Matte and Cryptomatte passes (they share the
@@ -1604,6 +1614,24 @@ class InspectorPanel(QWidget):
             entry = find_entry(key)
             row.setVisible(entry is None or entry.commercial or show or key in enabled)
 
+    def refresh_pass_setup(self) -> None:
+        """Mark the passes this machine cannot run (yet). Read again after the
+        Models window and before every Run."""
+        from live_action_aov.gui.pass_catalog import find_entry
+        from live_action_aov.models.readiness import pass_readiness
+
+        for key, marker in self._setup_markers.items():
+            entry = find_entry(key)
+            found = [pass_readiness(p) for p in entry.expansion] if entry is not None else []
+            bad = [r for r in found if r.state == "missing"]
+            late = [r for r in found if r.state == "download"]
+            marker.setText("not installed" if bad else "not downloaded" if late else "")
+            marker.setToolTip("\n".join(r.reason for r in bad + late))
+            marker.setStyleSheet(
+                f"color: {'#e0a040' if bad else '#8f9196'}; font-size: 8pt; padding-right: 4px;"
+            )
+            marker.setVisible(bool(bad or late))
+
     def refresh_engine_note(self) -> None:
         self._update_preview_refiner_note()
 
@@ -1646,6 +1674,7 @@ class InspectorPanel(QWidget):
             return
         self._refresh_mask_list()
         self._registry.notify_updated(self._current)
+        self.mask_prompts_edited.emit()
 
     def _on_mask_clear_points(self) -> None:
         inst = self._active_mask_instance()
@@ -1655,6 +1684,7 @@ class InspectorPanel(QWidget):
         inst.box = None
         self._refresh_mask_list()
         self._registry.notify_updated(self._current)
+        self.mask_prompts_edited.emit()
 
     def _on_mask_selected(self, row: int) -> None:
         if self._building:

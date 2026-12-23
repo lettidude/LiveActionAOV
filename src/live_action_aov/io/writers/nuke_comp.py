@@ -142,6 +142,35 @@ def nuke_channel(channel: str) -> str:
     return f"{layer}.{chan}"
 
 
+#: Our colourspace names -> the names in Nuke's own (nuke-default) config.
+#: Nuke's Read only undoes the curve: a camera log plate comes out linear in
+#: the camera's own gamut, exactly as when an artist picks it by hand.
+_NUKE_COLORSPACE = {
+    "linear": "linear",
+    "lin_rec709": "linear",
+    "acescg": "linear",
+    "aces2065_1": "linear",
+    "srgb_display": "sRGB",
+    "rec709_display": "rec709",
+    "arri_logc3": "AlexaV3LogC",
+    "arri_logc4": "ARRILogC4",
+    "sony_slog3": "SLog3",
+    "sony_slog3_cine": "SLog3",
+    "sony_slog3_venice": "SLog3",
+    "sony_slog3_venice_cine": "SLog3",
+}
+
+
+def plate_read_colorspace(colorspace: str | None, plate_pattern: str) -> str | None:
+    """The `colorspace` a Nuke Read of the plate needs, or None to leave the
+    knob alone: a linear EXR is what Nuke assumes anyway, and a name we do not
+    know is better left to the artist than turned into a Read error."""
+    name = _NUKE_COLORSPACE.get(str(colorspace or "").strip().lower())
+    if name == "linear" and plate_pattern.lower().endswith(".exr"):
+        return None
+    return name
+
+
 @dataclass
 class CompRead:
     """One utility Read: a path relative to the script and its channels."""
@@ -248,12 +277,14 @@ def render_comp_script(
     points_obj_rel: str | None = None,
     points_tex_rel: str | None = None,
     crypto_rel_pattern: str | None = None,
+    plate_colorspace: str | None = None,
 ) -> str:
     first, last = int(frame_range[0]), int(frame_range[1])
     w, h = int(resolution[0]), int(resolution[1])
     fmt = f"{w} {h} 0 0 {w} {h} {pixel_aspect:g} LiveActionAOV_{_node_name(shot_name)}"
     here = "[file dirname [value root.name]]"
     all_channels = [c for r in reads for c in r.channels]
+    plate_cs = plate_read_colorspace(plate_colorspace, plate_pattern)
     s = _Script()
     s.lines += [
         "#! nuke",
@@ -264,6 +295,9 @@ def render_comp_script(
         f" first_frame {first}",
         f" last_frame {last}",
         f' format "{fmt}"',
+        # The plate's colourspace name belongs to Nuke's own config: under
+        # another one (a studio's OCIO default) the Read would not find it.
+        *([" colorManagement Nuke", " OCIO_config nuke-default"] if plate_cs else []),
         "}",
         *_add_layers(all_channels),
     ]
@@ -282,6 +316,7 @@ def render_comp_script(
         [
             f'file "{_q(plate_pattern)}"',
             *read_knobs,
+            *([f"colorspace {plate_cs}"] if plate_cs else []),
             "name Plate",
             "label PLATE",
             "xpos 0",
@@ -539,4 +574,11 @@ def write_comp_script(path: Path, **kwargs: object) -> Path:
     return path
 
 
-__all__ = ["CompRead", "nuke_channel", "pass_group", "render_comp_script", "write_comp_script"]
+__all__ = [
+    "CompRead",
+    "nuke_channel",
+    "pass_group",
+    "plate_read_colorspace",
+    "render_comp_script",
+    "write_comp_script",
+]
