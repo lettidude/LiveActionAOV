@@ -470,6 +470,32 @@ def run_shot(
             "Needs a motion pass (`flow`) in --passes. Off by default.",
         ),
     ] = None,
+    desqueeze: Annotated[
+        bool | None,
+        typer.Option(
+            "--desqueeze/--no-desqueeze",
+            help="Anamorphic plates (pixel aspect from the EXR header): run the passes "
+            "on square pixels and write them back at the plate's squeeze (default on; "
+            "--no-desqueeze keeps the plate's pixels). No effect on square pixels; skipped "
+            "when a camera solve or a splat is in the run.",
+        ),
+    ] = None,
+    tracker_proxy: Annotated[
+        bool,
+        typer.Option(
+            "--tracker-proxy",
+            help="Also write a quarter-size EXR per frame for trackers (`passes/tracker/`): "
+            "flow, its forward-backward error, Z and the mattes. Vectors in plate pixels.",
+        ),
+    ] = False,
+    flow_fb_error: Annotated[
+        bool,
+        typer.Option(
+            "--flow-fb-error",
+            help="The flow pass also writes its forward-backward error "
+            "(`motion_fb.x/y`, `back_fb.x/y`, plate pixels; 0 = reliable).",
+        ),
+    ] = False,
     stability_qc: Annotated[
         bool,
         typer.Option(
@@ -604,6 +630,8 @@ def run_shot(
             ),
             naming=naming or "",
             crop=crop_box,
+            tracker_proxy=tracker_proxy,
+            desqueeze=_default_desqueeze() if desqueeze is None else desqueeze,
         )
     except ValueError as e:
         console.print(f"[red]{e}[/red]")
@@ -626,16 +654,13 @@ def run_shot(
         else:
             console.print("[yellow]--crowd ignored:[/yellow] no sam3_matte pass in this run.")
 
-    def _pass_config(n: str) -> PassConfig:
-        if n == "moge3":
-            return PassConfig(name=n, params=moge3)
-        if n in _FLOW_PASSES and fb_mode != "absolute":
-            return PassConfig(name=n, params={"fb_mode": fb_mode})
+    def _run_pass_config(n: str) -> PassConfig:
+        pc = _pass_config(n, moge3, flow_fb_error, fb_mode)
         if n == "sam3_matte" and crowd_params:
-            return PassConfig(name=n, params=dict(crowd_params))
-        return PassConfig(name=n)
+            pc.params = {**pc.params, **crowd_params}
+        return pc
 
-    job = Job(shot=shot, passes=[_pass_config(n) for n in pass_names])
+    job = Job(shot=shot, passes=[_run_pass_config(n) for n in pass_names])
     if stabilise:
         try:
             stab = _parse_stabilise(
@@ -1011,6 +1036,28 @@ def _moge3_outputs(
         "emit_depth": "depth" in raw_names and depth_backend == "moge3",
         "emit_normals": "normals" in raw_names and normals_backend == "moge3",
     }
+
+
+def _default_desqueeze() -> bool:
+    """`Shot.desqueeze` default (one source of truth for the CLI and the GUI)."""
+    return bool(Shot.model_fields["desqueeze"].default)
+
+
+def _pass_config(
+    name: str, moge3: dict[str, Any], flow_fb_error: bool, fb_mode: str = "absolute"
+) -> PassConfig:
+    """The run-shot PassConfig of one pass: MoGe-3's outputs; the flow's
+    confidence test and its FB error channels."""
+    if name == "moge3":
+        return PassConfig(name=name, params=moge3)
+    if name in _FLOW_PASSES:
+        params: dict[str, Any] = {}
+        if fb_mode != "absolute":
+            params["fb_mode"] = fb_mode
+        if flow_fb_error:
+            params["fb_residual"] = True
+        return PassConfig(name=name, params=params)
+    return PassConfig(name=name)
 
 
 def _sniff_sequence(folder: Path) -> tuple[str, tuple[int, int], tuple[int, int], float]:
