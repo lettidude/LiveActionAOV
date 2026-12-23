@@ -28,7 +28,7 @@ from live_action_aov.io.readers.base import ImageSequenceReader
 
 
 class OIIOExrReader(ImageSequenceReader):
-    extensions = (".exr",)
+    extensions: tuple[str, ...] = (".exr",)
 
     def __init__(self, folder: Path, sequence_pattern: str) -> None:
         super().__init__(folder, sequence_pattern)
@@ -44,7 +44,7 @@ class OIIOExrReader(ImageSequenceReader):
         regex = _pattern_to_regex(self.sequence_pattern)
         frames: dict[int, Path] = {}
         for entry in sorted(self.folder.iterdir()):
-            if not entry.is_file() or entry.suffix.lower() != ".exr":
+            if not entry.is_file() or entry.suffix.lower() not in self.extensions:
                 continue
             m = regex.match(entry.name)
             if not m:
