@@ -10,6 +10,7 @@ from live_action_aov.io.writers.nuke_comp import (
     CompRead,
     nuke_channel,
     pass_group,
+    plate_read_colorspace,
     render_comp_script,
 )
 
@@ -99,3 +100,41 @@ def test_no_example_without_splat(tmp_path: Path) -> None:
     )
     assert "Keymix" not in s
     assert "matte/sh.matte.####.exr" in s
+
+
+@pytest.mark.parametrize(
+    ("ours", "pattern", "nuke"),
+    [
+        # Names checked against the Read node of Nuke 16.
+        ("rec709_display", "p.####.exr", "rec709"),
+        ("srgb_display", "p.####.exr", "sRGB"),
+        ("arri_logc3", "p.####.exr", "AlexaV3LogC"),
+        ("arri_logc4", "p.####.exr", "ARRILogC4"),
+        ("sony_slog3_venice_cine", "p.####.exr", "SLog3"),
+        # A linear EXR is Nuke's default; a linear PNG / TIFF is not.
+        ("lin_rec709", "p.####.exr", None),
+        ("acescg", "p.####.EXR", None),
+        ("lin_rec709", "p.####.png", "linear"),
+        ("rec709_display", "p.####.png", "rec709"),
+        # Nothing we can name: the knob stays Nuke's default.
+        ("auto", "p.####.exr", None),
+        ("Studio - Show Look", "p.####.exr", None),
+        (None, "p.####.exr", None),
+    ],
+)
+def test_plate_read_colorspace(ours: str | None, pattern: str, nuke: str | None) -> None:
+    assert plate_read_colorspace(ours, pattern) == nuke
+
+
+def test_plate_read_carries_the_shot_colorspace(tmp_path: Path) -> None:
+    s = _script(tmp_path, plate_colorspace="rec709_display")
+    plate = s[s.index('file "A:/plates') : s.index("name Plate")]
+    assert "colorspace rec709" in plate
+    assert s.count("colorspace rec709") == 1  # the data Reads stay raw
+    root = s[: s.index("}")]
+    assert "colorManagement Nuke" in root and "OCIO_config nuke-default" in root
+
+
+def test_linear_plate_script_is_unchanged(tmp_path: Path) -> None:
+    assert _script(tmp_path, plate_colorspace="lin_rec709") == _script(tmp_path)
+    assert "colorManagement" not in _script(tmp_path)

@@ -1248,6 +1248,7 @@ def _write_comp_script(
         points_obj_rel=pts_rel,
         points_tex_rel=tex_rel,
         crypto_rel_pattern=crypto_rel,
+        plate_colorspace=shot.colorspace,
     )
 
 
