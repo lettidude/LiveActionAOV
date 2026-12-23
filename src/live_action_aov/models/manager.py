@@ -362,10 +362,29 @@ def _other_revision(spec: ModelSpec, dirs: CacheDirs) -> str:
     return rev if rev and rev != spec.revision else ""
 
 
+def _external_status(spec: ModelSpec) -> ModelStatus:
+    """A model that lives in its own environment: missing / installed when its
+    pass can tell, "external" when only a server could (ComfyUI)."""
+    from live_action_aov.core.pass_base import UtilityPass
+    from live_action_aov.core.registry import get_registry
+
+    where = str(spec.source.get("where", ""))
+    for name in spec.passes:
+        try:
+            cls = get_registry().get_pass(name)
+            if cls.missing_setup.__func__ is UtilityPass.missing_setup.__func__:  # type: ignore[attr-defined]
+                continue
+            why = cls.missing_setup()
+        except Exception:
+            continue
+        return ModelStatus(spec, "missing" if why else "installed", detail=why or where)
+    return ModelStatus(spec, "external", detail=where)
+
+
 def model_status(spec: ModelSpec, dirs: CacheDirs, deep: bool = False) -> ModelStatus:
     """`deep=False`: presence + size (fast). `deep=True`: sha256 of every file."""
     if spec.kind == "external":
-        return ModelStatus(spec, "external", detail=str(spec.source.get("where", "")))
+        return _external_status(spec)
     if not spec.pinned or not spec.files:
         return ModelStatus(spec, "not pinned", detail=spec.note)
     files = [_file_status(spec, f, dirs, deep) for f in spec.files]

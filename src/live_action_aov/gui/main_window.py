@@ -54,7 +54,9 @@ from live_action_aov.gui.shot_state import ShotRegistry, ShotState
 from live_action_aov.gui.submit_worker import (
     SubmitResult,
     SubmitWorker,
+    _build_pass_configs,
     outside_range_message,
+    passes_without,
 )
 from live_action_aov.gui.viewport import ViewportPanel
 
@@ -132,6 +134,9 @@ class MainWindow(QMainWindow):
         # _start_next_in_queue() honours this and short-circuits the
         # remaining batch instead of starting the next shot.
         self._batch_cancelled: bool = False
+        # Plugins this batch leaves out: not installed here, and the artist
+        # chose to run without them.
+        self._skip_passes: frozenset[str] = frozenset()
 
         self._progress = QProgressBar()
         self._progress.setRange(0, 1000)
@@ -374,6 +379,7 @@ class MainWindow(QMainWindow):
             lambda _on: self._inspector.apply_noncommercial_visibility()
         )
         dlg.exec()
+        self._inspector.refresh_pass_setup()
 
     def _on_offline_mode_toggled(self, checked: bool) -> None:
         """Forbid the cache-miss network fallback (TPN posture). Loads are
@@ -389,6 +395,7 @@ class MainWindow(QMainWindow):
             os.environ.pop("HF_HUB_OFFLINE", None)
             os.environ.pop("TRANSFORMERS_OFFLINE", None)
             self.statusBar().showMessage("Offline mode off", 5000)
+        self._inspector.refresh_pass_setup()
 
     def _on_prefetch_models(self) -> None:
         """Warm the model cache in a background CPU-only process."""
@@ -596,6 +603,12 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, "Object outside the frames to process", outside)
                 return
 
+        # Passes this machine cannot run: say so now, not in the middle.
+        checked = self._check_pass_setup(queue)
+        if checked is None:
+            return
+        queue, skip = checked
+
         # Non-commercial consent — one dialog for the whole batch,
         # listing every NC model the user has enabled across all
         # queued shots. We can't enforce the license; we confirm the
@@ -610,6 +623,11 @@ class MainWindow(QMainWindow):
             shot.status = "queued"
             shot.last_error = ""
             self._registry.notify_updated(shot)
+        self._skip_passes = skip
+        if skip:
+            self._log_panel.append_lifecycle(
+                "Not installed, left out of this batch: " + ", ".join(sorted(skip))
+            )
         self._queue = queue
         self._batch_seen = {id(s) for s in queue}
         self._batch_cancelled = False
@@ -662,7 +680,28 @@ class MainWindow(QMainWindow):
             f"===== Submit start: {shot.name} "
             f"({len(shot.enabled_models)} model{'s' if len(shot.enabled_models) != 1 else ''}) ====="
         )
-        self._submit_worker.submit(shot)
+        self._submit_worker.submit(shot, skip=self._skip_passes)
+
+    def _check_pass_setup(
+        self, queue: list[ShotState]
+    ) -> tuple[list[ShotState], frozenset[str]] | None:
+        """(the shots to run, the plugins to leave out), or None: do not run."""
+        from live_action_aov.gui.preflight import ask_setup, check_setup
+
+        while True:
+            self._inspector.refresh_pass_setup()
+            configs = [(s, _build_pass_configs(s)) for s in queue]
+            issues = check_setup([(s.name, pcs) for s, pcs in configs])
+            skip = frozenset(i.plugin for i in issues if i.readiness.state == "missing")
+            if not issues:
+                return queue, skip
+            left = [s for s, pcs in configs if passes_without(pcs, skip)]
+            answer = ask_setup(self, issues, bool(left))
+            if answer == "run":
+                return left, skip
+            if answer != "models":
+                return None
+            self._on_models_window()
 
     def _pick_up_late_shots(self) -> list[ShotState]:
         """Shots ticked while the batch ran, validated like a Submit click
