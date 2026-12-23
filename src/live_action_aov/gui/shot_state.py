@@ -240,6 +240,10 @@ class ShotState:
     # summary and its "needs a human" reasons.
     last_report_summary: str = ""
     last_needs_human: list[str] = field(default_factory=list)
+    # Passes of the last run that did not run as asked: "" | "fallback" |
+    # "failed" for the mark on the row, one line each for the tooltip.
+    last_run_mark: str = ""
+    last_pass_issues: list[str] = field(default_factory=list)
 
     def resolve_output_dir(self) -> Path | None:
         """The shot's folder (its versions live inside it): next to the

@@ -353,8 +353,15 @@ _STATUS_COLOURS: dict[str, QColor] = {
 }
 
 
+#: A finished run that is not what was asked for (ShotState.last_run_mark).
+_RUN_MARK = {"fallback": "fallback used", "failed": "pass failed"}
+_RUN_MARK_COLOUR = QColor("#e0a040")
+
+
 def _apply_status_colour(item: QListWidgetItem, shot: ShotState) -> None:
     colour = _STATUS_COLOURS.get(shot.status)
+    if shot.status == "done" and shot.last_run_mark:
+        colour = _RUN_MARK_COLOUR
     brush = QBrush(colour) if colour is not None else QBrush()
     item.setForeground(brush)
 
@@ -415,6 +422,8 @@ def _format_item_label(shot: ShotState) -> str:
     start, end = shot.frame_range
     n = end - start + 1
     marker = _STATUS_MARKER.get(shot.status, "")
+    if shot.status == "done" and shot.last_run_mark:
+        marker = f"⚠ done, {_RUN_MARK.get(shot.last_run_mark, shot.last_run_mark)}"
     suffix = f"   {marker}" if marker else ""
     if shot.status in ("done", "failed", "cancelled") and shot.last_needs_human:
         # The run report's "needs a human" count: look before you comp.
@@ -435,6 +444,7 @@ def _format_item_tooltip(shot: ShotState) -> str:
     ]
     if shot.detected is not None:
         lines.append(f"Colorspace: {shot.colorspace_label()}")
+    lines.extend(f"⚠ {html.escape(i)}" for i in shot.last_pass_issues)
     if shot.last_report_summary:
         lines.append(f"Last run: {html.escape(shot.last_report_summary)}")
         lines.extend(f"⚑ {html.escape(r)}" for r in shot.last_needs_human)

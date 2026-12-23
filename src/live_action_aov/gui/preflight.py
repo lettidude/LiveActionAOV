@@ -4,15 +4,17 @@
 # License: BUSL-1.1 (see LICENSE)
 
 """What the GUI asks before a batch starts: passes that are not installed on
-this machine. Said before Run, not by a crash in the middle of it."""
+this machine, LTX mattes without a ComfyUI. Said before Run, not by a crash
+in the middle of it or a line in the log."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from PySide6.QtWidgets import QMessageBox, QWidget
+from PySide6.QtWidgets import QMessageBox, QProgressDialog, QWidget
 
 from live_action_aov.core.job import PassConfig
+from live_action_aov.gui.comfy_status import STARTING, ComfyMonitor
 from live_action_aov.gui.pass_catalog import pass_label
 from live_action_aov.models.readiness import Readiness, pass_readiness
 
@@ -82,4 +84,53 @@ def ask_setup(parent: QWidget | None, issues: list[SetupIssue], something_left: 
     return "models" if clicked is models else "cancel"
 
 
-__all__ = ["SetupIssue", "ask_setup", "check_setup"]
+def ask_ltx(parent: QWidget | None, why: str, shots: list[str], can_start: bool) -> str:
+    """LTX is chosen and ComfyUI is not ready: "start", "continue" (with
+    ViTMatte), "settings" or "cancel"."""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Warning)
+    box.setWindowTitle("LTX Alpha mattes need ComfyUI")
+    box.setText(
+        f"These shots are set to LTX Alpha mattes: {', '.join(shots)}.\n\n{why}\n\n"
+        "Without it their mattes are made with ViTMatte."
+    )
+    start = settings = None
+    if can_start:
+        start = box.addButton("Start ComfyUI", QMessageBox.ButtonRole.AcceptRole)
+    else:
+        settings = box.addButton("ComfyUI settings…", QMessageBox.ButtonRole.ActionRole)
+    go = box.addButton("Continue with ViTMatte", QMessageBox.ButtonRole.AcceptRole)
+    box.addButton(QMessageBox.StandardButton.Cancel)
+    box.setDefaultButton(start or go)
+    box.exec()
+    clicked = box.clickedButton()
+    if start is not None and clicked is start:
+        return "start"
+    if settings is not None and clicked is settings:
+        return "settings"
+    return "continue" if clicked is go else "cancel"
+
+
+def wait_for_comfy(parent: QWidget | None, monitor: ComfyMonitor) -> None:
+    """Until ComfyUI answers, gives up, or the artist stops waiting."""
+    dlg = QProgressDialog("Waiting for ComfyUI to start…", "Stop waiting", 0, 0, parent)
+    dlg.setWindowTitle("ComfyUI")
+    dlg.setMinimumDuration(0)
+    dlg.setAutoClose(False)
+    dlg.setAutoReset(False)
+
+    def changed() -> None:
+        if monitor.state != STARTING:
+            dlg.done(0)
+
+    monitor.changed.connect(changed)
+    try:
+        monitor.poll()
+        if monitor.state == STARTING:
+            dlg.exec()
+    finally:
+        monitor.changed.disconnect(changed)
+        dlg.deleteLater()
+
+
+__all__ = ["SetupIssue", "ask_ltx", "ask_setup", "check_setup", "wait_for_comfy"]

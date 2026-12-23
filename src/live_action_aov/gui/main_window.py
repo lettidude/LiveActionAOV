@@ -22,27 +22,34 @@ from pathlib import Path
 from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
+    QApplication,
     QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QProgressBar,
     QPushButton,
     QSizePolicy,
     QSplitter,
     QStatusBar,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from live_action_aov.core.output_layout import latest_version_dir
 from live_action_aov.core.work_dir import set_work_root, work_root
+from live_action_aov.gui import comfy_dialog, comfy_status
+from live_action_aov.gui.comfy_status import ComfyMonitor, ltx_is_the_choice, wants_ltx
 from live_action_aov.gui.cuda_check import CudaState, cuda_state
 from live_action_aov.gui.inspector import InspectorPanel
 from live_action_aov.gui.log_panel import LogPanel
 from live_action_aov.gui.pass_catalog import has_noncommercial
+from live_action_aov.gui.preflight import ask_ltx, ask_setup, check_setup, wait_for_comfy
+from live_action_aov.gui.run_summary import RunSummaryDialog, ShotOutcome
 from live_action_aov.gui.session_io import (
     SESSION_SUFFIX,
     autosave_path,
@@ -52,6 +59,7 @@ from live_action_aov.gui.session_io import (
 from live_action_aov.gui.shot_list import ShotListPanel
 from live_action_aov.gui.shot_state import ShotRegistry, ShotState
 from live_action_aov.gui.submit_worker import (
+    PassIssue,
     SubmitResult,
     SubmitWorker,
     _build_pass_configs,
@@ -137,6 +145,12 @@ class MainWindow(QMainWindow):
         # Plugins this batch leaves out: not installed here, and the artist
         # chose to run without them.
         self._skip_passes: frozenset[str] = frozenset()
+        # What each shot of the batch has to say at the end (run_summary).
+        self._outcomes: list[ShotOutcome] = []
+        # "Use ViTMatte" was pressed: new shots of this session get it too.
+        self._prefer_vitmatte = False
+        self._adopting = False
+        self._comfy_dismissed = False
 
         self._progress = QProgressBar()
         self._progress.setRange(0, 1000)
@@ -212,6 +226,8 @@ class MainWindow(QMainWindow):
         banner = _build_cuda_banner(self._cuda, self)
         if banner is not None:
             central_layout.addWidget(banner)
+        self._comfy_banner = self._build_comfy_banner()
+        central_layout.addWidget(self._comfy_banner)
         central_layout.addWidget(splitter, stretch=1)
         central_layout.addLayout(bottom_row)
         central_layout.addWidget(self._log_panel)
@@ -223,6 +239,16 @@ class MainWindow(QMainWindow):
         status = QStatusBar()
         status.showMessage("Drop a plate folder on the left, or File → Add shot.")
         self.setStatusBar(status)
+        self._comfy_light = self._build_comfy_light()
+        status.addPermanentWidget(self._comfy_light)
+        self._comfy = ComfyMonitor(self)
+        self._comfy.changed.connect(self._on_comfy_changed)
+        for sig in (self._registry.shot_removed, self._registry.shot_updated):
+            sig.connect(lambda *_: self._refresh_comfy())
+        self._registry.shot_added.connect(self._on_shot_added)
+        self._refresh_comfy()
+        # Asked once the window is up: the light starts grey, nothing waits.
+        QTimer.singleShot(0, self._comfy.begin)
 
         # Async executor driver — re-used across submits (one-shot runner
         # per job; owns a QRunnable submitted to the global thread pool).
@@ -370,6 +396,164 @@ class MainWindow(QMainWindow):
 
         ComfyDialog(self).exec()
         self._inspector.refresh_engine_note()
+        self._comfy.poll()
+
+    # --- ComfyUI: the light, the banner, the question before Run ---------
+
+    def _build_comfy_light(self) -> QToolButton:
+        light = QToolButton()
+        light.setAutoRaise(True)
+        light.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(light)
+        self._comfy_start_action = menu.addAction("Start ComfyUI")
+        self._comfy_start_action.triggered.connect(lambda: self._start_comfy())
+        menu.addAction("Check now").triggered.connect(lambda: self._comfy.poll())
+        menu.addAction("Settings…").triggered.connect(self._on_comfy_settings)
+        light.setMenu(menu)
+        return light
+
+    def _build_comfy_banner(self) -> QFrame:
+        """A strip under the menu, shown while LTX is the matte engine and
+        ComfyUI is not ready. It blocks nothing."""
+        banner = QFrame(self)
+        banner.setObjectName("comfyBanner")
+        banner.setStyleSheet(
+            "QFrame#comfyBanner { background: #3a2a15; border-bottom: 1px solid #6a4820; }"
+        )
+        banner.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        row = QHBoxLayout(banner)
+        row.setContentsMargins(12, 6, 12, 6)
+        self._comfy_text = QLabel("")
+        self._comfy_text.setStyleSheet("color: #ffdca0;")
+        self._comfy_text.setWordWrap(True)
+        row.addWidget(self._comfy_text, stretch=1)
+        self._comfy_start_btn = QPushButton("Start ComfyUI")
+        self._comfy_start_btn.clicked.connect(lambda: self._start_comfy())
+        self._comfy_settings_btn = QPushButton("ComfyUI settings…")
+        self._comfy_settings_btn.clicked.connect(self._on_comfy_settings)
+        vit = QPushButton("Use ViTMatte")
+        vit.setToolTip("Matte these shots without ComfyUI (Passes tab, default engine).")
+        vit.clicked.connect(self._use_vitmatte)
+        hide = QPushButton("Hide")
+        hide.clicked.connect(self._dismiss_comfy_banner)
+        for b in (self._comfy_start_btn, self._comfy_settings_btn, vit, hide):
+            row.addWidget(b)
+        banner.setVisible(False)
+        return banner
+
+    def _dismiss_comfy_banner(self) -> None:
+        self._comfy_dismissed = True
+        self._refresh_comfy()
+
+    def _on_comfy_changed(self) -> None:
+        if self._comfy.ready:
+            self._comfy_dismissed = False  # say it again if it goes away
+        self._refresh_comfy()
+        self._inspector.refresh_engine_note()
+
+    def _refresh_comfy(self) -> None:
+        """Light + banner from the monitor's state and the shots' engines."""
+        state = self._comfy.state
+        chosen = ltx_is_the_choice(
+            self._registry.shots(), "vitmatte" if self._prefer_vitmatte else "ltx_whole"
+        )
+        text, colour = {
+            comfy_status.READY: ("ComfyUI ready", "#5ec864"),
+            comfy_status.STARTING: ("ComfyUI starting…", "#e0a040"),
+            comfy_status.INCOMPLETE: ("ComfyUI: LTX files missing", "#e0a040"),
+            comfy_status.DOWN: ("ComfyUI off", "#e65c5c"),
+        }.get(state, ("ComfyUI…", "#8f9196"))
+        if state == comfy_status.DOWN and not chosen:
+            colour = "#8f9196"  # off, and nothing asks for it
+        self._comfy_light.setText(f"● {text}")
+        self._comfy_light.setStyleSheet(f"QToolButton {{ color: {colour}; border: none; }}")
+        self._comfy_light.setToolTip(self._comfy.message)
+        off = state == comfy_status.DOWN
+        here = comfy_status.is_this_machine(comfy_dialog.comfy_url())
+        self._comfy_start_action.setEnabled(off and here)
+        self._comfy_start_btn.setVisible(off and here)
+        self._comfy_settings_btn.setVisible(not (off and here))
+        if state == comfy_status.INCOMPLETE:
+            self._comfy_text.setText(
+                f"LTX Alpha mattes are not ready: {self._comfy.message}. "
+                "Until then the mattes use ViTMatte."
+            )
+        else:
+            self._comfy_text.setText(
+                "ComfyUI is not running. LTX Alpha, the default matte engine, needs it: "
+                "until then the mattes use ViTMatte."
+            )
+        self._comfy_banner.setVisible(
+            chosen
+            and not self._comfy_dismissed
+            and state in (comfy_status.DOWN, comfy_status.INCOMPLETE)
+        )
+
+    def _start_comfy(self) -> bool:
+        """Start the artist's own ComfyUI; ask for its launcher the first time."""
+        why = self._comfy.start()
+        if (
+            why
+            and comfy_status.is_this_machine(comfy_dialog.comfy_url())
+            and comfy_dialog.start_file() is None
+        ):
+            QMessageBox.information(
+                self,
+                "Start ComfyUI",
+                "Choose once the file you start ComfyUI with (Start it with). "
+                "After that this button does it.",
+            )
+            self._on_comfy_settings()
+            if comfy_dialog.start_file() is None:
+                return False
+            why = self._comfy.start()
+        if why:
+            QMessageBox.warning(self, "ComfyUI not started", why)
+            return False
+        return True
+
+    def _use_vitmatte(self) -> None:
+        """Every shot that would go to ComfyUI uses ViTMatte instead, and so
+        do the shots added later in this session."""
+        self._prefer_vitmatte = True
+        for shot in self._registry.shots():
+            if _swap_ltx_for_vitmatte(shot):
+                self._registry.notify_updated(shot)
+        self._refresh_comfy()
+        self.statusBar().showMessage("Matte engine: ViTMatte (Passes tab to change it).", 8_000)
+
+    def _on_shot_added(self, shot: ShotState) -> None:
+        if self._prefer_vitmatte and not self._adopting and _swap_ltx_for_vitmatte(shot):
+            self._registry.notify_updated(shot)
+        self._refresh_comfy()
+
+    def _check_ltx(self, queue: list[ShotState]) -> bool:
+        """Before Run: LTX is chosen and ComfyUI is not ready -> ask. False =
+        do not run. Continuing keeps the shots as they are: the LTX pass falls
+        back to ViTMatte by itself and the run report says so."""
+        names = [s.name for s in queue if wants_ltx(s)]
+        while names:
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                if self._comfy.check_now():
+                    return True
+            finally:
+                QApplication.restoreOverrideCursor()
+            can_start = self._comfy.state in (
+                comfy_status.DOWN,
+                comfy_status.STARTING,
+            ) and comfy_status.is_this_machine(comfy_dialog.comfy_url())
+            answer = ask_ltx(self, self._comfy.message, names, can_start)
+            if answer == "continue":
+                return True
+            if answer == "settings":
+                self._on_comfy_settings()
+            elif answer == "start":
+                if self._comfy.state == comfy_status.STARTING or self._start_comfy():
+                    wait_for_comfy(self, self._comfy)
+            else:
+                return False
+        return True
 
     def _on_models_window(self) -> None:
         from live_action_aov.gui.models_dialog import ModelsDialog
@@ -485,8 +669,12 @@ class MainWindow(QMainWindow):
         self._adopt_loaded_shots(shots, warnings, source=path_str)
 
     def _adopt_loaded_shots(self, shots: list[ShotState], warnings: list[str], source: str) -> None:
-        for shot in shots:
-            self._registry.add(shot)
+        self._adopting = True  # a saved session keeps the engines it was saved with
+        try:
+            for shot in shots:
+                self._registry.add(shot)
+        finally:
+            self._adopting = False
         msg = f"Session loaded — {len(shots)} shot(s) from {source}"
         self.statusBar().showMessage(msg, 5000)
         if warnings:
@@ -608,6 +796,8 @@ class MainWindow(QMainWindow):
         if checked is None:
             return
         queue, skip = checked
+        if not self._check_ltx([s for s in queue if "sam3_matte" not in skip]):
+            return
 
         # Non-commercial consent — one dialog for the whole batch,
         # listing every NC model the user has enabled across all
@@ -629,6 +819,7 @@ class MainWindow(QMainWindow):
                 "Not installed, left out of this batch: " + ", ".join(sorted(skip))
             )
         self._queue = queue
+        self._outcomes = []
         self._batch_seen = {id(s) for s in queue}
         self._batch_cancelled = False
         self._submit_btn.setEnabled(False)
@@ -664,6 +855,7 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage("Batch complete.", 8_000)
                 self._log_panel.append_lifecycle("===== Batch complete =====")
             self._refresh_submit_button(None)
+            self._show_run_summary()
             return
         shot = self._queue[0]
         shot.status = "running"
@@ -686,8 +878,6 @@ class MainWindow(QMainWindow):
         self, queue: list[ShotState]
     ) -> tuple[list[ShotState], frozenset[str]] | None:
         """(the shots to run, the plugins to leave out), or None: do not run."""
-        from live_action_aov.gui.preflight import ask_setup, check_setup
-
         while True:
             self._inspector.refresh_pass_setup()
             configs = [(s, _build_pass_configs(s)) for s in queue]
@@ -735,13 +925,12 @@ class MainWindow(QMainWindow):
             )
         return out
 
-    def _show_error(self, title: str, text: str) -> None:
-        """A failure dialog that does NOT block: the queue keeps running
-        behind it (a modal one stopped an overnight batch)."""
-        box = QMessageBox(QMessageBox.Icon.Critical, title, text, parent=self)
-        box.setModal(False)
-        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        box.show()
+    def _show_run_summary(self) -> None:
+        """One window at the end of the batch with everything that did not run
+        as asked. It does NOT block (a modal one stopped an overnight batch)."""
+        outcomes, self._outcomes = self._outcomes, []
+        if any(o.needs_a_look for o in outcomes):
+            RunSummaryDialog(outcomes, self).show()
 
     def _on_cancel_clicked(self) -> None:
         # First click flips both the worker's CancelToken AND a
@@ -784,6 +973,16 @@ class MainWindow(QMainWindow):
 
         target.last_report_summary = result.report_summary
         target.last_needs_human = list(result.needs_human)
+        target.last_pass_issues = [i.line() for i in result.issues if not i.expected]
+        target.last_run_mark = run_mark(result.issues)
+        if not result.cancelled:
+            self._outcomes.append(
+                ShotOutcome(
+                    target.name,
+                    result.issues,
+                    "" if result.success else (result.error or "unknown error"),
+                )
+            )
         if result.report_summary:
             self._log_panel.append_lifecycle(f"Run report: {result.report_summary}")
             for line in result.needs_human:
@@ -810,14 +1009,9 @@ class MainWindow(QMainWindow):
             self._log_panel.append_error(f"Submit failed — {target.name}: {target.last_error}")
             self._log_panel.append_lifecycle(f"===== Submit FAILED: {target.name} =====")
             # In a batch, a failure on one shot shouldn't nuke the
-            # whole queue — warn the user and keep going. For a single
-            # shot, surface the error as a blocking dialog.
-            more = len(self._queue) > 1 or bool(
-                late_queued_shots(self._registry.shots(), self._batch_seen)
-            )
-            if not more:
-                self._show_error(f"Submit failed — {target.name}", result.error or "unknown error")
-            else:
+            # whole queue — say it, keep going, and list it in the summary
+            # at the end.
+            if len(self._queue) > 1 or late_queued_shots(self._registry.shots(), self._batch_seen):
                 self.statusBar().showMessage(f"'{target.name}' failed — continuing batch", 8_000)
         self._registry.notify_updated(target)
 
@@ -842,6 +1036,26 @@ class MainWindow(QMainWindow):
         cur = self._registry.current()
         if cur is not None:
             self._shot_list.preview_output(cur)
+
+
+def run_mark(issues: tuple[PassIssue, ...]) -> str:
+    """The mark a finished shot gets in the list (ShotState.last_run_mark)."""
+    states = {i.status for i in issues if not i.expected}
+    if states & {"failed", "skipped"}:
+        return "failed"
+    return "fallback" if states else ""
+
+
+def _swap_ltx_for_vitmatte(shot: ShotState) -> bool:
+    changed = False
+    if shot.default_engine == "ltx_whole":
+        shot.default_engine = "vitmatte"
+        changed = True
+    for ci in shot.click_instances:
+        if ci.refiner == "ltx":
+            ci.refiner = "vitmatte"
+            changed = True
+    return changed
 
 
 def late_queued_shots(shots: list[ShotState], seen: set[int]) -> list[ShotState]:

@@ -46,10 +46,12 @@ class PassIssue:
     #: A designed route (camera SfM -> rotation-only ...): said, not alarming.
     expected: bool = False
 
+    @property
+    def label(self) -> str:
+        return pass_label(self.name)
+
     def line(self) -> str:
-        return f"{pass_label(self.name)}: {self.what}" + (
-            f" - {self.reason}" if self.reason else ""
-        )
+        return f"{self.label}: {self.what}" + (f" - {self.reason}" if self.reason else "")
 
 
 @dataclass(frozen=True)
