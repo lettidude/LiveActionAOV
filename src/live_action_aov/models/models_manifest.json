@@ -1,6 +1,6 @@
 {
  "format": "laov.models_manifest/1",
- "generated": "2026-11-30",
+ "generated": "2026-12-23",
  "licences": {
   "Apache-2.0": {
    "name": "Apache License 2.0",
@@ -672,6 +672,117 @@
    },
    "files": [],
    "gated": false
+  },
+  {
+   "id": "gnm_v4_head",
+   "label": "GNM v4 head shape (head track)",
+   "passes": [
+    "head_track"
+   ],
+   "licence": "Apache-2.0",
+   "default_set": false,
+   "note": "Used by the head track only, after `liveaov setup-head`.",
+   "source": {
+    "kind": "hf",
+    "repo": "google/gnm-v4",
+    "revision": "8d61589a34a9d2edbaf29a36bf280421f3aab632"
+   },
+   "files": [
+    {
+     "path": "v4_0/gnm_head.npz",
+     "bytes": 53838789,
+     "sha256": "89bfb586614cf9baf7afbbe552877d6e96ea9d1877117fb8d01ebca0b0a2fc44"
+    }
+   ],
+   "gated": false,
+   "pinned": true
+  },
+  {
+   "id": "gmr_v4_head",
+   "label": "GMR v4 first head fit (head track)",
+   "passes": [
+    "head_track"
+   ],
+   "licence": "Apache-2.0",
+   "default_set": false,
+   "note": "Used by the head track only, after `liveaov setup-head`.",
+   "source": {
+    "kind": "hf",
+    "repo": "google/gmr-v4",
+    "revision": "d035e2875e132e7b82924862c5e05974b041364c"
+   },
+   "files": [
+    {
+     "path": "v4_0/tflite/gmr_head/metadata.json",
+     "bytes": 1615,
+     "sha256": "2f5a27643cbf29a6d534668f2228aa8b86e2d701e61c9c78d19225025dad15e8"
+    },
+    {
+     "path": "v4_0/tflite/gmr_head/model.tflite",
+     "bytes": 1872660656,
+     "sha256": "6ad55f8ce0404940b7ac1da758ec7a663f7b433de20f6d3146c41506ddf7e877"
+    }
+   ],
+   "gated": false,
+   "pinned": true
+  },
+  {
+   "id": "glr_v4_small",
+   "label": "GLR v4 landmarks, small (head track)",
+   "passes": [
+    "head_track"
+   ],
+   "licence": "Apache-2.0",
+   "default_set": false,
+   "note": "The head track's normal landmark model.",
+   "source": {
+    "kind": "hf",
+    "repo": "google/glr-v4",
+    "revision": "e7139c988ea7c1c6f0fc481fc0a5d7198f0f217a"
+   },
+   "files": [
+    {
+     "path": "v4_0/tflite/glr_head_small/metadata.json",
+     "bytes": 74506,
+     "sha256": "6e3426d4e9d84eeef0fc6fd29b00ed01ce7ea57d7da85e729a00c16bf41102b2"
+    },
+    {
+     "path": "v4_0/tflite/glr_head_small/model.tflite",
+     "bytes": 33359088,
+     "sha256": "3bc19356b095dd4973e9781c771eb0838787f7dc5c3e1544b56c7670d01cb174"
+    }
+   ],
+   "gated": false,
+   "pinned": true
+  },
+  {
+   "id": "glr_v4_large",
+   "label": "GLR v4 landmarks, large (head track, hard shots)",
+   "passes": [
+    "head_track"
+   ],
+   "licence": "Apache-2.0",
+   "default_set": false,
+   "note": "Only for the head track's large option: hard shots, motion blur. Slower.",
+   "source": {
+    "kind": "hf",
+    "repo": "google/glr-v4",
+    "revision": "e7139c988ea7c1c6f0fc481fc0a5d7198f0f217a"
+   },
+   "files": [
+    {
+     "path": "v4_0/tflite/glr_head_large/metadata.json",
+     "bytes": 74506,
+     "sha256": "6e3426d4e9d84eeef0fc6fd29b00ed01ce7ea57d7da85e729a00c16bf41102b2"
+    },
+    {
+     "path": "v4_0/tflite/glr_head_large/model.tflite",
+     "bytes": 1587717808,
+     "sha256": "78a9d416fa61f290d0c1a22be8a60626e0b6ce4befab048b8f8ba0e5039459cc"
+    }
+   ],
+   "gated": false,
+   "pinned": true
   },
   {
    "id": "ltx_alpha",

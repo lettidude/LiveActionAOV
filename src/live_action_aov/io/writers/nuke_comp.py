@@ -17,6 +17,8 @@ Open it in Nuke and everything the tool wrote is already there:
   a ScanlineRender over the plate - the usual matchmove check;
 - with a splat + masks: a Keymix that swaps the first masked object for the
   splat background, as a ready example of the clean-up;
+- with a head track: the fitted head in 3D, seen by its own plate camera, as
+  a wireframe over the plate (`HeadGeo`), next to its passes;
 - the matte nodes say which engine made them (`MatteInfo`: LTX Alpha whole
   frame, ViTMatte, ...; SAM hard masks or soft edges), so "where is my LTX
   matte" is answered by reading the node graph.
@@ -72,6 +74,9 @@ _GROUP_OF_LAYER = {
     "albedo": "intrinsic",
     "irradiance": "intrinsic",
     "splat": "splat",
+    "head": "head",
+    "head_N": "head",
+    "head_uv": "head",
     "key": "matte",
     "matte": "matte",
     "mask": "matte",
@@ -79,7 +84,7 @@ _GROUP_OF_LAYER = {
 }
 
 #: Left-to-right order of the pass groups in the DAG.
-_GROUP_ORDER = ("matte", "depth", "normals", "position", "ao", "flow", "splat", "intrinsic")
+_GROUP_ORDER = ("matte", "depth", "normals", "position", "ao", "flow", "splat", "intrinsic", "head")
 
 #: What the Shuffle says under its node (the node NAME keeps the raw layer
 #: so scripts that look nodes up by name keep working).
@@ -102,6 +107,10 @@ _PRETTY_LABEL = {
     "flow occlusion": "flow occlusion",
     "splat": "splat background (RGBA)",
     "splat Z": "splat background Z",
+    "head": "head matte",
+    "head Z": "head Z (metres)",
+    "head_N": "head normals\n(+ head matte in alpha:\nready for a relight)",
+    "head_uv": "head texture\ncoordinates (UDIM)",
     "albedo": "albedo",
     "irradiance": "irradiance",
 }
@@ -173,6 +182,8 @@ _GROUP_COLOR = {
     "intrinsic": 0x7F7F4CFF,
     "cryptomatte": 0x6A6A6AFF,
     "camera": 0x4C6A7FFF,
+    "head": 0x7F5A3CFF,
+    "head_track 3D": 0x7F5A3CFF,
 }
 
 
@@ -234,6 +245,14 @@ class CompRead:
     group: str  # backdrop / folder label ("all passes", "depth", ...)
     rel_pattern: str  # e.g. "shot.utility.####.exr" or "depth/shot.depth.####.exr"
     channels: list[str] = field(default_factory=list)  # OUR channel names
+
+
+@dataclass
+class HeadGeo:
+    """The head track's geometry: camera space, so it needs only its camera."""
+
+    camera: str  # a `Camera2 {...}` node (`head_geo.nuke_camera`)
+    rel_path: str  # the USD, or the OBJ sequence (`...head.####.obj`)
 
 
 def _q(s: str) -> str:
@@ -311,7 +330,10 @@ def _add_layers(channels: list[str]) -> list[str]:
     return [f"add_layer {{{layer} {' '.join(chs)}}}" for layer, chs in layers.items()]
 
 
-def _mappings(pairs: list[tuple[str, str]], in_layer_order: list[str]) -> str:
+def _mappings(
+    pairs: list[tuple[str, str]], in_layer_order: list[str], alpha_from: list[str] | None = None
+) -> str:
+    """`alpha_from`: the second input layer's channels; its alpha goes to rgba.alpha."""
     items = []
     for src, dst in pairs:
         src_idx = in_layer_order.index(src) if src in in_layer_order else 0
@@ -319,6 +341,10 @@ def _mappings(pairs: list[tuple[str, str]], in_layer_order: list[str]) -> str:
         items.append(f"{src} 0 {src_idx} {dst} 0 {dst_idx}")
     # Unmapped rgba outputs go black (Shuffle2 always lists all four).
     mapped = {dst for _, dst in pairs}
+    if alpha_from:
+        src = next(c for c in alpha_from if c.endswith(".alpha"))
+        items.append(f"{src} 1 {alpha_from.index(src)} rgba.alpha 0 3")
+        mapped.add("rgba.alpha")
     for d in _RGBA:
         if f"rgba.{d}" not in mapped:
             items.append(f"black -1 -1 rgba.{d} 0 {_RGBA.index(d)}")
@@ -339,6 +365,7 @@ def render_comp_script(
     crypto_rel_pattern: str | None = None,
     matte_info: MatteInfo | None = None,
     plate_colorspace: str | None = None,
+    head_geo: HeadGeo | None = None,
 ) -> str:
     info = matte_info or MatteInfo()
     first, last = int(frame_range[0]), int(frame_range[1])
@@ -443,13 +470,17 @@ def render_comp_script(
                     text += f"\n{info.matte}\nr g b a = heroes 1-4"
                 elif layer == "mask_extra" and info.mask_note():
                     text += f"\n{info.mask_note()}"  # canonical mask.*, not a compare suffix
+                # The head's normals carry its matte: one node a relight can use.
+                alpha = order.get("head") if layer == "head_N" else None
+                alpha = alpha if alpha and "head.alpha" in alpha else None
                 s.node(
                     "Shuffle2",
                     [
                         "fromInput1 {{0} B}",
                         f"in1 {layer}",
                         "fromInput2 {{0} B}",
-                        f"mappings {_mappings(pairs, order.get(layer, []))}",
+                        *(["in2 head"] if alpha else []),
+                        f"mappings {_mappings(pairs, order.get(layer, []), alpha)}",
                         f"name {sname}",
                         f'label "{_q(text)}"',
                         f"xpos {sx}",
@@ -617,6 +648,48 @@ def render_comp_script(
                 )
             )
 
+            x += 380
+
+    # --- head track: the fitted head through its own camera, over the plate ---
+    if head_geo is not None:
+        hx = x
+        s.lines.append(head_geo.camera.rstrip())
+        s.lines[-1] = re.sub(
+            r"\n xpos [^\n]*\n ypos [^\n]*", f"\n xpos {hx + 220}\n ypos -250", s.lines[-1]
+        )
+        s.set_var("Nheadcam")
+        s.node(
+            "ReadGeo2",
+            [
+                f'file "{here}/{_q(head_geo.rel_path)}"',
+                f"range_first {first}",
+                f"range_last {last}",
+                "display wireframe",
+                "render_mode wireframe",
+                "name Head_mesh",
+                'label "the tracked head\\n(camera space, metres)"',
+                f"xpos {hx}",
+                "ypos -400",
+            ],
+            inputs=0,
+        )
+        s.node("Scene", ["name Scene_head", f"xpos {hx + 10}", "ypos -280"], inputs=1)
+        s.set_var("Nheadscene")
+        s.push("Nheadcam")
+        s.push("Nheadscene")
+        s.push("Nplate")
+        s.node(
+            "ScanlineRender",
+            [
+                "name Head_over_plate",
+                'label "the head over the plate:\\ndoes it stick?\\n(frames to check: run report)"',
+                f"xpos {hx}",
+                "ypos -150",
+            ],
+            inputs=3,
+        )
+        backdrops.append(("head_track 3D", hx - 20, -460, 340, 400))
+
     bd_lines: list[str] = []
     for i, (label, bx, by, bw, bh) in enumerate(backdrops):
         title = f"matte: {info.matte.splitlines()[0]}" if label == "matte" and info.matte else label
@@ -646,6 +719,7 @@ def write_comp_script(path: Path, **kwargs: object) -> Path:
 
 __all__ = [
     "CompRead",
+    "HeadGeo",
     "MatteInfo",
     "engine_name",
     "matte_engine_label",

@@ -1674,12 +1674,16 @@ class InspectorPanel(QWidget):
     def refresh_pass_setup(self) -> None:
         """Mark the passes this machine cannot run (yet). Read again after the
         Models window and before every Run."""
-        from live_action_aov.gui.pass_catalog import find_entry
+        from live_action_aov.gui.pass_catalog import entry_params, find_entry
         from live_action_aov.models.readiness import pass_readiness
 
         for key, marker in self._setup_markers.items():
             entry = find_entry(key)
-            found = [pass_readiness(p) for p in entry.expansion] if entry is not None else []
+            found = (
+                [pass_readiness(p, entry_params([key], p) or None) for p in entry.expansion]
+                if entry is not None
+                else []
+            )
             bad = [r for r in found if r.state == "missing"]
             late = [r for r in found if r.state == "download"]
             marker.setText("not installed" if bad else "not downloaded" if late else "")
@@ -2077,6 +2081,12 @@ _PASS_BLOCKS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "Geometry",
         "Depth in metres, normals, world position.",
         ("Depth", "Normals", "Albedo"),
+    ),
+    (
+        "Head",
+        "A 3D head that follows the actor: matte, normals, depth, texture coordinates, "
+        "and the mesh for Nuke. Runs on the CPU, the graphics card stays free.",
+        ("Head",),
     ),
     ("Motion", "Forward and backward motion vectors.", ("Motion",)),
     (

@@ -132,6 +132,7 @@ _PREFETCH_EXEMPT = {
     "marigold_v2_depth_seethrough",
     "camera_pycolmap",
     "splat_gsplat",
+    "head_track",  # opt-in, only from the Models window: never fetched by itself
     "ltx_alpha_refiner",  # weights live in the user's ComfyUI
     "rvm_refiner",  # GPL-3.0: fetched on demand (`prefetch --passes rvm_refiner`), never bundled
 }
@@ -906,6 +907,10 @@ def doctor(
         "SAM 3.1",
         sam31_why if sam31_ok else "not installed - `liveaov setup-sam31` builds it",
     )
+    from live_action_aov.passes.head.head_track import HeadTrackPass
+
+    head_why = HeadTrackPass.missing_setup()
+    line(not head_why or None, "Head track", head_why or "ready (CPU)")
     ltx_ok, ltx_msg = comfy_check({"comfy_url": comfy_url})
     line(
         ltx_ok or None,
@@ -990,6 +995,42 @@ def setup_sam31(
         f"SAM 3.1 environment ready: {python}\n"
         "Last step, once: request access to facebook/sam3.1 on huggingface.co and log in "
         "(`hf auth login`). The checkpoint (~3.5 GB) downloads at the first run."
+    )
+
+
+# ---------------------------------------------------------------------------
+# setup-head - build the head-track environment
+# ---------------------------------------------------------------------------
+
+
+@app.command("setup-head")
+def setup_head(
+    folder: Annotated[
+        Path | None,
+        typer.Option(
+            "--dir",
+            help="Where to build it (about 2 GB). Default: a per-user folder "
+            "that LiveActionAOV finds by itself.",
+        ),
+    ] = None,
+) -> None:
+    """Build the head-track environment: a Python 3.12 venv with JAX, LiteRT
+    and Google's GNM, CPU only. Safe to run again: finished steps are
+    skipped. The model files are separate: get them in the Models window or
+    with `liveaov models`."""
+    from live_action_aov.core import head_setup
+    from live_action_aov.core.sam31_setup import remember
+    from live_action_aov.passes.head import gnm_bridge
+
+    try:
+        python = head_setup.setup(folder, echo=typer.echo)
+    except RuntimeError as e:
+        typer.echo(f"setup-head: {e}", err=True)
+        raise typer.Exit(code=1) from e
+    remember(python, echo=typer.echo, default=gnm_bridge.default_dir(), var=gnm_bridge.ENV_PYTHON)
+    typer.echo(
+        f"Head-track environment ready: {python}\n"
+        "Last step, once: download the head-track models in the Models window."
     )
 
 

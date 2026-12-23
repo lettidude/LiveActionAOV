@@ -32,7 +32,7 @@ from live_action_aov.core.cancel import CancelledError, CancelToken
 from live_action_aov.core.dag import PassNode, topological_sort
 from live_action_aov.core.job import Job, PassConfig, PostConfig, Shot
 from live_action_aov.core.logging_setup import RunLoggingSession
-from live_action_aov.core.output_layout import LOGS_DIR, file_name, frame_template
+from live_action_aov.core.output_layout import LOGS_DIR, file_name, frame_padding, frame_template
 from live_action_aov.core.output_layout import sidecar_template as layout_sidecar_template
 from live_action_aov.core.pass_base import TemporalMode, UtilityPass
 from live_action_aov.core.registry import get_registry
@@ -43,6 +43,7 @@ from live_action_aov.io.channels import (
     CH_BACK_X,
     CH_BACK_Y,
     CH_FLOW_CONFIDENCE,
+    CH_HEAD_ALPHA,
     CH_MOTION_X,
     CH_MOTION_Y,
     CH_N_X,
@@ -614,11 +615,16 @@ class LocalExecutor(Executor):
             # alphas, so it always runs last - after any smoother.
             if arts.get("sam3_hard_masks") and "matte_layering" not in existing_post_names:
                 auto_post.append(PostConfig(name="matte_layering", params={}))
+            # The head track's matte is held inside the final person matte.
+            if "head_matte" not in existing_post_names and any(
+                CH_HEAD_ALPHA in ch for ch in per_frame_channels.values()
+            ):
+                auto_post.append(PostConfig(name="head_matte", params={}))
             if stab_post:
                 auto_post = stab_post + auto_post
             posts = list(job.post) + auto_post
-            # Last: the matte layering, then a holdout (it reads the final mattes).
-            last = ("matte_layering", "holdout")
+            # Last: the matte layering, then what reads the final mattes.
+            last = ("matte_layering", "head_matte", "holdout")
             posts = [p for p in posts if p.name not in last] + [
                 p for name in last for p in posts if p.name == name
             ]
@@ -1395,7 +1401,7 @@ def _write_comp_script(
     matte_info: MatteInfo | None = None,
 ) -> Path | None:
     """`<shot>.comp.nk`: every output of the run wired up in Nuke."""
-    from live_action_aov.io.writers.nuke_comp import CompRead, write_comp_script
+    from live_action_aov.io.writers.nuke_comp import CompRead, HeadGeo, write_comp_script
 
     if not written_channels and "camera_nk" not in shot.sidecars:
         return None
@@ -1438,6 +1444,23 @@ def _write_comp_script(
             tex_rel = Path(tex).relative_to(sidecar_dir).as_posix() if tex is not None else None
         except ValueError:
             pts_rel = tex_rel = None
+    head: HeadGeo | None = None
+    head_cam, mesh = shot.sidecars.get("head_camera_nk"), shot.sidecars.get("head_usd")
+    if head_cam is not None:
+        if mesh is not None:
+            head_rel = Path(mesh).relative_to(sidecar_dir).as_posix()
+        elif "head_obj" in shot.sidecars:
+            first_obj = Path(shot.sidecars["head_obj"])
+            pad = "#" * frame_padding(shot.sequence_pattern)
+            head_rel = (
+                (first_obj.parent / file_name(shot, "head", "obj", frame=pad))
+                .relative_to(sidecar_dir)
+                .as_posix()
+            )
+        else:
+            head_rel = ""
+        if head_rel:
+            head = HeadGeo(camera=Path(head_cam).read_text(encoding="utf-8"), rel_path=head_rel)
     out = Path(sidecar_dir) / file_name(shot, "comp", "nk")
     return write_comp_script(
         out,
@@ -1453,6 +1476,7 @@ def _write_comp_script(
         crypto_rel_pattern=crypto_rel,
         matte_info=matte_info,
         plate_colorspace=shot.colorspace,
+        head_geo=head,
     )
 
 

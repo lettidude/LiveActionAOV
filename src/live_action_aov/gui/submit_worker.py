@@ -31,7 +31,7 @@ from live_action_aov.core.job import Job, PassConfig, Shot
 from live_action_aov.core.output_layout import next_version_dir, run_dir
 from live_action_aov.core.pass_base import DisplayTransformParams
 from live_action_aov.executors.local import LocalExecutor
-from live_action_aov.gui.pass_catalog import expand_models, pass_label
+from live_action_aov.gui.pass_catalog import entry_params, expand_models, pass_label
 from live_action_aov.gui.shot_state import ClickInstance, ShotState
 
 
@@ -521,6 +521,8 @@ def _build_pass_configs(state: ShotState) -> list[PassConfig]:
             out.append(PassConfig(name=n, params={"pnp_fallback": False}))
         elif n == "moge3":
             out.append(PassConfig(name=n, params=_moge3_params(state.enabled_models)))
+        elif extra := entry_params(state.enabled_models, n):
+            out.append(PassConfig(name=n, params=extra))
         elif n in ("flow", "flow_megaflow") and state.tracker_proxy:
             # Trackers want the flow's forward-backward error with the proxy.
             out.append(PassConfig(name=n, params={"fb_residual": True}))

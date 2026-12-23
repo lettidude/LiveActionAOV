@@ -35,6 +35,9 @@ class ModelEntry:
     # Hidden entries stay resolvable (legacy sessions expand fine) but are
     # not rendered — the old per-engine Matte combos live on this way.
     hidden: bool = False
+    # Params this entry sets on its last plugin, for entries that are two
+    # settings of one pass (the head track's landmark model).
+    params: tuple[tuple[str, object], ...] = ()
 
 
 # Grouped by category; rendering order inside a category is the list
@@ -239,6 +242,26 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
             ("camera_pycolmap", "splat_gsplat"),
         ),
     ],
+    # A 3D head that follows the actor (Google GNM), in its own environment
+    # (`liveaov setup-head`) and on the CPU. Never in the recommended set.
+    "Head": [
+        ModelEntry(
+            "head_track",
+            "Head track (slow, CPU)",
+            "Apache-2.0",
+            True,
+            ("head_track",),
+            params=(("landmark_model", "small"),),
+        ),
+        ModelEntry(
+            "head_track_large",
+            "Head track, hard shot (very slow, CPU)",
+            "Apache-2.0",
+            True,
+            ("head_track",),
+            params=(("landmark_model", "large"),),
+        ),
+    ],
     "Cryptomatte": [
         ModelEntry(
             "cryptomatte",
@@ -277,6 +300,16 @@ def expand_models(keys: list[str]) -> list[str]:
     return out
 
 
+def entry_params(keys: list[str], plugin: str) -> dict[str, object]:
+    """The params the enabled entries set on `plugin` (`ModelEntry.params`)."""
+    out: dict[str, object] = {}
+    for k in keys:
+        e = find_entry(k)
+        if e is not None and e.params and e.expansion[-1] == plugin:
+            out.update(dict(e.params))
+    return out
+
+
 #: Plugins with no catalog entry of their own (or several), in artist words.
 _PLUGIN_LABEL = {
     "sam3_matte": "Object masks (SAM)",
@@ -285,6 +318,7 @@ _PLUGIN_LABEL = {
     "birefnet_refiner": "BiRefNet mattes",
     "rvm_refiner": "RVM mattes",
     "chroma_key": "Chroma key mattes",
+    "head_track": "Head track",
     "moge3": "MoGe-3 (depth / normals)",
     "splat_gsplat": "Gaussian splat (background)",
 }
@@ -331,6 +365,7 @@ def recommended_models(steady_depth: bool = True) -> list[str]:
 __all__ = [
     "PASS_CATALOG",
     "ModelEntry",
+    "entry_params",
     "expand_models",
     "find_entry",
     "has_noncommercial",

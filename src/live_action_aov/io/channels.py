@@ -126,6 +126,28 @@ CH_SPLAT_A = "splat.A"
 CH_SPLAT_Z = "splat.Z"
 SPLAT_CHANNELS = (CH_SPLAT_R, CH_SPLAT_G, CH_SPLAT_B, CH_SPLAT_A, CH_SPLAT_Z)
 
+# --- Head track (a fitted 3D head drawn through the plate's lens) ---
+# `head_N` is its own layer, not `head.N.x`: Nuke drops an EXR channel with
+# two dots in its name. Same convention as `N` (camera space, +X right,
+# +Y up, +Z toward the camera, unit length). `head_uv` = UDIM texture
+# coordinates; never a layer called `uv`, which collides with the flow.
+CH_HEAD_ALPHA = "head.alpha"
+CH_HEAD_Z = "head.Z"
+CH_HEAD_N_X = "head_N.x"
+CH_HEAD_N_Y = "head_N.y"
+CH_HEAD_N_Z = "head_N.z"
+CH_HEAD_UV_X = "head_uv.x"
+CH_HEAD_UV_Y = "head_uv.y"
+HEAD_CHANNELS = (
+    CH_HEAD_ALPHA,
+    CH_HEAD_Z,
+    CH_HEAD_N_X,
+    CH_HEAD_N_Y,
+    CH_HEAD_N_Z,
+    CH_HEAD_UV_X,
+    CH_HEAD_UV_Y,
+)
+
 # --- Hero mattes (top-4 soft alpha) ---
 CH_MATTE_R = "matte.r"
 CH_MATTE_G = "matte.g"
@@ -229,6 +251,7 @@ CANONICAL_CHANNEL_ORDER: tuple[str, ...] = (
     *MATTE_CHANNELS,
     *KEY_CHANNELS,
     *SPLAT_CHANNELS,
+    *HEAD_CHANNELS,
     *CRYPTOMATTE_CHANNELS,
 )
 
@@ -252,6 +275,13 @@ __all__ = [
     "CH_FLOW_OCCLUSION",
     "CH_FORWARD_U",
     "CH_FORWARD_V",
+    "CH_HEAD_ALPHA",
+    "CH_HEAD_N_X",
+    "CH_HEAD_N_Y",
+    "CH_HEAD_N_Z",
+    "CH_HEAD_UV_X",
+    "CH_HEAD_UV_Y",
+    "CH_HEAD_Z",
     "CH_IRRADIANCE_B",
     "CH_IRRADIANCE_G",
     "CH_IRRADIANCE_R",
@@ -289,6 +319,7 @@ __all__ = [
     "FLOW_CHANNELS",
     "FLOW_FB_CHANNELS",
     "FLOW_VECTOR_CHANNELS",
+    "HEAD_CHANNELS",
     "IRRADIANCE_CHANNELS",
     "KEY_CHANNELS",
     "MASK_PREFIX",
