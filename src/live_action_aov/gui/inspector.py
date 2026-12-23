@@ -505,7 +505,7 @@ class InspectorPanel(QWidget):
             "SAM 3 sees about 1000 px: on a 4K plate a 40 px person reaches it as 10 px "
             "and is missed. Auto/Max also run detection on overlapping zoomed tiles "
             "(the tracker always follows the full frame), and keep objects down to "
-            "~10 px tall. Max finds ~90% of 12-96 px people; costs a few seconds per "
+            "~10 px tall. Max finds most small, far people; costs a few seconds per "
             "re-detection frame. Small objects keep SAM's edge (anti-aliased). "
             "With SAM 3.1, Max looks on several frames instead of tiles and joins each "
             "person into one track; slower."
