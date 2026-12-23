@@ -33,9 +33,12 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core.device import pick_device
 from live_action_aov.core.pass_base import (
     ChannelSpec,
+    DeviceSupport,
     License,
+    MacSupport,
     PassType,
     TemporalMode,
     UtilityPass,
@@ -63,6 +66,7 @@ class DepthCrafterPass(UtilityPass):
             "was wrong. Gated behind --allow-noncommercial."
         ),
     )
+    device_support = DeviceSupport(mac=MacSupport.UNAVAILABLE, mac_notes="fp16 video diffusion.")
     pass_type = PassType.GEOMETRIC
     temporal_mode = TemporalMode.VIDEO_CLIP
     temporal_window = 110
@@ -172,7 +176,7 @@ class DepthCrafterPass(UtilityPass):
             variant="fp16" if use_fp16 else None,
         )
 
-        self._device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self._device = pick_device(self.device_support)
         self._dtype = weight_dtype
 
         # SVD pipelines eat VRAM; expose the standard offload hooks so a

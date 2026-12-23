@@ -87,6 +87,12 @@ uses [semantic versioning](https://semver.org/).
   keeps its own matte next to the concept around it (`sam31_concept_guard`, `auto`; `0` turns it
   off). `sam31_seed_concepts` limits the extra seed frames to the concepts you list (not
   recommended: the parts come out weaker). Runs on one seed frame (the default) are unchanged.
+- **SAM 3.1 out of GPU memory: a plain message, and no slow spill** (`sam31_no_spill`, default `auto`).
+  When SAM 3.1 runs out of GPU memory and the matte is redone with SAM 3, the run report now says so in
+  one sentence instead of quoting the tail of the error. With the automatic detector, SAM 3.1 now only
+  uses the GPU memory that is free when it starts: a shot that does not fit goes to SAM 3 at once,
+  instead of spilling into system RAM on Windows and running much slower. `sam31_no_spill: false`
+  brings back the old behaviour.
 - **Models window and `liveaov models`.** Every model file the passes use is now listed with its
   size, licence, whether it is in the default (commercial-safe) set, and whether it is on this
   machine (menu *Models > Models...*, or `liveaov models list`). *Verify* (`liveaov models verify`)
