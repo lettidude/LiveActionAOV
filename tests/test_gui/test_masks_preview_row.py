@@ -38,7 +38,8 @@ def test_names_preset_in_use_stays_lit(qapp: QApplication) -> None:
     panel = InspectorPanel(reg)
     reg.add(_shot())
     people, vehicles, everything = panel._concept_preset_btns
-    # Empty field = the default list = "Everything".
+    # Empty field = the default list. The name must not promise more than that.
+    assert everything.text() == "Default list" and "Only these" in everything.toolTip()
     assert [b.isChecked() for b in (people, vehicles, everything)] == [False, False, True]
     people.click()
     assert [b.isChecked() for b in (people, vehicles, everything)] == [True, False, False]
