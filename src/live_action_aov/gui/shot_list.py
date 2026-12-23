@@ -292,7 +292,12 @@ class ShotListPanel(QWidget):
             return None
         h, w = pixels.shape[:2]
         fmt = None if seq.ext == ".exr" else FORMAT_LABELS.get(seq.ext, seq.ext).lower()
-        detected = detect_colorspace(attrs, sample_pixels=pixels, image_format=fmt)
+        detected = detect_colorspace(
+            attrs,
+            sample_pixels=pixels,
+            image_format=fmt,
+            names=(seq.pattern, seq.folder.name),
+        )
         par = float(attrs.get("pixelAspectRatio", 1.0)) or 1.0
         shot = ShotState(
             name=seq.shot_name,

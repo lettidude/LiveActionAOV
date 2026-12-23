@@ -87,3 +87,38 @@ def test_run_log_states_the_ev_and_its_source(
     with caplog.at_level(logging.INFO, logger="live_action_aov.executors.local"):
         _run(plate, tmp_path / "out", DisplayTransformParams(manual_exposure_ev=1.5))
     assert "Plate exposure: +1.50 EV (manual)" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("folder", "colorspace", "display", "warns"),
+    [
+        ("plate_ACEScg", "auto", True, True),
+        ("plate_ACEScg", "auto", False, True),
+        ("plate_ACEScg", "lin_rec709", True, False),  # chosen by hand: no lecture
+        ("plate", "auto", True, False),
+    ],
+)
+def test_auto_keeps_to_the_header_and_says_when_the_name_disagrees(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    folder: str,
+    colorspace: str,
+    display: bool,
+    warns: bool,
+) -> None:
+    plate = _plate(tmp_path / folder, 0.2)
+    shot = Shot(
+        name="cs",
+        folder=plate,
+        output_dir=tmp_path / "out" / "v001",
+        sequence_pattern="plate.####.exr",
+        frame_range=(1, 3),
+        resolution=(64, 36),
+        colorspace=colorspace,
+        apply_display_transform=display,
+        passes_enabled=["noop"],
+    )
+    with caplog.at_level(logging.WARNING, logger="live_action_aov.executors.local"):
+        live_action_aov.run(Job(shot=shot, passes=[PassConfig(name="noop")]))
+    assert ("name says ACEScg" in caplog.text) == warns
+    assert shot.colorspace == colorspace
