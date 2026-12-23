@@ -233,6 +233,9 @@ class ViewportPanel(QWidget):
         # when that one lands, so the overlay always matches the points.
         self._auto_preview = True
         self._preview_again = False
+        # The points changed while a preview was running and no new one was
+        # asked for (none left, or Auto off): its result must not be shown.
+        self._preview_stale = False
         # Live rubber-band rect while the user drags a box, in normalized
         # [0,1] image coords — drawn as a dashed rectangle, cleared on release.
         self._drag_rect: tuple[float, float, float, float] | None = None
@@ -453,7 +456,7 @@ class ViewportPanel(QWidget):
         """Select which ClickInstance receives clicks (or None)."""
         new = inst if isinstance(inst, ClickInstance) else None
         if new is not self._active_instance:
-            self._preview_mask = None
+            self._drop_mask_preview()
         self._active_instance = new
         self._repaint_canvas()
 
@@ -478,6 +481,7 @@ class ViewportPanel(QWidget):
         if self._mask_worker.is_busy():
             self._preview_again = True
             return
+        self._preview_stale = False
         image = _pixmap_to_rgb_float(self._last_composed)
         ih, iw = image.shape[0], image.shape[1]
         w, h = shot.resolution
@@ -555,6 +559,22 @@ class ViewportPanel(QWidget):
         if not on:
             self._preview_again = False
 
+    def _drop_mask_preview(self) -> None:
+        """The overlay no longer matches the points: forget it, and the one
+        being computed (if any) too."""
+        self._preview_mask = None
+        self._preview_stale = self._mask_worker.is_busy()
+
+    def mask_prompts_edited(self) -> None:
+        """Undo point / Clear points (Masks tab): what is on screen belongs to
+        the old points. Preview the ones left, or show none."""
+        self._drop_mask_preview()
+        self._preview_again = False
+        self._repaint_canvas()
+        inst = self._active_instance
+        if inst is not None and (inst.points or inst.box is not None):
+            self._kick_auto_preview()
+
     def _kick_auto_preview(self) -> None:
         """After a click or a box: preview by itself (Masks tab "Auto")."""
         if self._auto_preview:
@@ -564,9 +584,13 @@ class ViewportPanel(QWidget):
         if self._preview_again:
             # The points changed while this one ran: it is stale, run the new one.
             self._preview_again = False
+            self._preview_stale = False
             self._preview_mask = None
             QTimer.singleShot(0, self.preview_active_mask)
             return
+        if self._preview_stale:
+            self._preview_stale = False
+            mask = None
         self._preview_mask = mask if isinstance(mask, np.ndarray) else None
         shot = self._current
         frame = (shot.current_frame or shot.frame_range[0]) if shot else "—"
@@ -576,6 +600,7 @@ class ViewportPanel(QWidget):
     def _on_mask_preview_failed(self, error: str) -> None:
         self._preview_mask = None
         self._preview_again = False
+        self._preview_stale = False
         self._frame_status(f"Preview failed: {error[:60]}")
 
     def _can_edit_active(self) -> bool:
@@ -607,7 +632,7 @@ class ViewportPanel(QWidget):
         assert shot is not None and inst is not None
         w, h = shot.resolution
         inst.points.append((nx * float(w), ny * float(h), int(label)))
-        self._preview_mask = None  # point set changed → previewed mask stale
+        self._drop_mask_preview()  # point set changed → previewed mask stale
         self._repaint_canvas()
         self._registry.notify_updated(shot)
         self._kick_auto_preview()
@@ -622,7 +647,7 @@ class ViewportPanel(QWidget):
         assert shot is not None and inst is not None
         w, h = shot.resolution
         inst.box = (nx0 * float(w), ny0 * float(h), nx1 * float(w), ny1 * float(h))
-        self._preview_mask = None
+        self._drop_mask_preview()
         self._drag_rect = None
         self._repaint_canvas()
         self._registry.notify_updated(shot)

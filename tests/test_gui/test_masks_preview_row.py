@@ -5,6 +5,7 @@ from __future__ import annotations
 import urllib.error
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 pytest.importorskip("PySide6")
@@ -111,3 +112,55 @@ def test_comfy_not_running_is_said_in_plain_words(monkeypatch: pytest.MonkeyPatc
     assert not ok
     assert "nothing is running there" in msg and "8187" in msg and "ViTMatte" in msg
     assert "WinError" not in msg and "urlopen" not in msg
+
+
+def test_undo_and_clear_refresh_the_preview(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Undo point previews what is left; with nothing left the overlay goes."""
+    reg = ShotRegistry()
+    panel, view = InspectorPanel(reg), ViewportPanel(reg)
+    panel.active_click_instance_changed.connect(view.set_active_instance)
+    panel.mask_prompts_edited.connect(view.mask_prompts_edited)
+    shot = _shot()
+    reg.add(shot)
+    panel._on_mask_new()
+    inst = shot.click_instances[0]
+    inst.points += [(10.0, 10.0, 1), (20.0, 20.0, 1)]
+    asked: list[int] = []
+    monkeypatch.setattr(view, "preview_active_mask", lambda: asked.append(len(inst.points)))
+    old = np.ones((4, 4), np.float32)
+
+    view._preview_mask = old
+    panel._on_mask_undo_point()
+    qapp.processEvents()
+    assert view._preview_mask is None and asked == [1]  # previewed with the one left
+
+    view._preview_mask = old
+    panel._on_mask_undo_point()
+    qapp.processEvents()
+    assert inst.points == [] and view._preview_mask is None and asked == [1]
+
+    inst.points += [(10.0, 10.0, 1), (20.0, 20.0, 1)]
+    view._preview_mask = old
+    panel._on_mask_clear_points()
+    qapp.processEvents()
+    assert view._preview_mask is None and asked == [1]
+
+
+def test_a_preview_of_removed_points_is_not_shown(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Clear while a preview is running: its late result is dropped, the next
+    one is shown again."""
+    reg = ShotRegistry()
+    view = ViewportPanel(reg)
+    reg.add(_shot())
+    view.set_active_instance(ClickInstance(name="hero", seed_frame=1001))
+    monkeypatch.setattr(view._mask_worker, "is_busy", lambda: True)
+    view.mask_prompts_edited()
+    late = np.ones((4, 4), np.float32)
+    view._on_mask_preview_ready(late)
+    assert view._preview_mask is None
+    view._on_mask_preview_ready(late)
+    assert view._preview_mask is late

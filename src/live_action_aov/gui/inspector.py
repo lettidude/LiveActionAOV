@@ -101,6 +101,8 @@ class InspectorPanel(QWidget):
     # "Preview mask (this frame)" — MainWindow routes this to the viewport,
     # which owns the preview image + the single-frame SAM 3 engine.
     mask_preview_requested = Signal()
+    #: Undo point / Clear points: the previewed mask no longer matches.
+    mask_prompts_edited = Signal()
     #: Masks tab "Auto": preview by itself after every click or box.
     mask_auto_preview_toggled = Signal(bool)
     #: Masks tab "Go to" : scrub the viewer to an object's seed frame.
@@ -1646,6 +1648,7 @@ class InspectorPanel(QWidget):
             return
         self._refresh_mask_list()
         self._registry.notify_updated(self._current)
+        self.mask_prompts_edited.emit()
 
     def _on_mask_clear_points(self) -> None:
         inst = self._active_mask_instance()
@@ -1655,6 +1658,7 @@ class InspectorPanel(QWidget):
         inst.box = None
         self._refresh_mask_list()
         self._registry.notify_updated(self._current)
+        self.mask_prompts_edited.emit()
 
     def _on_mask_selected(self, row: int) -> None:
         if self._building:

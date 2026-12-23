@@ -90,6 +90,7 @@ class MainWindow(QMainWindow):
         self._inspector.click_mode_changed.connect(self._viewport.set_click_mode)
         self._inspector.active_click_instance_changed.connect(self._viewport.set_active_instance)
         self._inspector.mask_preview_requested.connect(self._viewport.preview_active_mask)
+        self._inspector.mask_prompts_edited.connect(self._viewport.mask_prompts_edited)
         self._inspector.mask_auto_preview_toggled.connect(self._viewport.set_auto_preview)
         self._inspector.frame_requested.connect(self._viewport.go_to_frame)
         # Crop: the Output tab arms one drag in the viewer; the viewer reports
