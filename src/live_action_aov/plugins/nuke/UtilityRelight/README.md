@@ -3,7 +3,7 @@
 **Nuke node for physically-motivated relighting from AOV passes.**
 Six layered light contributions, live 3D axis placement, single BlinkScript kernel on the GPU.
 
-Part of the [LiveActionAOV](https://github.com/lettidude/LiveActionAOV) toolkit — an open-source pipeline that produces AI-estimated utility passes (depth, normals, position, AO, mattes) from real footage as sidecar EXRs. UtilityRelight consumes those sidecars to let comp artists relight footage in Nuke.
+Part of the [LiveActionAOV](https://github.com/lettidude/LiveActionAOV) toolkit (Business Source License 1.1, free for individuals, freelancers and studios under 10 people), a pipeline that produces AI-estimated utility passes (depth, normals, position, AO, mattes) from real footage as sidecar EXRs. UtilityRelight consumes those sidecars to let comp artists relight footage in Nuke.
 
 ---
 
