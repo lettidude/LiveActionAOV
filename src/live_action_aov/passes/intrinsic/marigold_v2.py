@@ -153,13 +153,24 @@ class _MarigoldV2BridgeBase(UtilityPass):
         p = str(self.params.get("env_python") or "")
         return Path(p).expanduser() if p else _default_env_python(self._repo())
 
-    def _check_env(self) -> None:
+    def _missing_files(self) -> list[str]:
         repo, py = self._repo(), self._python()
         infer = repo / "scripts" / "infer.py"
         missing = [str(x) for x in (infer, py) if not x.is_file()]
         qwen = repo / "assets" / "checkpoints" / "Qwen-Image-Edit-2509"
         if not qwen.is_dir():
             missing.append(str(qwen))
+        return missing
+
+    @classmethod
+    def missing_setup(cls, params: dict[str, Any] | None = None) -> str:
+        missing = cls(params)._missing_files()
+        if not missing:
+            return ""
+        return "Marigold V2 runs in its own environment, and it is not here: " + ", ".join(missing)
+
+    def _check_env(self) -> None:
+        missing = self._missing_files()
         if missing:
             raise FileNotFoundError(
                 "Marigold V2 external environment not found:\n  "

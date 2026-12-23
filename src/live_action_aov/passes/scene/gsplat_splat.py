@@ -132,6 +132,13 @@ class GsplatSplatPass(UtilityPass):
     optional_artifacts = ["sam3_hard_masks"]
     footage_dependent = True  # needs a good camera solve of the shot
 
+    @classmethod
+    def missing_setup(cls, params: dict[str, Any] | None = None) -> str:
+        import importlib.util
+
+        del params
+        return "" if importlib.util.find_spec("gsplat") else _GSPLAT_HELP
+
     DEFAULT_PARAMS: dict[str, Any] = {
         "iterations": 7000,
         # Long edge of the training images; renders are always at plate res.

@@ -71,6 +71,19 @@ first list: those are the defaults that changed.
   proposed for a plate, with the reason for each. **Use suggested** applies them. `run-shot --proxy`
   takes a long edge in pixels or `auto`.
 
+### In the app
+- **Play / Pause in the viewer and in Preview output** (button or space bar), over the whole shot or the
+  frames chosen in *This shot*. Depth and motion keep one display range while they play, so flicker can
+  be judged.
+- **ComfyUI status for LTX Alpha.** A light in the status bar says whether ComfyUI is ready. When it is
+  not, a banner and a question at **Run** let you start it, continue with ViTMatte, or cancel. Choose
+  once how to start it in *Models > ComfyUI for LTX Alpha*. The app never closes a ComfyUI.
+- **A notice at the end of a run** lists every pass that used another engine, failed or was skipped,
+  with the reason, and the shot list marks those shots.
+- **Passes that are not installed say so before Run**, and Run offers to go on without them.
+- **One pass that fails no longer stops the others** when running from the app. The command line still
+  stops at the first failure.
+
 ### Mattes and Cryptomatte
 - **Masks tab rebuilt.** *Found by name* (the names SAM looks for, with presets) and *Your own objects*
   (clicks and boxes). Every click or box previews by itself with *Auto* on, and a **matte slot** pins
@@ -151,6 +164,8 @@ first list: those are the defaults that changed.
 
 ### Nuke, command line and the rest
 - The comp script's matte nodes say which engine made them.
+- **The comp script's plate Read has the shot's colourspace** (detected, or the one you chose), so
+  display and log plates open right in Nuke.
 - **Any pass parameter from the command line**: `--set <pass>.<param>=<value>`, repeatable.
 - Video Depth Anything can deliver metres (`metric: true`).
 - ComfyUI not running is said in plain words.
@@ -167,6 +182,7 @@ first list: those are the defaults that changed.
 - **An object LTX does not see as foreground no longer gets an empty matte** (a car, a prop): it falls
   back to ViTMatte or SAM's edge, with a warning.
 - **LTX per-object crops no longer grow to the whole frame** on plates with a lot of tracked scenery.
+- **Undo point and Clear points refresh the matte preview** instead of leaving the old one on screen.
 - **Gaussian splat: one frame could come out washed out** while the others were fine. Areas the camera
   never saw are still a guess: check `splat.A`.
 - With SAM 3.1, a name with nothing to track gives an empty result instead of stopping the run.

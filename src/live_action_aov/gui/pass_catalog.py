@@ -277,6 +277,30 @@ def expand_models(keys: list[str]) -> list[str]:
     return out
 
 
+#: Plugins with no catalog entry of their own (or several), in artist words.
+_PLUGIN_LABEL = {
+    "sam3_matte": "Object masks (SAM)",
+    "ltx_alpha_refiner": "LTX Alpha mattes",
+    "vitmatte_refiner": "ViTMatte mattes",
+    "birefnet_refiner": "BiRefNet mattes",
+    "rvm_refiner": "RVM mattes",
+    "chroma_key": "Chroma key mattes",
+    "moge3": "MoGe-3 (depth / normals)",
+    "splat_gsplat": "Gaussian splat (background)",
+}
+
+
+def pass_label(plugin: str) -> str:
+    """What the artist calls a plugin: its catalog label, else its name."""
+    if plugin in _PLUGIN_LABEL:
+        return _PLUGIN_LABEL[plugin]
+    for entries in PASS_CATALOG.values():
+        for e in entries:
+            if not e.hidden and e.expansion[-1] == plugin:
+                return e.label
+    return plugin
+
+
 def has_noncommercial(keys: list[str]) -> list[ModelEntry]:
     """Return the subset of enabled models that are non-commercial —
     used by the per-submit consent dialog so we can list them
@@ -310,5 +334,6 @@ __all__ = [
     "expand_models",
     "find_entry",
     "has_noncommercial",
+    "pass_label",
     "recommended_models",
 ]
