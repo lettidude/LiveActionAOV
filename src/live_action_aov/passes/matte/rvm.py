@@ -237,6 +237,15 @@ class RVMRefinerPass(UtilityPass):
     # would just soften edges. No smoothable channels.
     smoothable_channels: list[str] = []
 
+    @classmethod
+    def stabilisable_for(cls, params: dict[str, Any]) -> list[str]:
+        """The packed `matte.*`, plus every soft `mask.*` this refiner writes
+        when it refines all masks (they are the same mattes, kept in step)."""
+        chans = super().stabilisable_for(params)
+        if params.get("refine_all_masks"):
+            chans = [*chans, "mask.*"]
+        return chans
+
     DEFAULT_PARAMS: dict[str, Any] = {
         "model_id": "PeterL1n/RobustVideoMatting",
         "variant": "mobilenetv3",  # "mobilenetv3" | "resnet50"
