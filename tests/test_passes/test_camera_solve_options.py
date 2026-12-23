@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from live_action_aov.core import vram
 from live_action_aov.core.job import Shot
 from live_action_aov.passes.camera import pycolmap_track as mod
 from live_action_aov.passes.camera.lens_prior import (
@@ -422,9 +423,11 @@ def test_release_gpu_frees_the_cache(
         cuda = _Cuda
 
     monkeypatch.setitem(__import__("sys").modules, "torch", _Torch)
+    monkeypatch.setattr(vram, "card_memory", lambda index=None: (20 * 2**30, 32 * 2**30))
     with caplog.at_level(logging.INFO):
         mod.release_gpu_for_cpu_step("COLMAP")
     assert "torch cache 3.00 -> 0.00 GB" in caplog.text
+    assert "card 12.0 / 32.0 GB used" in caplog.text  # other programs counted
 
 
 def test_release_gpu_runs_before_colmap_only_when_asked(monkeypatch: pytest.MonkeyPatch):

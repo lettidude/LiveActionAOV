@@ -114,6 +114,20 @@ def worker_device(
     return ["--device", "cuda"], {"CUDA_VISIBLE_DEVICES": card}
 
 
+def no_spill_args(device: str = "") -> list[str]:
+    """Worker arguments that hold it to the GPU memory free now. The worker's
+    own environment only has torch's figure, which on Windows leaves other
+    programs out, so the driver's figure is read here and handed over (after
+    giving back this process's own unused cache). Unreadable = left out: the
+    worker goes by torch alone."""
+    from live_action_aov.core.device import cuda_index, empty_cache
+    from live_action_aov.core.vram import card_memory
+
+    empty_cache()
+    card = card_memory(cuda_index(device) or 0)
+    return ["--no-spill"] + ([] if card is None else ["--card-free", str(card[0])])
+
+
 def run_sam31(
     frames: np.ndarray,
     concepts: list[str],
@@ -159,7 +173,7 @@ def run_sam31(
             cmd += ["--checkpoint", checkpoint]
         cmd += device_args
         if no_spill:
-            cmd += ["--no-spill"]
+            cmd += no_spill_args(device)
         _log.info(
             "SAM 3.1: %d frames, concepts %s, seed frame %d%s",
             len(frames),
@@ -444,7 +458,7 @@ def _call_worker(
     if free_between:
         cmd += ["--free-between"]
     if no_spill:
-        cmd += ["--no-spill"]
+        cmd += no_spill_args(device)
     if not primary:
         cmd += ["--no-primary"]
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "VIRTUAL_ENV"))}

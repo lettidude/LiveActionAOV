@@ -1985,6 +1985,8 @@ def release_gpu_for_cpu_step(step: str) -> None:
     what this run still holds. Never initialises CUDA itself."""
     import gc
 
+    from live_action_aov.core.vram import free_memory
+
     gc.collect()
     torch: Any = sys.modules.get("torch")
     try:
@@ -1997,7 +1999,7 @@ def release_gpu_for_cpu_step(step: str) -> None:
     before = torch.cuda.memory_reserved() / 2**30
     torch.cuda.empty_cache()
     after = torch.cuda.memory_reserved() / 2**30
-    free_b, total_b = torch.cuda.mem_get_info()
+    free_b, total_b = free_memory() or torch.cuda.mem_get_info()
     _log.info(
         "Camera solve: GPU released before %s (CPU only): torch cache %.2f -> %.2f GB "
         "(%.2f GB still in use by tensors); card %.1f / %.1f GB used, other programs included.",

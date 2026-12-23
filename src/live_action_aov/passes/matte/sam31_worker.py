@@ -58,11 +58,15 @@ Usage: python sam31_worker.py --frames DIR --out DIR --concepts '["person"]'
        --seed N [--checkpoint FILE] [--repo facebook/sam3.1] [--device cuda]
        [--max-objects N] [--post-batch N] [--seeds JSON] [--tiles JSON] [--crops]
        [--tile-max-objects N] [--free-between] [--no-primary] [--no-spill]
+       [--card-free BYTES]
 
 `--no-spill`: hold torch to the GPU memory that is free when the worker
 starts. On Windows the driver can otherwise spill a run that does not fit
 into system RAM and finish many times slower; held, it stops with an
 out-of-memory error instead, which the matte pass turns into a SAM 3 run.
+`--card-free BYTES`: what the driver said was free just before the start,
+other programs counted (torch leaves them out on Windows); the hold uses
+the lower of the two. Left out: torch's figure alone.
 """
 
 from __future__ import annotations
@@ -77,14 +81,18 @@ import time
 from typing import Any
 
 
-def _hold_to_free_memory(torch_mod: Any, margin_gb: float = 0.5) -> str:
+def _hold_to_free_memory(torch_mod: Any, margin_gb: float = 0.5, card_free: int = 0) -> str:
     """`--no-spill`: cap this process's torch allocations at the GPU memory
     free now (less `margin_gb` for the CUDA context), so a run that does not
-    fit raises out-of-memory instead of spilling into system RAM."""
+    fit raises out-of-memory instead of spilling into system RAM.
+    `card_free` > 0: the driver's free bytes, used when lower than torch's."""
     free, total = torch_mod.cuda.mem_get_info()
+    others = 0 < card_free < free
+    free = card_free if others else free
     frac = max(0.05, min(1.0, (free - margin_gb * 1e9) / total))
     torch_mod.cuda.set_per_process_memory_fraction(frac)
-    return f"no spill: torch held to {frac * total / 1e9:.1f} GB of {total / 1e9:.1f} GB"
+    line = f"no spill: torch held to {frac * total / 1e9:.1f} GB of {total / 1e9:.1f} GB"
+    return line + (" (memory used by other programs counted)" if others else "")
 
 
 def _shims() -> None:
@@ -341,6 +349,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-primary", action="store_true", help="no session must work")
     ap.add_argument("--device", default="", help="'' = the default; cuda = an NVIDIA card or stop")
     ap.add_argument("--no-spill", action="store_true", help="hold torch to the free GPU memory")
+    ap.add_argument("--card-free", type=int, default=0, help="the driver's free bytes; 0 = unknown")
     a = ap.parse_args(argv)
     if a.device and a.device != "cuda":
         print(f"SAM 3.1 runs on an NVIDIA card only (asked for {a.device})", file=sys.stderr)
@@ -355,7 +364,7 @@ def main(argv: list[str] | None = None) -> int:
     from sam3.model_builder import build_sam3_multiplex_video_predictor
 
     if a.no_spill and torch.cuda.is_available():
-        print(_hold_to_free_memory(torch), flush=True)
+        print(_hold_to_free_memory(torch, card_free=a.card_free), flush=True)
     _shims()
     n = len(glob.glob(os.path.join(a.frames, "*.jpg")))
     if n == 0:

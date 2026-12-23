@@ -75,8 +75,30 @@ def test_the_pass_passes_its_no_spill_setting(monkeypatch: pytest.MonkeyPatch) -
     assert got == [True, False, False]
 
 
-def test_the_worker_holds_torch_to_the_free_memory() -> None:
-    worker = _load_worker()
+def test_the_driver_free_memory_is_handed_to_the_worker(monkeypatch: pytest.MonkeyPatch) -> None:
+    from live_action_aov.core import vram
+
+    asked: list[int] = []
+
+    def card(index: int = 0) -> tuple[int, int]:
+        asked.append(index)
+        return 20 * 2**30, 32 * 2**30
+
+    monkeypatch.setattr(vram, "card_memory", card)
+    for run in (_cmd_of, _small_cmd_of):
+        cmd = run(monkeypatch, no_spill=True)
+        assert cmd[cmd.index("--card-free") + 1] == str(20 * 2**30)
+        assert "--card-free" not in run(monkeypatch)  # no hold: nothing asked
+    assert asked == [0, 0]
+    _cmd_of(monkeypatch, no_spill=True, device="cuda:1")
+    assert asked[-1] == 1  # the run's own card
+    monkeypatch.setattr(vram, "card_memory", lambda index=0: None)
+    cmd = _cmd_of(monkeypatch, no_spill=True)
+    assert "--no-spill" in cmd and "--card-free" not in cmd
+
+
+def _hold(**kw: Any) -> tuple[float, str]:
+    """The worker's hold on a card where torch reads 20 of 32 GB free."""
     calls: list[float] = []
 
     class _Cuda:
@@ -91,9 +113,25 @@ def test_the_worker_holds_torch_to_the_free_memory() -> None:
     class _Torch:
         cuda = _Cuda
 
-    line = worker._hold_to_free_memory(_Torch)
-    assert calls and abs(calls[0] - 19.5 / 32) < 1e-9
+    line = _load_worker()._hold_to_free_memory(_Torch, **kw)
+    assert len(calls) == 1
+    return calls[0], line
+
+
+def test_the_worker_holds_torch_to_the_free_memory() -> None:
+    frac, line = _hold()
+    assert abs(frac - 19.5 / 32) < 1e-9
     assert "19.5 GB of 32.0 GB" in line
+
+
+def test_the_worker_counts_other_programs() -> None:
+    frac, line = _hold(card_free=12_000_000_000)
+    assert abs(frac - 11.5 / 32) < 1e-9
+    assert "11.5 GB of 32.0 GB" in line and "other programs" in line
+
+
+def test_the_hold_is_unchanged_when_nobody_else_uses_the_card() -> None:
+    assert _hold(card_free=31_000_000_000) == _hold() == _hold(card_free=0)
 
 
 def test_out_of_memory_reads_as_a_sentence() -> None:

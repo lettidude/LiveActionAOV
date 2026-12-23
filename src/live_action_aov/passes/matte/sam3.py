@@ -165,36 +165,14 @@ def _total_vram_gb(index: int = 0) -> float | None:
         return None
 
 
-def _free_vram_gb() -> tuple[float, float] | None:
-    """(free, total) GB of the first CUDA card as the driver sees it, all
-    processes included, or None when it can't be read. Asks nvidia-smi
-    (no CUDA context of our own); torch when that is missing."""
-    import shutil
-    import subprocess
+def _free_vram_gb(index: int = 0) -> tuple[float, float] | None:
+    """(free, total) GB of a CUDA card as the driver sees it, all processes
+    included, or None when it can't be read. Asks nvidia-smi (no CUDA
+    context of our own); torch when that is missing."""
+    from live_action_aov.core.vram import card_memory, torch_memory
 
-    exe = shutil.which("nvidia-smi")
-    if exe:
-        try:
-            out = subprocess.run(
-                [exe, "--query-gpu=memory.free,memory.total", "--format=csv,noheader,nounits"],
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=False,
-            ).stdout.splitlines()
-            free, total = (float(v) / 1024.0 for v in out[0].split(","))
-            return free, total
-        except Exception:
-            pass
-    try:
-        import torch
-
-        if not torch.cuda.is_available():
-            return None
-        free_b, total_b = torch.cuda.mem_get_info(0)
-        return free_b / 2**30, total_b / 2**30
-    except Exception:
-        return None
+    got = card_memory(index) or torch_memory(index)
+    return None if got is None else (got[0] / 2**30, got[1] / 2**30)
 
 
 def _mask_ram_message(n_inst: int, n_frames: int, h: int, w: int, peak_bytes: int) -> str:
@@ -1266,7 +1244,8 @@ class SAM3MattePass(UtilityPass):
         mode = str(self.params.get("sam31_max_vram_check", "warn")).lower()
         if mode == "off" or n_sessions <= 1:
             return
-        got = _free_vram_gb()
+        card = cuda_index(forced_device(self.device_support))
+        got = _free_vram_gb() if card is None else _free_vram_gb(card)
         if got is None:
             return
         free, total = got

@@ -111,7 +111,7 @@ first list: those are the defaults that changed.
   decode. The run report also warns when two LTX calls do not agree where they join.
 - **SAM 3.1 out of GPU memory: a plain message**, and with the automatic detector a shot too big for the
   card goes to SAM 3 instead of spilling into system RAM (`sam31_no_spill: false` for the old
-  behaviour). On Windows, memory held by other programs is not counted: close them for a heavy shot.
+  behaviour). The memory check counts other programs using the card: close them for a heavy shot.
 - **`liveaov setup-sam31`** installs the SAM 3.1 environment in a folder the matte pass finds by itself.
 
 ### Steadier passes over time
