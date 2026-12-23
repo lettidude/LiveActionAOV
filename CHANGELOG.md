@@ -197,6 +197,10 @@ uses [semantic versioning](https://semver.org/).
   MoGe-3 depth / normals / position passes use MoGe-3's own lens estimate instead, the log says so,
   and the camera is labelled WEAK (or FAILED - DO NOT USE) in its JSON and Nuke label. Cameras with
   a normal lens are unchanged. `camera_pycolmap` param `lens_fov_x_deg_range` (None = off).
+- **Nuke vector names now match VectorBlur's direction.** `forward.u/v` and `backward.u/v` use
+  Nuke's axes (v points up). Older renders had v upside down, so diagonal motion blurred along the
+  mirrored diagonal. If a script of yours negates `forward.v` to compensate, remove that for new
+  renders (new EXRs carry `liveaov/flow/nuke_aliases_v = up`). `motion.x/y` and `back.x/y` are unchanged.
 - **Gaussian splat: one frame could come out washed out** while the others were fine. Fixed; the
   report gains `holdout_psnr_min_db` and `polish_steps`, and the log warns about a weak frame. Areas
   the camera never saw behind the masked objects are still a guess: check `splat.A`.
