@@ -164,8 +164,8 @@ first list: those are the defaults that changed.
 
 ### Nuke, command line and the rest
 - The comp script's matte nodes say which engine made them.
-- **The comp script's plate Read has the shot's colourspace** (detected, or the one you chose), so
-  display and log plates open right in Nuke.
+- **The comp script's plate Read has the shot's colourspace**, so display and log plates open right in
+  Nuke: in the app the one in the Colour tab, on the command line the one given with `--colorspace`.
 - **Any pass parameter from the command line**: `--set <pass>.<param>=<value>`, repeatable.
 - Video Depth Anything can deliver metres (`metric: true`).
 - ComfyUI not running is said in plain words.
