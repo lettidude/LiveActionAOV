@@ -204,3 +204,54 @@ def test_second_conversion_folder_is_not_offered_as_a_plate(tmp_path: Path, liba
 def test_probe_is_unchanged(tmp_path: Path) -> None:
     movie = _y4m(tmp_path / "log.y4m", _grey_ramp(10), "422p10", "FULL")
     assert probe_movie(movie).frames in (0, 3)
+
+
+# --- the camera's XML file ----------------------------------------------------
+
+
+def _sony_xml(gamma: str, primaries: str, root: str = "NonRealTimeMeta") -> str:
+    return (
+        f'<?xml version="1.0" encoding="UTF-8"?><{root} xmlns="urn:x"><AcquisitionRecord>'
+        '<Group name="CameraUnitMetadataSet">'
+        f'<Item name="CaptureGammaEquation" value="{gamma}"/>'
+        f'<Item name="CaptureColorPrimaries" value="{primaries}"/>'
+        f"</Group></AcquisitionRecord></{root}>"
+    )
+
+
+@pytest.mark.parametrize(
+    ("movie", "xml", "want"),
+    [
+        ("C0001.MP4", _sony_xml("s-log3-cine", "s-gamut3-cine"), "sony_slog3_cine"),
+        ("C0001.MXF", _sony_xml("s-log3", "s-gamut3"), "sony_slog3"),
+        ("C0001.mov", _sony_xml("s-log3-cine", "s-gamut3-cine"), None),  # a transcode
+        ("C0001.MP4", _sony_xml("rec709", "rec709"), None),
+        ("C0001.MP4", _sony_xml("s-log3", "s-gamut3", root="Other"), None),
+        ("C0001.MP4", "not xml <", None),
+        ("C0001.MP4", None, None),
+    ],
+)
+def test_colourspace_from_the_camera_file(
+    tmp_path: Path, movie: str, xml: str | None, want: str | None
+) -> None:
+    if xml is not None:
+        (tmp_path / "C0001M01.XML").write_text(xml, encoding="utf-8")
+    assert movie_ingest.colourspace_from_camera_file(tmp_path / movie) == want
+
+
+@pytest.mark.parametrize("tagged", [None, "rec709_display"])
+def test_camera_file_is_a_guess_and_movie_tags_come_first(
+    tmp_path: Path, libav: None, monkeypatch: pytest.MonkeyPatch, tagged: str | None
+) -> None:
+    from live_action_aov.io.colorspace_detect import detect_colorspace
+    from live_action_aov.io.oiio_io import read_exr
+
+    # The content decides the container, so a raw test movie can be `.mp4`.
+    movie = _y4m(tmp_path / "C0001.mp4", _grey_ramp(10), "422p10", "FULL")
+    (tmp_path / "C0001M01.XML").write_text(_sony_xml("s-log3-cine", "s-gamut3-cine"))
+    monkeypatch.setattr(movie_ingest, "colourspace_from_tags", lambda info: tagged)
+    conv = convert_movie(movie, tmp_path / "source")
+    _, attrs = read_exr(conv.folder / "C0001.1001.png")
+    found = detect_colorspace(attrs)
+    assert found.detected == (tagged or "sony_slog3_cine") and not found.confident
+    assert found.source == ("movie tags" if tagged else "camera file")

@@ -16,6 +16,9 @@ uses [semantic versioning](https://semver.org/).
 
 ### Added
 - The import log and `<name>.movie.json` say which range the movie is tagged with and which one was used.
+- **Sony clips: the camera's XML file gives the colourspace guess.** When the movie has no colour tags
+  and its `...M01.XML` sits next to it, the Colour tab suggests S-Log3 from there. It is a guess with a
+  question mark, like every movie colourspace, and you can override it.
 
 ## [0.13.0] — 2026-12-23
 

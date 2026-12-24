@@ -47,6 +47,7 @@ from collections.abc import Callable, Generator, Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO
+from xml.etree import ElementTree
 
 if TYPE_CHECKING:
     import numpy as np
@@ -179,6 +180,35 @@ def colourspace_from_tags(info: MovieInfo) -> str | None:
     if t == 8:
         return "lin_rec709"
     return None
+
+
+#: (gamma, primaries) in a Sony clip's XML -> our colourspace name.
+_SONY_XML_NAMES = {
+    ("s-log3-cine", "s-gamut3-cine"): "sony_slog3_cine",
+    ("s-log3", "s-gamut3-cine"): "sony_slog3_cine",
+    ("s-log3", "s-gamut3"): "sony_slog3",
+}
+
+
+def colourspace_from_camera_file(movie: Path) -> str | None:
+    """The colourspace a Sony camera wrote in the XML next to its clip
+    (`C0001.MP4` + `C0001M01.XML`), or None. Only for the camera's own file
+    types: a `.mov` of the same name is a transcode and may be graded."""
+    if movie.suffix.lower() not in (".mp4", ".mxf"):
+        return None
+    xml = movie.with_name(f"{movie.stem}M01.XML")
+    try:
+        if not xml.is_file() or xml.stat().st_size > 4_000_000:
+            return None
+        root = ElementTree.fromstring(xml.read_bytes())
+    except (OSError, ElementTree.ParseError, LookupError, ValueError):
+        return None
+    if root.tag.rpartition("}")[2] != "NonRealTimeMeta":
+        return None
+    items = {e.get("name"): (e.get("value") or "").lower() for e in root.iter() if e.get("name")}
+    return _SONY_XML_NAMES.get(
+        (items.get("CaptureGammaEquation", ""), items.get("CaptureColorPrimaries", ""))
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -591,6 +621,8 @@ def convert_movie(
     dest.mkdir(parents=True, exist_ok=True)
     pattern = frame_pattern(stem)
     colour = colourspace_from_tags(info)
+    # The camera's own file only speaks where the movie's tags say nothing.
+    camera = colourspace_from_camera_file(movie) if colour is None else None
     tc_start = (
         timecode_to_frames(info.timecode, info.tc_rate)
         if info.timecode and info.tc_rate and not info.tc_drop_frame
@@ -616,7 +648,9 @@ def convert_movie(
             spec.attribute("Software", "LiveActionAOV movie import")
             spec.attribute("laov:source_movie", str(movie))
             spec.attribute("laov:movie_colour_tags", colour_tags_label(info))
-            spec.attribute("laov:movie_colorspace", colour or "")
+            spec.attribute("laov:movie_colorspace", colour or camera or "")
+            if camera:
+                spec.attribute("laov:movie_colorspace_from", "camera file")
             spec.attribute("laov:decoder", decoder)
             if levels.accurate:
                 spec.attribute("laov:movie_levels", levels.label)
@@ -651,6 +685,7 @@ def convert_movie(
         "decoder": decoder,
         "levels": levels.as_json(),
         "colorspace_from_tags": colour,
+        "colorspace_from_camera_file": camera,
         "colour_tags": colour_tags_label(info),
         "movie": asdict(info),
     }
@@ -676,6 +711,7 @@ __all__ = [
     "MovieError",
     "MovieInfo",
     "colour_tags_label",
+    "colourspace_from_camera_file",
     "colourspace_from_tags",
     "convert_movie",
     "frame_pattern",

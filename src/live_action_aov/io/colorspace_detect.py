@@ -279,6 +279,13 @@ def _detect_movie_frames(
 ) -> DetectedColorspace:
     tags = str(attrs.get("laov:movie_colour_tags", "") or "no colour tags")
     name = str(attrs.get("laov:movie_colorspace", "") or "")
+    if name and attrs.get("laov:movie_colorspace_from") == "camera file":
+        return DetectedColorspace(
+            detected=name,
+            reason="from the camera's XML file next to the movie - check the picture",
+            confident=False,
+            source="camera file",
+        )
     if name:
         return DetectedColorspace(
             detected=name,
