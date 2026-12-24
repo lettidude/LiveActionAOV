@@ -4,7 +4,11 @@ not help the run report says so. ComfyUI is a fake that misses who it is told.""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import json
+import threading
+import time
+from collections.abc import Callable, Iterator
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -12,7 +16,7 @@ import numpy as np
 import pytest
 
 import live_action_aov
-from live_action_aov.core.cancel import CancelledError, StepStopped
+from live_action_aov.core.cancel import CancelledError, CancelToken, StepStopped, running
 from live_action_aov.core.job import Job, PassConfig, Shot
 from live_action_aov.core.pass_base import License, PassType, TemporalMode, UtilityPass
 from live_action_aov.core.registry import get_registry
@@ -233,6 +237,115 @@ def test_a_second_try_that_breaks_falls_back(caplog: pytest.LogCaptureFixture) -
     _Ltx.error = CancelledError("cancelled")
     with pytest.raises(CancelledError):
         _window(_tracks(**PEOPLE))
+
+
+# --- Skip and Cancel during the second try --------------------------------------
+
+
+class _Comfy(BaseHTTPRequestHandler):
+    """Answers the first prompt with a matte without the main person, and never
+    finishes the second one. Somebody else's job waits behind it."""
+
+    prompts: ClassVar[int] = 0
+    posts: ClassVar[list[tuple[str, Any]]] = []
+    polled: ClassVar[threading.Event] = threading.Event()
+    broken: ClassVar[threading.Event | None] = None  # drop the poll once it is set
+
+    def log_message(self, *a: object) -> None:
+        pass
+
+    def _send(self, body: bytes) -> None:
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:
+        import cv2
+
+        cls = type(self)
+        if self.path.startswith("/view"):
+            img = np.full((128, 256, 3), 25, np.uint8)
+            y0, y1, x0, x1 = BOX["extra"]
+            img[y0 * 128 // H : y1 * 128 // H, x0 * 256 // W : x1 * 256 // W] = 230
+            self._send(cv2.imencode(".png", img)[1].tobytes())
+        elif self.path == "/history/p1":
+            im = {"filename": "a.png", "subfolder": "", "type": "temp"}
+            outputs = {"21": {"images": [im] * 17}}
+            self._send(
+                json.dumps({"p1": {"status": {"completed": True}, "outputs": outputs}}).encode()
+            )
+        elif self.path == "/queue":
+            queue = {"queue_running": [[0, "p2"]], "queue_pending": [[1, "theirs"]]}
+            self._send(json.dumps(queue).encode())
+        else:
+            cls.polled.set()
+            if cls.broken is not None:
+                cls.broken.wait(10)
+                self.connection.close()  # ComfyUI goes away in the same moment
+                return
+            self._send(b"{}")
+
+    def do_POST(self) -> None:
+        cls = type(self)
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        cls.posts.append((self.path, body))
+        if self.path == "/prompt":
+            cls.prompts += 1
+        self._send(json.dumps({"prompt_id": f"p{cls.prompts}"}).encode())
+
+
+class _Http(_Ltx):
+    """The real calls to ComfyUI, against `_Comfy`."""
+
+    _run_ltx = LTXAlphaRefinerPass._run_ltx
+
+
+@pytest.fixture
+def comfy() -> Iterator[str]:
+    _Comfy.prompts, _Comfy.posts, _Comfy.broken = 0, [], None
+    _Comfy.polled = threading.Event()
+    srv = HTTPServer(("127.0.0.1", 0), _Comfy)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_port}"
+    srv.shutdown()
+    srv.server_close()
+
+
+@pytest.mark.parametrize("connection", ["fine", "breaks"])
+@pytest.mark.parametrize("stop", ["skip_step", "skip_shot", "cancel"])
+def test_a_stop_in_the_second_try_ends_the_step(
+    comfy: str, caplog: pytest.LogCaptureFixture, stop: str, connection: str
+) -> None:
+    """At once, without the ViTMatte fallback, and never as "the second try did
+    not work" - also when the connection breaks in the same moment. In ComfyUI
+    only our own second job is ended."""
+    token = CancelToken()
+    asked = threading.Event()
+    if connection == "breaks":
+        _Comfy.broken = asked
+    p = _Http({**SMALL, "comfy_url": comfy, "send_frames": "path"})
+    p.run_notes = {}
+    p.ingest_artifacts(_tracks(**PEOPLE))
+    at: list[float] = []
+
+    def artist() -> None:
+        assert _Comfy.polled.wait(20)
+        at.append(time.monotonic())
+        getattr(token, stop)()
+        asked.set()
+
+    t = threading.Thread(target=artist)
+    t.start()
+    with pytest.raises(StepStopped), running(token), token.step("t_ltx"):
+        p.run_shot(_Reader(), frame_range=(1, N))
+    t.join()
+    assert time.monotonic() - at[0] < 3.0
+    assert _Comfy.prompts == 2 and _Vit.calls == 0
+    assert p.run_notes["tries"] == [] and "did not work" not in caplog.text
+    assert p.params["seed"] == SEED
+    if connection == "fine":
+        ends = [b for path, b in _Comfy.posts if path in ("/interrupt", "/queue")]
+        assert ends == [{"delete": ["p2"]}, {"prompt_id": "p2"}]
 
 
 def test_skip_during_the_second_try_stops_the_step() -> None:

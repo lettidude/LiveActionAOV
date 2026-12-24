@@ -573,6 +573,7 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
         first = (self._fg_work, self._owner, self._owner_ids, self.chunk_joins, self.params)
         try:
             if self._second is None:
+                cancel.stop_point()
                 _log.info(
                     "LTX alpha: '%s' (track %s) is missing in this result: one more try with "
                     "another seed.",
@@ -588,6 +589,7 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
         except CancelledError:
             raise
         except (RuntimeError, OSError, ValueError, KeyError) as e:
+            cancel.stop_point()  # it broke while it was being stopped: no fallback
             _log.warning("LTX alpha: the second try did not work (%s).", e)
             self._second_failed = True
             return None
