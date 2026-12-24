@@ -352,11 +352,17 @@ class OllamaNamer:
         try:
             listed = self._call("GET", "/api/tags", None, timeout=3.0)["models"]
         except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
-            return "Suggest names needs Ollama, and it is not running on this machine."
+            return (
+                "Suggest names needs Ollama, and it is not running on this machine. "
+                "Menu Models > Models… says how to get it."
+            )
         for m in listed:
             if m.get("name") == self.model and not m.get("remote_host"):
                 return ""
-        return "Suggest names needs its naming model, and it is not on this machine."
+        return (
+            "Suggest names needs its naming model, and it is not on this machine. "
+            "Menu Models > Models… says how to get it."
+        )
 
     def names(self, frame: np.ndarray, stop: threading.Event) -> list[str]:
         import cv2

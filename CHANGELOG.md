@@ -6,6 +6,14 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Suggest names** (Masks tab, optional). SAM only finds the names it is given: this button looks at the
+  shot and suggests them, for one shot or for all the loaded ones. It then tries each name on a few
+  frames and shows on how many SAM finds it. You tick what you want; names you typed stay, and nothing
+  runs by itself. It needs [Ollama](https://ollama.com), which you install yourself, and your plates stay
+  on your machine: see *Suggest names* in docs/install.md. On the command line:
+  `liveaov suggest-names <folder>` prints the names.
+
 ## [0.13.0] — 2026-12-23
 
 Mattes that keep the small and late people, depth in metres that holds still, part of a shot

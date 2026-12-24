@@ -307,6 +307,37 @@ By hand, the same steps (PowerShell, one line at a time; any folder):
 The checkpoint (`sam3.1_multiplex.pt`, ~3.5 GB) downloads to the Hugging Face
 cache on the first run.
 
+### Suggest names (optional)
+
+*Suggest names* in the Masks tab looks at a few frames and proposes names for
+the mattes. It uses a small vision model, **Qwen3.5 4B** (Apache-2.0, paid work
+OK), that runs in **Ollama** on your own machine. Neither comes with
+LiveActionAOV; without them the button is off and everything else works.
+
+1. Install Ollama from [ollama.com/download](https://ollama.com/download) and
+   start it. Its code is MIT; its website and app have their own
+   [terms](https://ollama.com/terms).
+2. Get the model once (3.4 GB):
+
+   ```powershell
+   ollama pull qwen3.5:4b
+   ```
+
+3. Open the Masks tab: the button turns on by itself.
+
+- **Your plates stay on the machine.** LiveActionAOV only talks to the Ollama
+  on the same computer, never to one on another address, and does not use
+  Ollama's cloud models. To switch those off in Ollama altogether, set
+  `OLLAMA_NO_CLOUD=1` and restart it.
+- The check "found on 4 of 5 frames" needs SAM 3.1 (above). Without it you get
+  the names, not the counts.
+- Both models are unloaded before a run starts. If memory or the graphics card
+  is too full, the app says so instead of trying.
+- Tried on an RTX 5090 so far, not on smaller cards.
+- A machine without internet: Ollama keeps its models in
+  `C:\Users\<you>\.ollama\models` (`OLLAMA_MODELS` changes that). Get the model
+  on another machine and copy that folder. We have not tried this ourselves.
+
 ## Alternate GPU configurations
 
 The default pin (cu128 via `[tool.uv.sources]` in `pyproject.toml`)

@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from live_action_aov.core.suggest_names import OllamaNamer
 from live_action_aov.models import manager as mm
 
 _SETTINGS = ("LiveActionAOV", "LiveActionAOV")
@@ -119,6 +120,14 @@ class LicenceDialog(QDialog):
         return [] if self._tick is None else ["all"] if self._tick.isChecked() else []
 
 
+#: The one model that is not in the table: Ollama keeps it, not our cache.
+SUGGEST_NAMES_NOTE = (
+    "Suggest names (Masks tab, optional) uses <b>Qwen3.5 4B</b> by the Qwen team, Apache-2.0, "
+    "paid work OK. It runs in <a href='https://ollama.com/download'>Ollama</a>, which you install "
+    f"yourself. Then, once, in a terminal: <code>ollama pull {OllamaNamer.model}</code> (3.4 GB)."
+)
+
+
 class ModelsDialog(QDialog):
     #: Emitted when "Show non-commercial models" changes (the Passes list follows).
     noncommercial_toggled = Signal(bool)
@@ -163,6 +172,11 @@ class ModelsDialog(QDialog):
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self._table.cellDoubleClicked.connect(self._open_page)
         lay.addWidget(self._table, 3)
+        self.suggest_note = QLabel(SUGGEST_NAMES_NOTE)
+        self.suggest_note.setWordWrap(True)
+        self.suggest_note.setOpenExternalLinks(True)
+        self.suggest_note.setStyleSheet("color: #aaa;")
+        lay.addWidget(self.suggest_note)
 
         row = QHBoxLayout()
         self._btn_default = QPushButton("Select default set")

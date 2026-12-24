@@ -356,3 +356,16 @@ def test_eight_long_names_fit_the_panel(window: main_window.MainWindow) -> None:
         app.setStyle(style)
         app.setPalette(palette)
         app.setStyleSheet(sheet)
+
+
+def test_the_models_window_says_how_to_get_it(tmp_path: Path) -> None:
+    from live_action_aov.gui.models_dialog import ModelsDialog
+    from live_action_aov.models import manager as mm
+
+    _app = QApplication.instance() or QApplication([])
+    dlg = ModelsDialog(dirs=mm.CacheDirs(tmp_path / "hf", tmp_path / "torch"))
+    text = dlg.suggest_note.text()
+    assert f"ollama pull {sn.OllamaNamer.model}" in text and "Apache-2.0" in text
+    install = Path(__file__).parents[2] / "docs" / "install.md"
+    assert f"ollama pull {sn.OllamaNamer.model}" in install.read_text(encoding="utf-8")
+    dlg.deleteLater()

@@ -215,6 +215,7 @@ LiveActionAOV is glue and comp sense on top of research that other people publis
 | Model | Used here for | Made by | Licence | Paid work |
 |---|---|---|---|---|
 | [SAM 3 / SAM 3.1](https://github.com/facebookresearch/sam3) | finding and tracking the objects | Meta AI (FAIR) | SAM License | yes (no military use; gated download) |
+| [Qwen3.5 4B](https://huggingface.co/Qwen/Qwen3.5-4B) | *Suggest names*, optional, in your [Ollama](https://github.com/ollama/ollama) (MIT) | Qwen team, Alibaba | Apache-2.0 | yes |
 | [LTX-2.5](https://github.com/Lightricks/LTX-2) + alpha-gen IC-LoRA | soft mattes, in your ComfyUI | Lightricks | LTX-2 Community License | yes under USD 10M of yearly revenue, a Lightricks licence above |
 | [ViTMatte](https://github.com/hustvl/ViTMatte) | soft mattes without ComfyUI | HUST Vision Lab | MIT (code), Apache-2.0 (weights) | yes |
 | [BiRefNet](https://github.com/ZhengPeng7/BiRefNet) | guide for ViTMatte, portrait mattes | Peng Zheng and co-authors | MIT | yes |
