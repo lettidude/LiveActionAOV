@@ -24,12 +24,20 @@ from typing import Any, Literal
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
+LicenceLevel = Literal["free", "conditions", "research"]
+
 
 class License(BaseModel):
     """Per-plugin license declaration.
 
-    The CLI license gate reads `commercial_use`; non-commercial passes require
-    `--allow-noncommercial` to run (design §17).
+    Three levels, see `level`:
+
+    - ``free``: paid work is fine (`commercial_use=True`);
+    - ``conditions``: paid work is fine once `conditions` are met
+      (`commercial_use=True`): one line for the artist, with `terms_url`. Shown
+      once in the app, printed by the CLI, written in the header and the report;
+    - ``research``: `commercial_use=False`. The CLI needs `--allow-noncommercial`
+      (design §17) and the app asks before each run.
 
     `commercial_tool_resale` is used to distinguish models like CorridorKey
     where outputs are commercially OK but the tool/inference itself cannot be
@@ -40,6 +48,14 @@ class License(BaseModel):
     commercial_use: bool
     commercial_tool_resale: bool = True
     notes: str = ""
+    conditions: str = ""
+    terms_url: str = ""
+
+    @property
+    def level(self) -> LicenceLevel:
+        if not self.commercial_use:
+            return "research"
+        return "conditions" if self.conditions else "free"
 
 
 class MacSupport(str, Enum):

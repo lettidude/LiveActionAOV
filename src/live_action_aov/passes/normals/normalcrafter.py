@@ -26,12 +26,12 @@ licensed, kept verbatim with its LICENSE alongside) and load through it.
 Licence
 -------
 
-NormalCrafter's own code is MIT and the retrained weights are Apache-2.0,
-but the UNet inherits Stable Video Diffusion's architecture + initial
-weights — so the combined package is effectively SVD-NC (non-commercial).
-For internal pipelines that's fine. The pass declares
-`commercial_use=False` and the CLI gates it behind
-`--allow-noncommercial`.
+NormalCrafter's own code is MIT and its page labels the weights Apache-2.0.
+They are fine-tuned from Stable Video Diffusion XT, which is under the
+Stability AI Community License: paid work is free up to a yearly revenue
+limit, after a free registration. The pass follows those terms
+(`License.conditions`). The licence and its notice ship with the app in
+`live_action_aov/licences/stability_ai_community/`.
 
 Outputs (spec §5.1, channels.py)
 --------------------------------
@@ -85,6 +85,7 @@ from live_action_aov.core.pass_base import (
 )
 from live_action_aov.core.runtime_env import load_local_first
 from live_action_aov.io.channels import CH_N_X, CH_N_Y, CH_N_Z
+from live_action_aov.licences import STABILITY
 from live_action_aov.passes.normals.dsine import _convert_axes
 
 
@@ -93,15 +94,14 @@ class NormalCrafterPass(UtilityPass):
     version = "0.2.0"
     license = License(
         spdx="MIT+Apache-2.0+SVD-Community",
-        commercial_use=False,
+        commercial_use=True,
         commercial_tool_resale=False,
+        conditions=STABILITY.line,
+        terms_url=STABILITY.url,
         notes=(
-            "NormalCrafter's own code is MIT and its weights are Apache-2.0, "
-            "but it is built on Stable Video Diffusion, now under the Stability "
-            "AI Community License (paid use only below a revenue threshold, "
-            "with registration), and its authors ask for business enquiries. "
-            "Kept non-commercial here until that is cleared. Gated behind "
-            "--allow-noncommercial."
+            "NormalCrafter's code is MIT and its page labels the weights Apache-2.0. "
+            "Its base model, Stable Video Diffusion, follows the Stability AI Community "
+            "License. Powered by Stability AI."
         ),
     )
     device_support = DeviceSupport(mac=MacSupport.UNAVAILABLE, mac_notes="fp16 video diffusion.")

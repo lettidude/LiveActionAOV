@@ -6,6 +6,15 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **NormalCrafter is back in the Normals list.** Paid work is free under US$1M of yearly revenue, after a
+  free registration with Stability AI: a line under the pass says so, with the link, and a note explains
+  it once. On the command line it no longer needs `--allow-noncommercial`. MoGe-3 stays the default.
+- **Clearer licence words** in the app, on the command line and in the docs: what you can do, what to do
+  first, and where the terms are. *Show non-commercial models* is now *Show research-only models*; which
+  models it hides (DSINE, DepthCrafter, DepthPro) and how they ask before a run have not changed.
+- The run report and the EXR header keep NormalCrafter's conditions for paid work.
+
 ## [0.13.0] — 2026-12-23
 
 Mattes that keep the small and late people, depth in metres that holds still, part of a shot

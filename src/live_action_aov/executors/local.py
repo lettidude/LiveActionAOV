@@ -814,6 +814,8 @@ class LocalExecutor(Executor):
                     attrs[f"{METADATA_NAMESPACE}/{key}/version"] = cls.version
                     attrs[f"{METADATA_NAMESPACE}/{key}/license"] = lic.spdx
                     attrs[f"{METADATA_NAMESPACE}/{key}/commercial"] = lic.commercial_use
+                    if lic.conditions:
+                        attrs[f"{METADATA_NAMESPACE}/{key}/license_conditions"] = lic.conditions
                 if matte_refiner_cls is not None:
                     # `matte/commercial` is a downstream QC shortcut: the
                     # deliverable is commercial-safe iff the refiner is

@@ -62,8 +62,7 @@ class DepthCrafterPass(UtilityPass):
             "DepthCrafter (Tencent) code and weights are under Tencent's own "
             "DepthCrafter licence: academic, research and education use only, "
             "no commercial or production use. It is also fine-tuned from Stable "
-            "Video Diffusion. Declared Apache-2.0 here until 2026-11-12, which "
-            "was wrong. Gated behind --allow-noncommercial."
+            "Video Diffusion. Runs with --allow-noncommercial."
         ),
     )
     device_support = DeviceSupport(mac=MacSupport.UNAVAILABLE, mac_notes="fp16 video diffusion.")

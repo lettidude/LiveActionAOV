@@ -60,9 +60,9 @@ def _flat_frames(n: int, h: int = 16, w: int = 24) -> list[np.ndarray]:
     return [np.full((h, w, 3), 0.5, dtype=np.float32) for _ in range(n)]
 
 
-def test_license_is_noncommercial_gated() -> None:
+def test_license_allows_paid_work_with_conditions() -> None:
     lic = NormalCrafterPass.declared_license()
-    assert lic.commercial_use is False
+    assert lic.commercial_use is True and lic.level == "conditions"
     assert lic.spdx == "MIT+Apache-2.0+SVD-Community"
     assert "Stable Video Diffusion" in lic.notes
 

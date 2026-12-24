@@ -105,8 +105,9 @@ def main_callback(
 
 # Commercial-safe default set a typical run uses - what `prefetch` warms
 # when no explicit list is given, and what the portable build carries.
-# Not in it on purpose: DSINE (non-commercial licence) and RVM (GPL-3.0 code:
-# fetched from its repository at first use, never bundled).
+# Not in it on purpose: DSINE (research-only licence), NormalCrafter (paid work
+# has conditions) and RVM (GPL-3.0 code: fetched from its repository at first
+# use, never bundled).
 _DEFAULT_PREFETCH = [
     "depth_anything_v2",
     "video_depth_anything",
@@ -153,7 +154,7 @@ def _warn_uncovered_passes(covered: list[str]) -> None:
             continue
         cls = registry.get_pass(name)
         has_weights = any("_load_model" in c.__dict__ for c in cls.__mro__ if c is not UtilityPass)
-        if has_weights and cls.declared_license().commercial_use:
+        if has_weights and cls.declared_license().level == "free":
             missing.append(name)
     if missing:
         console.print(
@@ -165,9 +166,37 @@ def _warn_uncovered_passes(covered: list[str]) -> None:
 
 
 def _restricted_licence(cls: type) -> bool:
-    """Non-commercial or GPL: never fetched by `prefetch --all` without an explicit yes."""
+    """Research-only or GPL: never fetched by `prefetch --all` without an explicit yes."""
     lic: License = cls.declared_license()  # type: ignore[attr-defined]
     return (not lic.commercial_use) or lic.spdx.upper().startswith(("GPL", "AGPL", "LGPL"))
+
+
+def _print_conditions(names: list[str]) -> None:
+    """One line per pass whose licence has conditions for paid work."""
+    for name in dict.fromkeys(names):
+        lic = get_registry().get_pass(name).declared_license()
+        if lic.level == "conditions":
+            console.print(f"{name} - {lic.conditions} ({lic.terms_url})", highlight=False)
+
+
+def _licence_gate(pass_names: list[str], allow_noncommercial: bool) -> None:
+    """Stop (exit 2) on a research-only pass without the flag; print the
+    conditions of the passes that have some."""
+    registry = get_registry()
+    blocked = []
+    for name in pass_names:
+        lic = registry.get_pass(name).declared_license()
+        if lic.level == "research" and not allow_noncommercial:
+            blocked.append(f"  - {name} ({lic.spdx})")
+    if blocked:
+        console.print(
+            "[red]These passes are for research and personal use only, not for paid work:[/red]\n"
+            + "\n".join(blocked)
+            + "\nTo run them for that, add --allow-noncommercial. For paid work, pick another "
+            "pass: `liveaov plugins list` shows them."
+        )
+        raise typer.Exit(code=2)
+    _print_conditions(pass_names)
 
 
 @app.command("prefetch")
@@ -186,14 +215,22 @@ def prefetch(
         typer.Option(
             "--all",
             help="Prefetch every registered pass (incl. heavy backends), except the "
-            "non-commercial and GPL ones unless --include-restricted.",
+            "research-only and GPL ones unless --include-restricted.",
+        ),
+    ] = False,
+    free_only: Annotated[
+        bool,
+        typer.Option(
+            "--free-only",
+            help="With --all: also leave out the passes whose licence has conditions for "
+            "paid work (used by the portable build).",
         ),
     ] = False,
     include_restricted: Annotated[
         bool,
         typer.Option(
             "--include-restricted",
-            help="With --all: also fetch the non-commercial and GPL passes (their "
+            help="With --all: also fetch the research-only and GPL passes (their "
             "licences are printed first).",
         ),
     ] = False,
@@ -219,7 +256,7 @@ def prefetch(
         if restricted and not include_restricted:
             names = [n for n in names if n not in restricted]
             console.print(
-                "[yellow]Not fetched (non-commercial or GPL licence):[/yellow] "
+                "Not fetched (research-only or GPL licence): "
                 f"{', '.join(restricted)}.\nRead their licences with `liveaov models list`, "
                 "then fetch them with `liveaov models download <id> --accept-licence <id>` "
                 "or `liveaov prefetch --all --include-restricted`."
@@ -230,6 +267,10 @@ def prefetch(
                 console.print(
                     f"[yellow]{n}[/yellow]: {lic.spdx} - {lic.notes or 'see its licence'}"
                 )
+        if free_only:
+            names = [
+                n for n in names if registry.get_pass(n).declared_license().level != "conditions"
+            ]
     elif passes:
         names = [p.strip() for p in passes.split(",") if p.strip()]
     else:
@@ -239,6 +280,7 @@ def prefetch(
         # offline. (Only for the default set - explicit --passes/--all are
         # the user's own selection.)
         _warn_uncovered_passes(names)
+    _print_conditions([n for n in names if n in registry.list_passes()])
 
     ok: list[str] = []
     failed: list[tuple[str, str]] = []
@@ -295,7 +337,7 @@ def plugins_list(
         try:
             lic: License = cls.declared_license()
             lic_str = lic.spdx
-            commercial = "yes" if lic.commercial_use else "no"
+            commercial = {"free": "yes", "conditions": "terms", "research": "no"}[lic.level]
         except Exception:
             lic_str = "?"
             commercial = "?"
@@ -303,6 +345,7 @@ def plugins_list(
         pt_str = str(pt.value) if pt is not None and hasattr(pt, "value") else str(pt or "?")
         table.add_row(name, pt_str, lic_str, commercial)
     console.print(table)
+    _print_conditions(names)
 
 
 # ---------------------------------------------------------------------------
@@ -371,7 +414,9 @@ def run_shot(
         typer.Option(
             "--normals-backend",
             help="Backend for the semantic `normals` pass. Default: moge3 (MIT, "
-            "sharp, per frame). `dsine` is lighter but non-commercial.",
+            "sharp, per frame). `normalcrafter` (MIT+Apache-2.0+SVD-Community) works on the "
+            "whole clip; paid work has conditions, printed when it runs. `dsine` is lighter, "
+            "for research and personal use only.",
         ),
     ] = "moge3",
     matte_detector: Annotated[
@@ -389,14 +434,14 @@ def run_shot(
             help="Refiner for the semantic `matte` pass. Default: vitmatte_refiner "
             "(MIT+Apache-2.0, commercial OK). `rvm_refiner` (GPL-3.0-only; its "
             "mattes are fine for paid work, the model is fetched from its own "
-            "repository). `matanyone2` (NTU-S-Lab-1.0) is non-commercial.",
+            "repository). `matanyone2` (NTU-S-Lab-1.0) is for research only.",
         ),
     ] = "vitmatte_refiner",
     allow_noncommercial: Annotated[
         bool,
         typer.Option(
             "--allow-noncommercial",
-            help="Permit passes whose license disallows commercial use.",
+            help="Allow passes that are for research and personal use only.",
         ),
     ] = False,
     display_transform: Annotated[
@@ -561,22 +606,9 @@ def run_shot(
         matte_detector=matte_detector,
         refiner=refiner,
     )
-    registry = get_registry()
 
     # License gate - check before any I/O.
-    blocked: list[tuple[str, str]] = []
-    for name in pass_names:
-        cls = registry.get_pass(name)
-        lic = cls.declared_license()
-        if not lic.commercial_use and not allow_noncommercial:
-            blocked.append((name, lic.spdx))
-    if blocked:
-        lines = [f"  - {n} ({spdx})" for n, spdx in blocked]
-        console.print(
-            "[red]Refusing to run non-commercial passes without "
-            "--allow-noncommercial:[/red]\n" + "\n".join(lines)
-        )
-        raise typer.Exit(code=2)
+    _licence_gate(pass_names, allow_noncommercial)
 
     # A movie: decode it once into its shot folder, then run on the frames.
     shot_name = folder.name

@@ -7,8 +7,7 @@
 dropdowns, then an "Apply" step on top).
 
 The menu shows the recommended choice first and puts every other engine
-under "Advanced". Non-commercial engines, when added, carry
-NOT FOR PRODUCTION USE in their label (same rule as Depth Large).
+under "Advanced". Research-only engines, when added, say so in their label.
 """
 
 from __future__ import annotations
@@ -29,7 +28,9 @@ class EngineChoice:
 
     @property
     def menu_label(self) -> str:
-        return f"{self.label}  [NC - NOT FOR PRODUCTION USE]" if self.noncommercial else self.label
+        if self.noncommercial:
+            return f"{self.label}  (research and personal use only)"
+        return self.label
 
 
 #: The run's default engine (Passes tab) -> ShotState.default_engine / refiner_model.
@@ -107,7 +108,7 @@ class EngineButton(QPushButton):
 
     def _show(self) -> None:
         # The button shows the short name; the menu and tooltip the full one.
-        nc = "  [NC]" if self._current.noncommercial else ""
+        nc = "  (research only)" if self._current.noncommercial else ""
         self.setText(self.short_label() + nc)
         self.setToolTip(self._current.menu_label)
 

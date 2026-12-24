@@ -43,6 +43,8 @@ OUT = ROOT / "src" / "live_action_aov" / "models" / "models_manifest.json"
 # --------------------------------------------------------------------------
 # Licences (id -> what the artist reads). `commercial`: may the outputs be
 # used in paid work. `copyleft`: GPL-style terms on the code/weights.
+# `conditions`: what paid work asks for first (same words as
+# live_action_aov/licences); `folder`: the licence copy that ships with the app.
 # --------------------------------------------------------------------------
 LICENCES: dict[str, dict[str, Any]] = {
     "Apache-2.0": {
@@ -90,8 +92,22 @@ LICENCES: dict[str, dict[str, Any]] = {
         "commercial": False,
         "copyleft": False,
     },
+    "LicenseRef-Stability-AI-Community": {
+        "name": "Stability AI Community License",
+        "url": "https://huggingface.co/stabilityai/stable-video-diffusion-img2vid-xt/blob/main/LICENSE.md",
+        "commercial": True,
+        "copyleft": False,
+        "note": "NormalCrafter's own page is labelled Apache-2.0. Its base model, Stable Video "
+        "Diffusion, follows the Stability AI terms.",
+        "conditions": "Paid work: free under US$1M yearly revenue, after free registration with "
+        "Stability AI",
+        "terms_url": "https://stability.ai/community-license",
+        "attribution": "Powered by Stability AI",
+        "folder": "stability_ai_community",
+    },
+    # Only used here as a part of DepthCrafter, which is research-only.
     "LicenseRef-SVD-NC": {
-        "name": "Stable Video Diffusion licence (treated as non-commercial here)",
+        "name": "Stability AI Community License (here only as a part of DepthCrafter)",
         "url": "https://huggingface.co/stabilityai/stable-video-diffusion-img2vid-xt/blob/main/LICENSE.md",
         "commercial": False,
         "copyleft": False,
@@ -292,7 +308,7 @@ MODELS: list[dict[str, Any]] = [
         "id": "normalcrafter",
         "label": "NormalCrafter",
         "passes": ["normalcrafter"],
-        "licence": "CC-BY-NC-4.0",
+        "licence": "LicenseRef-Stability-AI-Community",
         "default_set": False,
         "source": {"kind": "hf", "repo": "Yanrui95/NormalCrafter"},
         "files": None,

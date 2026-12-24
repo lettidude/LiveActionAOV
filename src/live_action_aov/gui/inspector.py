@@ -81,6 +81,7 @@ from live_action_aov.gui.shot_list import (
     remember_output_root,
 )
 from live_action_aov.gui.shot_state import ClickInstance, ShotRegistry, ShotState
+from live_action_aov.gui.terms_note import link
 from live_action_aov.io.colorspace_detect import SUPPORTED_COLORSPACES
 
 #: Categories where ANY COMBINATION of entries may be enabled together
@@ -335,13 +336,13 @@ class InspectorPanel(QWidget):
         # visually obvious; an explicit "Off" per category covers the
         # "I don't want depth at all" case.
         #
-        # License marker sits next to each label (green = commercial,
-        # amber = non-commercial). Flow has one entry + Off; Matte is
+        # License marker sits next to each label ("licence OK", "terms" or
+        # "research only"). Flow has one entry + Off; Matte is
         # a single combo + Off; Depth and Normals are where the
         # single-select constraint really matters.
         self._model_radios: dict[str, QAbstractButton] = {}
-        # Row widget per catalog entry: non-commercial rows hide while the
-        # Models > "Show non-commercial models" setting is off.
+        # Row widget per catalog entry: research-only rows hide while the
+        # Models > "Show research-only models" setting is off.
         self._model_rows: dict[str, QWidget] = {}
         self._model_notes: dict[str, QWidget] = {}  # the line under a row
         # "not installed" / "not downloaded" next to a pass that cannot run
@@ -443,13 +444,17 @@ class InspectorPanel(QWidget):
                 # Short marker (the full licence is the tooltip) so the
                 # inspector never needs a horizontal scroll. In words: a green
                 # tick here was read as "installed, ready to run".
-                colour = "#7f9a82" if entry.commercial else "#e0a040"
-                license_marker = QLabel("licence OK" if entry.commercial else "⚠ NC")
-                license_marker.setToolTip(
-                    f"{entry.license_tag} - commercial use OK"
-                    if entry.commercial
-                    else f"{entry.license_tag} - non-commercial: NOT FOR PRODUCTION USE"
-                )
+                colour = "#7f9a82"
+                if not entry.commercial:
+                    mark, colour = "research only", "#8f9196"
+                    tip = "for research and personal use only, not for paid work"
+                elif entry.terms is not None:
+                    mark = "terms"
+                    tip = f"{entry.terms.line} ({entry.terms.url})"
+                else:
+                    mark, tip = "licence OK", "commercial use OK"
+                license_marker = QLabel(mark)
+                license_marker.setToolTip(f"{entry.license_tag} - {tip}")
                 license_marker.setStyleSheet(
                     f"color: {colour}; font-size: 8pt; padding-right: 2px;"
                 )
@@ -470,8 +475,13 @@ class InspectorPanel(QWidget):
                     )
                     self._option_checks[entry.key] = check
                     section_layout.addWidget(_indented(check))
-                if entry.note:
-                    note = QLabel(entry.note)
+                if entry.note or entry.terms is not None:
+                    text = entry.note
+                    if entry.terms is not None:
+                        where = link(entry.terms.url, "terms")
+                        text += f" {entry.terms.line} ({where}). {entry.terms.attribution}."
+                    note = QLabel(text.strip())
+                    note.setOpenExternalLinks(True)
                     note.setStyleSheet("color: #8f9196; font-size: 8pt;")
                     note.setWordWrap(True)
                     self._model_notes[entry.key] = _indented(note)
@@ -1737,7 +1747,7 @@ class InspectorPanel(QWidget):
         self._preview_refiner_note.setText(text)
 
     def apply_noncommercial_visibility(self) -> None:
-        """Hide non-commercial models unless Models > "Show non-commercial models"
+        """Hide research-only models unless Models > "Show research-only models"
         is on. A model the current shot already uses stays visible, so a saved
         session never hides what it will run."""
         from live_action_aov.gui.models_dialog import show_noncommercial
@@ -1763,12 +1773,15 @@ class InspectorPanel(QWidget):
             late = [r for r in found if r.state == "download"]
             marker.setText("not installed" if bad else "not downloaded" if late else "")
             # One mark per row, or the tab gets wider than the panel: while a
-            # pass is not ready its "licence OK" moves to the tooltip. "NC" stays.
+            # pass is not ready its "licence OK" moves to the tooltip.
+            # "research only" stays, shorter.
             tips = [r.reason for r in bad + late]
             licence = self._license_markers[key]
             if entry is not None and entry.commercial:
                 licence.setVisible(not tips)
                 tips.append(licence.toolTip())
+            else:
+                licence.setText("research" if tips else "research only")
             marker.setToolTip("\n".join(tips))
             marker.setStyleSheet(
                 f"color: {'#e0a040' if bad else '#8f9196'}; font-size: 8pt; padding-right: 4px;"
