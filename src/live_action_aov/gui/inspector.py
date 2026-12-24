@@ -82,6 +82,7 @@ from live_action_aov.gui.shot_list import (
     remember_output_root,
 )
 from live_action_aov.gui.shot_state import ClickInstance, ShotRegistry, ShotState
+from live_action_aov.gui.start_from import StartFrom
 from live_action_aov.gui.terms_note import link
 from live_action_aov.io.colorspace_detect import SUPPORTED_COLORSPACES
 
@@ -743,10 +744,18 @@ class InspectorPanel(QWidget):
         passes_layout = QVBoxLayout()
         passes_layout.setContentsMargins(8, 8, 8, 8)
         passes_layout.addWidget(passes_header)
-        passes_layout.addWidget(passes_hint)
-        passes_layout.addWidget(self._recommended_btn)
-        passes_layout.addSpacing(4)
-        passes_layout.addLayout(passes_block)
+        # "Start from: v003": hides the list below, a run added to an earlier
+        # one does not use it.
+        self._start_from = StartFrom(self._registry)
+        passes_layout.addWidget(self._start_from)
+        self._pass_list = QWidget()
+        pass_list_layout = QVBoxLayout(self._pass_list)
+        pass_list_layout.setContentsMargins(0, 0, 0, 0)
+        pass_list_layout.addWidget(passes_hint)
+        pass_list_layout.addWidget(self._recommended_btn)
+        pass_list_layout.addSpacing(4)
+        pass_list_layout.addLayout(passes_block)
+        passes_layout.addWidget(self._pass_list)
         passes_layout.addStretch()
         passes_tab = _scrollable(passes_layout)
 
@@ -1152,6 +1161,8 @@ class InspectorPanel(QWidget):
         self._building = True
         try:
             shot = self._current
+            self._start_from.show_shot(shot)
+            self._pass_list.setVisible(shot is None or not shot.add_to)
             if shot is None:
                 self._name_label.setText("—")
                 self._frames_label.setText("—")
@@ -2021,7 +2032,8 @@ class InspectorPanel(QWidget):
             return
         shot_root = self._current.resolve_output_dir()
         nxt = next_version_dir(shot_root) if shot_root is not None else None
-        self._resolved_out_label.setText(f"next run → {nxt}")
+        adds = f"  (adds to {self._current.add_to})" if self._current.add_to else ""
+        self._resolved_out_label.setText(f"next run → {nxt}{adds}")
 
     def _on_model_selected(self, key: str) -> None:
         """Radio turned on — enforce single-select per category by

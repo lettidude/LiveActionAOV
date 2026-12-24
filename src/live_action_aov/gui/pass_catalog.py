@@ -257,6 +257,10 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
             ("camera_pycolmap", "splat_gsplat"),
             note="All of the above, plus the set behind the people as a Gaussian splat (slower).",
         ),
+        # What a run added to an earlier one makes ("Start from").
+        ModelEntry(
+            "splat_only", "3D background only", "Apache-2.0", True, ("splat_gsplat",), hidden=True
+        ),
     ],
     "Cryptomatte": [
         ModelEntry(

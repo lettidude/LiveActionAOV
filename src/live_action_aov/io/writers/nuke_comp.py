@@ -339,6 +339,7 @@ def render_comp_script(
     crypto_rel_pattern: str | None = None,
     matte_info: MatteInfo | None = None,
     plate_colorspace: str | None = None,
+    note: str = "",
 ) -> str:
     info = matte_info or MatteInfo()
     first, last = int(frame_range[0]), int(frame_range[1])
@@ -471,8 +472,8 @@ def render_comp_script(
                     s.push(rvar)
                 k += 1
                 expr = masks[0]
-                note = info.mask_note()
-                all_label = f"every mask (max)\n{note}" if note else "every mask (max)"
+                mask_label = info.mask_note()
+                all_label = f"every mask (max)\n{mask_label}" if mask_label else "every mask (max)"
                 for m in masks[1:]:
                     expr = f"max({expr}, {m})"
                 s.node(
@@ -616,6 +617,19 @@ def render_comp_script(
                     600 if points_tex_rel else 380,
                 )
             )
+
+    if note:
+        s.node(
+            "StickyNote",
+            [
+                "name Note_versions",
+                f'label "{_q(note).replace(chr(10), chr(92) + "n")}"',
+                "note_font_size 24",
+                "xpos 0",
+                "ypos -620",
+            ],
+            inputs=0,
+        )
 
     bd_lines: list[str] = []
     for i, (label, bx, by, bw, bh) in enumerate(backdrops):

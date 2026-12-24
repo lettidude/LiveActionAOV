@@ -137,6 +137,24 @@ Old versions are never deleted by the tool: remove them by hand when you no long
 
 **Sessions** autosave continuously — after a crash, the next launch offers a one-click restore. Use **File → Save / Open session** (`*.laov.json`) for explicit project files; the whole prep round-trips (shots, colour, models, concepts, click points, output routing).
 
+### Add the 3D background to a run you already have
+
+When the shot has a finished run, the Passes tab shows **Start from**. Pick a version and the next run
+makes the 3D background only, with the camera and the mattes of that version. It gets its own `v###`; the
+earlier one is not touched. The new comp script reads both, so keep the version folders next to each other
+(the whole shot folder can move).
+
+On the command line:
+
+```bash
+liveaov run-shot path/to/plate --passes splat_gsplat --add-to v003     # or: latest
+```
+
+The frames, proxy and colour are those of the earlier run. If the shot is set to something else, or the
+plate files have changed, the app says what differs before it starts. Runs made in the app with 0.13.0 work
+too. When an older run does not say something the background needs (for example a command-line run with the
+colourspace on auto), the app names it and asks for a new run.
+
 ### File naming
 
 Studios have their own conventions, so every file of a run is named from **one template**

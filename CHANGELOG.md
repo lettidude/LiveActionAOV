@@ -6,6 +6,18 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Add the 3D background to a run you already have.** In the Passes tab pick *Start from: v003*: the
+  camera and the mattes of that version are used again, the new version only holds the background, and
+  its comp script reads both. Keep the version folders next to each other. On the command line:
+  `--add-to v003` (or `latest`). Runs made in the app with 0.13.0 work too.
+- The run report also says how the plate was read (colourspace, exposure, pixel aspect, the plate's
+  files) and which files the run wrote.
+- **Steady normals** (Passes tab > *Normals*, off by default): blends each frame with its neighbours,
+  following the motion, to calm small wobble in MoGe-3 and DSINE normals. It is not a cure for flicker
+  that comes from the model. It needs the Motion pass, and ticking it turns Motion on. NormalCrafter is
+  already steady, so the box is greyed out there. Depth is not touched.
+
 ### Changed
 - **NormalCrafter is back in the Normals list.** Paid work is free under US$1M of yearly revenue, after a
   free registration with Stability AI: a line under the pass says so, with the link, and a note explains
@@ -20,12 +32,6 @@ uses [semantic versioning](https://semver.org/).
   MegaFlow is unchanged.
 - **RAFT never enlarges a plate any more**: a small plate or proxy is used at its own size. Only the very
   small ones were enlarged before; for those, the previous setting does not bring the old motion back.
-
-### Added
-- **Steady normals** (Passes tab > *Normals*, off by default): blends each frame with its neighbours,
-  following the motion, to calm small wobble in MoGe-3 and DSINE normals. It is not a cure for flicker
-  that comes from the model. It needs the Motion pass, and ticking it turns Motion on. NormalCrafter is
-  already steady, so the box is greyed out there. Depth is not touched.
 
 ### Fixed
 - NormalCrafter runs on clips shorter than 14 frames.

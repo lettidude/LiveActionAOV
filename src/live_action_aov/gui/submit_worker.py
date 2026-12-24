@@ -315,8 +315,9 @@ def _shot_state_to_core_shot(state: ShotState) -> Shot:
         colorspace=state.effective_colorspace(),
         transform=transform,
         apply_display_transform=True,
-        passes_enabled=list(state.enabled_models),
+        passes_enabled=list(state.run_models),
         output_dir=output_dir,
+        add_to=shot_root / state.add_to if state.add_to else None,
         proxy_long_edge=state.proxy_long_edge,
         desqueeze=bool(state.desqueeze),
         tracker_proxy=bool(state.tracker_proxy),
@@ -391,7 +392,7 @@ def objects_outside_range(state: ShotState) -> list[tuple[str, int]]:
     not process. The tracker can only start from a frame it reads: seeded on
     another one, the points sit on the wrong image and the mask is wrong for
     the whole range."""
-    if "sam3_matte_on" not in state.enabled_models:
+    if "sam3_matte_on" not in state.run_models:
         return []
     first, last = state.effective_frame_range()
     return [
@@ -461,7 +462,9 @@ def _build_pass_configs(state: ShotState) -> list[PassConfig]:
     SAM 3 `concepts` (text) and `prompt_instances` (interactive clicks) are
     injected onto the `sam3_matte` pass when set; empty falls back to defaults.
     """
-    plugin_names = expand_models(state.enabled_models)
+    plugin_names = expand_models(state.run_models)
+    if state.add_to:
+        return [PassConfig(name=n) for n in plugin_names]
     # New single Matte switch: the catalog expands it to the detector only;
     # append the run's DEFAULT engine here so the refiner branch below
     # configures it exactly like a legacy combo would have.

@@ -85,6 +85,11 @@ class Shot(BaseModel):
     colorspace: str = "auto"
 
     transform: DisplayTransformParams = Field(default_factory=DisplayTransformParams)
+    # Add the job's passes to an earlier run: its version folder, next to
+    # `output_dir`. What they need from others is read back from it and the
+    # comp reads both versions (`core.earlier_run`). None = a run of its own.
+    add_to: Path | None = None
+
     # Toggle the executor-side display transform wire-up. Off by default
     # so synthetic-array unit tests keep their pass-through behaviour; the
     # CLI flips it on (--display-transform) for real scene-referred plates.
@@ -182,7 +187,7 @@ class Shot(BaseModel):
     def _coerce_folder(cls, v: Any) -> Path:
         return Path(v) if not isinstance(v, Path) else v
 
-    @field_validator("output_dir", mode="before")
+    @field_validator("output_dir", "add_to", mode="before")
     @classmethod
     def _coerce_output_dir(cls, v: Any) -> Path | None:
         if v is None or v == "":
