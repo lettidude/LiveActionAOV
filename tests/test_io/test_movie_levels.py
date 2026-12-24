@@ -255,3 +255,24 @@ def test_camera_file_is_a_guess_and_movie_tags_come_first(
     found = detect_colorspace(attrs)
     assert found.detected == (tagged or "sony_slog3_cine") and not found.confident
     assert found.source == ("movie tags" if tagged else "camera file")
+
+
+# --- command line -------------------------------------------------------------
+
+
+def test_cli_runs_on_the_new_frames_and_says_so(tmp_path: Path, libav: None) -> None:
+    from typer.testing import CliRunner
+
+    from live_action_aov.cli.app import app
+
+    movie = _y4m(tmp_path / "log.y4m", _grey_ramp(10), "422p10", "FULL").rename(
+        tmp_path / "log.mp4"
+    )
+    source = tmp_path / "log_utility" / "source"
+    convert_movie(movie, source, full_range=False)  # what 0.13.0 left there
+    result = CliRunner().invoke(app, ["run-shot", str(movie), "--passes", "noop"])
+    assert result.exit_code == 0, result.stdout
+    text = " ".join(result.stdout.split())
+    assert "tagged full range, read as full range" in text and "wrong levels" in text
+    assert (source.with_name("source_v002") / "log.1001.png").is_file()
+    assert len(list((tmp_path / "log_utility" / "v001" / "passes").glob("*.exr"))) == 3

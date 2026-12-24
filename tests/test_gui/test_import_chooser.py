@@ -133,3 +133,32 @@ def test_add_shot_browser_shows_files_and_takes_a_folder(
     btn.click()
     assert dlg.result() == int(QDialog.DialogCode.Accepted)
     assert dlg.chosen_path() == tmp_path
+
+
+def test_full_range_movie_uses_new_frames_and_tells_once(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from live_action_aov.gui import shot_list
+    from live_action_aov.io import movie_libav
+    from live_action_aov.io.movie_ingest import convert_movie
+
+    try:
+        movie_libav._api()
+    except movie_libav.LibavUnavailableError as e:
+        pytest.skip(str(e))
+    said: list[str] = []
+    monkeypatch.setattr(shot_list.QMessageBox, "information", lambda *a: said.append(a[2]))
+    movie = tmp_path / "log.mp4"
+    luma = np.tile(np.linspace(0, 1023, 64).astype("<u2"), (32, 1)).tobytes()
+    chroma = np.full((32, 64), 512, "<u2").tobytes()  # Cb and Cr, 4:2:2
+    head = b"YUV4MPEG2 W64 H32 F24:1 Ip A1:1 C422p10 XCOLORRANGE=FULL\n"
+    movie.write_bytes(head + (b"FRAME\n" + luma + chroma) * 2)
+    source = tmp_path / "log_utility" / "source"
+    convert_movie(movie, source, full_range=False)  # what 0.13.0 left there
+
+    reg = ShotRegistry()
+    (shot,) = ShotListPanel(reg).import_path(movie)
+    assert shot.folder == source.with_name("source_v002") and shot.frame_range == (1001, 1002)
+    assert len(said) == 1 and str(source) in said[0]
+    (again,) = ShotListPanel(ShotRegistry()).import_path(movie)
+    assert again.folder == shot.folder and len(said) == 1
