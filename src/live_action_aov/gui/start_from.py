@@ -34,6 +34,7 @@ from live_action_aov.gui.pass_catalog import pass_label
 from live_action_aov.gui.shot_list import choose_colorspace
 from live_action_aov.gui.shot_state import ShotRegistry, ShotState
 from live_action_aov.gui.submit_worker import _build_pass_configs, _shot_state_to_core_shot
+from live_action_aov.gui.theme import wrapping
 
 _NEW = "Nothing, new run"
 _BACKGROUND = "splat_gsplat"
@@ -59,6 +60,15 @@ def settings_problem(shot: ShotState, run: EarlierRun) -> str:
         return str(e)
 
 
+def plate_problem(shot: ShotState, run: EarlierRun) -> str:
+    """Why the shot's plate is not the one the earlier run read, or ""."""
+    try:
+        earlier_run.check_plate(run, _shot_state_to_core_shot(shot))
+    except (EarlierRunError, ValueError) as e:
+        return str(e)
+    return ""
+
+
 def use_settings(shot: ShotState, run: EarlierRun) -> None:
     """Set the shot to what the earlier run was made with."""
     was, inp = run.report.shot, run.report.input
@@ -80,6 +90,7 @@ class StartFrom(QWidget):
         self._shot: ShotState | None = None
         self._choices: list[RunChoice] = []
         self._read: tuple[object, ...] = ()  # what `_choices` was read for
+        self._plate: tuple[object, str] = (None, "")  # (checked for, what is wrong)
 
         self.combo = QComboBox()
         self.combo.setToolTip(
@@ -184,11 +195,20 @@ class StartFrom(QWidget):
         older = earlier_run.weaker_plate_check(run)
         self.older.setText(older)
         self.older.setVisible(bool(older))
-        problem = settings_problem(self._shot, run)
-        self.differs.setText(problem)
-        self.differs.setVisible(bool(problem))
+        plate = self._plate_problem(self._shot, run)
+        problem = "" if plate else settings_problem(self._shot, run)
+        self.differs.setText(wrapping(plate) if plate else problem)
+        self.differs.setVisible(bool(plate or problem))
         self.use_btn.setText(f"Use {run.label}'s settings")
         self.use_btn.setVisible(bool(problem))
+
+    def _plate_problem(self, shot: ShotState, run: EarlierRun) -> str:
+        """Said when the version is picked, not only at Run (which looks again).
+        Kept, because it reads the plate's file list and this is called often."""
+        key = (id(shot), shot.folder, shot.sequence_pattern, shot.resolution, run.folder)
+        if key != self._plate[0]:
+            self._plate = (key, plate_problem(shot, run))
+        return self._plate[1]
 
     # ------------------------------------------------------------------
 
@@ -196,6 +216,7 @@ class StartFrom(QWidget):
         if self._shot is None:
             return
         self._shot.add_to = str(self.combo.itemData(index) or "")
+        self._plate = (None, "")
         self._registry.notify_updated(self._shot)
 
     def _on_use_settings(self) -> None:
@@ -219,4 +240,4 @@ def _why_not(choice: RunChoice) -> str:
     return ""
 
 
-__all__ = ["StartFrom", "add_problem", "settings_problem", "use_settings"]
+__all__ = ["StartFrom", "add_problem", "plate_problem", "settings_problem", "use_settings"]

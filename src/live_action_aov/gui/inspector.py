@@ -33,7 +33,6 @@ emit `shot_updated` so the viewport re-renders with the new settings.
 from __future__ import annotations
 
 import dataclasses
-import re
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
@@ -86,6 +85,7 @@ from live_action_aov.gui.shot_state import ClickInstance, ShotRegistry, ShotStat
 from live_action_aov.gui.start_from import StartFrom
 from live_action_aov.gui.suggest_names import SuggestNames
 from live_action_aov.gui.terms_note import link
+from live_action_aov.gui.theme import wrapping
 from live_action_aov.io.colorspace_detect import SUPPORTED_COLORSPACES
 
 #: Categories where ANY COMBINATION of entries may be enabled together
@@ -2032,14 +2032,14 @@ class InspectorPanel(QWidget):
         name = self._current.folder.name if movie is None else Path(movie).stem
         self._external_name_edit.setPlaceholderText(f"{name}_utility" if plate else "<shot name>")
         root = self._current.output_external_root
-        self._out_root_label.setText("<no root chosen>" if root is None else _wrapping(root))
+        self._out_root_label.setText("<no root chosen>" if root is None else wrapping(root))
         if not plate and root is None:
             self._resolved_out_label.setText("⚠ Pick an output root before submitting.")
             return
         shot_root = self._current.resolve_output_dir()
         nxt = next_version_dir(shot_root) if shot_root is not None else None
         adds = f"  (adds to {self._current.add_to})" if self._current.add_to else ""
-        self._resolved_out_label.setText(f"next run → {_wrapping(nxt)}{adds}")
+        self._resolved_out_label.setText(f"next run → {wrapping(nxt)}{adds}")
 
     def _on_model_selected(self, key: str) -> None:
         """Radio turned on — enforce single-select per category by
@@ -2231,12 +2231,6 @@ def _naming_example(shot: ShotState) -> str:
         )
     except ValueError as e:
         return str(e)
-
-
-def _wrapping(path: object) -> str:
-    """A path a label can wrap: Qt only breaks lines at spaces, so a long one
-    made the tab wider than the panel. For showing only (invisible characters)."""
-    return re.sub(r"([\\/_])", "\\1\u200b", str(path))
 
 
 def _indented(widget: QWidget) -> QWidget:

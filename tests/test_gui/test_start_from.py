@@ -3,6 +3,7 @@ leaves the artist's ticks alone and runs the 3D background only."""
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -13,6 +14,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QMessageBox, QScrollArea, QTabWidget
 
+from live_action_aov.core import earlier_run
 from live_action_aov.core.pass_base import DisplayTransformParams
 from live_action_aov.core.registry import get_registry
 from live_action_aov.gui import main_window
@@ -234,4 +236,36 @@ def test_fits_the_panel(themed: main_window.MainWindow, shot: ShotState, picked:
     area = tabs.widget(0)
     assert isinstance(area, QScrollArea)
     assert area.widget().minimumSizeHint().width() <= area.viewport().width()
+    assert area.horizontalScrollBar().maximum() == 0
+
+
+@pytest.mark.parametrize("older", [False, True], ids=["new report", "0.13.0"])
+def test_another_plate_is_said_when_picked(
+    themed: main_window.MainWindow, shot: ShotState, older: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A movie converted again: same shot folder, frames in a new place."""
+    _earlier(shot)
+    if older:
+        make_older(_root(shot) / "v001")
+    root = _root(shot)
+    again = shot.folder.parent / "A_LONG_FOLDER_NAME_WITHOUT_ANY_SPACE_IN_IT_FOR_THE_PLATE_v002"
+    shutil.copytree(shot.folder, again)
+    for f in again.iterdir():
+        f.write_bytes(f.read_bytes() + b" ")
+    shot.folder, shot.output_external_name = again, root.name
+    _show(themed, shot)
+    calls: list[int] = []
+    real = earlier_run.check_plate
+    monkeypatch.setattr(earlier_run, "check_plate", lambda *a: (calls.append(1), real(*a))[1])
+    _pick(themed, "v001")
+    row = themed._inspector._start_from
+    shown = row.differs.text().replace("\u200b", "")
+    assert not row.differs.isHidden() and row.use_btn.isHidden()
+    assert "tart a new run" in shown
+    for _ in range(5):  # a slider being moved
+        themed._registry.notify_updated(shot)
+    assert len(calls) == 1
+    assert add_problem(shot) == shown
+    QApplication.processEvents()
+    area = themed._inspector.findChild(QTabWidget).widget(0)
     assert area.horizontalScrollBar().maximum() == 0
