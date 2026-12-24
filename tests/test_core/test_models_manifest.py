@@ -107,6 +107,12 @@ def test_restricted_models_are_counted() -> None:
     assert not ({"sam3", "moge3_vitl", "raft_large", "normalcrafter"} & restricted)
 
 
+def test_depthcrafter_weights_have_the_licence_the_pass_declares() -> None:
+    lic = mm.load_manifest().get("depthcrafter").licence
+    assert lic.id == get_registry().get_pass("depthcrafter").declared_license().spdx
+    assert lic.restricted and not lic.commercial
+
+
 def test_normalcrafter_has_the_same_terms_everywhere() -> None:
     from live_action_aov.licences import STABILITY
 

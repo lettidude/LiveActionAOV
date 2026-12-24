@@ -86,11 +86,12 @@ LICENCES: dict[str, dict[str, Any]] = {
         "commercial": False,
         "copyleft": False,
     },
-    "CC-BY-NC-4.0": {
-        "name": "Creative Commons BY-NC 4.0 (non-commercial)",
-        "url": "https://creativecommons.org/licenses/by-nc/4.0/",
+    "LicenseRef-DepthCrafter-Tencent-NC": {
+        "name": "DepthCrafter licence (Tencent)",
+        "url": "https://huggingface.co/tencent/DepthCrafter/blob/main/LICENSE",
         "commercial": False,
         "copyleft": False,
+        "note": "Tencent allows academic, research and education use only.",
     },
     "LicenseRef-Stability-AI-Community": {
         "name": "Stability AI Community License",
@@ -290,7 +291,7 @@ MODELS: list[dict[str, Any]] = [
         "id": "depthcrafter",
         "label": "DepthCrafter UNet",
         "passes": ["depthcrafter"],
-        "licence": "CC-BY-NC-4.0",
+        "licence": "LicenseRef-DepthCrafter-Tencent-NC",
         "default_set": False,
         "source": {"kind": "hf", "repo": "tencent/DepthCrafter"},
         "files": None,

@@ -40,11 +40,12 @@
    "commercial": false,
    "copyleft": false
   },
-  "CC-BY-NC-4.0": {
-   "name": "Creative Commons BY-NC 4.0 (non-commercial)",
-   "url": "https://creativecommons.org/licenses/by-nc/4.0/",
+  "LicenseRef-DepthCrafter-Tencent-NC": {
+   "name": "DepthCrafter licence (Tencent)",
+   "url": "https://huggingface.co/tencent/DepthCrafter/blob/main/LICENSE",
    "commercial": false,
-   "copyleft": false
+   "copyleft": false,
+   "note": "Tencent allows academic, research and education use only."
   },
   "LicenseRef-Stability-AI-Community": {
    "name": "Stability AI Community License",
@@ -503,7 +504,7 @@
    "passes": [
     "depthcrafter"
    ],
-   "licence": "CC-BY-NC-4.0",
+   "licence": "LicenseRef-DepthCrafter-Tencent-NC",
    "default_set": false,
    "source": {
     "kind": "hf",
