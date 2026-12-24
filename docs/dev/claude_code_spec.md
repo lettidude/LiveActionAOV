@@ -1602,7 +1602,7 @@ Work in pixel space. Preserve `pixelAspectRatio` from EXR header. Never desqueez
 
 ### 9.3 GPU tests
 
-Mark tests requiring GPU with `@pytest.mark.gpu`. CI runs `pytest -m "not gpu"`. Developers run full suite locally on Titan.
+Mark tests requiring GPU with `@pytest.mark.gpu`. They are left out by default (CI says so too: `pytest -m "not gpu"`), and the default run does not see the card. Before a release, run them on a free card: `pytest -m gpu`.
 
 ### 9.4 Fixtures
 

@@ -345,9 +345,13 @@ python_files = ["test_*.py"]
 addopts = [
     "-ra",
     "--strict-markers",
+    # Real models on the graphics card only when asked for: `pytest -m gpu`,
+    # or `pytest -m ""` for everything (tests/conftest.py hides the card otherwise).
+    "-m",
+    "not gpu",
 ]
 markers = [
-    "gpu: tests that require a GPU (deselect with '-m \"not gpu\"')",
+    "gpu: tests that load real models on the graphics card (left out by default; run with '-m gpu')",
     "slow: tests that take >10s",
     "integration: full-pipeline tests",
 ]

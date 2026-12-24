@@ -7,12 +7,20 @@ without any real AI inference plugin installed (Phase 0 exit criterion).
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
 
 from live_action_aov.core.registry import get_registry
 from tests.support.noop_pass import NoOpPass
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """The default run (`not gpu`) does not see the graphics card at all, like
+    on CI: somebody else may be using it. `-m gpu` and `-m ""` do."""
+    if config.option.markexpr == "not gpu":
+        os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
 
 
 @pytest.fixture(scope="session", autouse=True)
