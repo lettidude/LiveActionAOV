@@ -39,7 +39,7 @@ class Limits:
     """All as a share of the face's size in the picture, or frames."""
 
     fast: float = 0.08  # the picture moves this much per frame
-    slide: float = 0.02  # the mesh misses the picture's motion by this much
+    slide: float = 0.015  # the mesh misses the picture's motion by this much
     island: int = 12  # followed again for this many frames between two losses
 
 
