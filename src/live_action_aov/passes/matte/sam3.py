@@ -550,7 +550,9 @@ class SAM3MattePass(UtilityPass):
         # person inside a group mask: not merged). "auto" = "tracks" when
         # there is more than one session, else "duplicates".
         "sam31_max_objects": 64,
-        "sam31_post_batch": 0,  # frames post-processed at once; 0 = the model's
+        # Frames SAM 3.1 turns into masks at once: smaller needs less memory,
+        # same masks. 0 = the model's own.
+        "sam31_post_batch": 2,
         "sam31_seed_frames": "auto",
         # Several seed frames ("multi") are for close-ups with small parts
         # such as ears that one seed frame misses; slower (one session per
