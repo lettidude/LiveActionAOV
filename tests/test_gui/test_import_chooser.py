@@ -11,11 +11,11 @@ pytest.importorskip("PySide6")
 
 from PySide6.QtWidgets import QApplication, QDialog, QPushButton
 
-from live_action_aov.gui import import_chooser
+from live_action_aov.gui import import_chooser, main_window
 from live_action_aov.gui.import_chooser import ImportChooserDialog, PlateFileDialog
 from live_action_aov.gui.session_io import shot_from_dict, shot_to_dict
 from live_action_aov.gui.shot_list import ShotListPanel
-from live_action_aov.gui.shot_state import ShotRegistry
+from live_action_aov.gui.shot_state import ShotRegistry, ShotState
 from live_action_aov.io.media_scan import scan_folder
 from live_action_aov.io.oiio_io import HAS_OIIO, write_exr
 
@@ -171,3 +171,20 @@ def test_movie_with_old_frames_uses_new_ones_and_tells_once(
     save_session(tmp_path / "old.json", [shot])
     shots, warnings = load_session(tmp_path / "old.json")
     assert len(shots) == 1 and len(warnings) == 1 and "import the movie again" in warnings[0]
+
+
+def test_the_folder_shown_for_a_movie_is_the_one_it_writes_to(
+    window: main_window.MainWindow, tmp_path: Path
+) -> None:
+    """Not the frames' own folder ("source"), which is inside it."""
+    movie = tmp_path / "car_lake.mov"
+    frames = tmp_path / "car_lake_utility" / "source"
+    for shot in (
+        ShotState("a", frames, "c.####.png", (1001, 1010), (64, 36), source_movie=movie),
+        ShotState("b", tmp_path / "plate_b", "p.####.exr", (1001, 1010), (64, 36)),
+    ):
+        window._registry.add(shot)
+        window._registry.set_current(shot)
+        root = shot.resolve_output_dir()
+        assert root is not None
+        assert window._inspector._external_name_edit.placeholderText() == root.name

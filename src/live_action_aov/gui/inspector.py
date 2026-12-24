@@ -2027,9 +2027,10 @@ class InspectorPanel(QWidget):
         plate = self._current.output_mode == "plate"
         # Choosing a root also switches to root mode, so the button stays live.
         self._out_root_label.setEnabled(not plate)
-        self._external_name_edit.setPlaceholderText(
-            f"{self._current.folder.name}_utility" if plate else "<shot name>"
-        )
+        # A movie's frames sit in a folder inside the shot's: the name is the movie's.
+        movie = self._current.source_movie
+        name = self._current.folder.name if movie is None else Path(movie).stem
+        self._external_name_edit.setPlaceholderText(f"{name}_utility" if plate else "<shot name>")
         root = self._current.output_external_root
         self._out_root_label.setText("<no root chosen>" if root is None else _wrapping(root))
         if not plate and root is None:

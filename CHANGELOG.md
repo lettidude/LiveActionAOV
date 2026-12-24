@@ -42,6 +42,7 @@ uses [semantic versioning](https://semver.org/).
 ### Fixed
 - NormalCrafter runs on clips shorter than 14 frames.
 - Output tab: a long output path wraps, the tab no longer scrolls sideways.
+- Movies: *Shot folder* shows the folder the run really writes to.
 
 ## [0.13.0] — 2026-12-23
 
