@@ -16,6 +16,8 @@ from live_action_aov.passes.matte.rank import (
     Instance,
     RankWeights,
     is_scenery_label,
+    is_still_label,
+    kept_in_background,
     rank_and_assign,
     score_instance,
 )
@@ -237,3 +239,33 @@ def test_scenery_tie_break_is_the_same_deterministic_one() -> None:
     ]
     heroes = rank_and_assign(insts, w, n_clip_frames=10, max_heroes=3)
     assert [h.track_id for h in heroes] == [4, 9, 7]
+
+
+def test_still_scenery_is_only_what_is_known_word_by_word() -> None:
+    for name in ("tree", "Tree trunk", "trunk", "branches", "old brick wall", "wooden door"):
+        assert is_still_label(name) and is_scenery_label(name), name
+    for name in ("sky", "water", "greenscreen", "person", "car", "car door", "elephant trunk", ""):
+        assert not is_still_label(name), name
+    assert is_scenery_label("sky") and not is_scenery_label("car door")
+
+
+def test_what_stays_in_the_background() -> None:
+    def obj(label: str, scenery: bool = True, parent: int | None = None) -> dict[str, object]:
+        return {"label": label, "scenery": scenery, "parent": parent}
+
+    objects = {
+        1: obj("person", scenery=False),
+        2: obj("tree"),
+        3: obj("sky"),
+        4: obj("tree", scenery=False),  # drawn by hand
+        5: obj("car", scenery=False),
+        6: obj("window", parent=5),
+        7: obj("building"),
+        8: obj("window", parent=7),
+        9: obj("gizmo", scenery=False),
+    }
+    assert kept_in_background(objects, []) == kept_in_background(objects, None) == set()
+    assert kept_in_background(objects, "auto") == {2, 7, 8}
+    assert kept_in_background(objects, ["Gizmo"]) == {9}
+    with pytest.raises(ValueError, match="keep_labels"):
+        kept_in_background(objects, "tree")

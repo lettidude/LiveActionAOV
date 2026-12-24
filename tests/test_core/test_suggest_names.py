@@ -57,6 +57,11 @@ def test_merge_puts_things_first_and_keeps_few_clothes() -> None:
     assert sn.merge([[], []]) == []
 
 
+def test_the_same_thing_is_suggested_once() -> None:
+    assert sn.merge([["person", "tree", "trunk"], ["branch", "tree"]]) == ["tree", "person"]
+    assert sn.merge([["person", "trunk"]]) == ["person", "trunk"]
+
+
 def test_the_field_keeps_what_the_artist_typed() -> None:
     typed = "Red Car,  my dog , "
     assert sn.add_name(typed, "donkey") == "Red Car,  my dog, donkey"

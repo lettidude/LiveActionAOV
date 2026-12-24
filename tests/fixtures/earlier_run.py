@@ -24,7 +24,7 @@ from live_action_aov.io.camera_schema import (
     ShotRef,
 )
 from live_action_aov.io.channels import CRYPTOMATTE_TYPENAME
-from live_action_aov.io.cryptomatte import encode, header_metadata
+from live_action_aov.io.cryptomatte import encode, header_metadata, name_to_id
 from live_action_aov.passes.matte.cryptomatte import CryptomattePass
 from live_action_aov.passes.scene.gsplat_splat import GsplatSplatPass, _frame_mask, _object_masks
 
@@ -41,8 +41,15 @@ def _objects(frame: int, h: int, w: int) -> dict[str, np.ndarray]:
     return {"person": person, "person_hand": hand, "bag": bag}
 
 
+def _set_dressing(h: int, w: int) -> dict[str, np.ndarray]:
+    """A tree SAM found and a wall the user drew by hand."""
+    _yy, xx = np.mgrid[0:h, 0:w]
+    return {"tree": xx > w * 0.85, "wall": (xx > w * 0.55) & (xx < w * 0.65)}
+
+
 class FakeMatte(CryptomattePass):
-    """Masks + Cryptomatte. Param `crypto` False: `mask.<name>` instead."""
+    """Masks + Cryptomatte. Param `crypto` False: `mask.<name>` instead;
+    `scenery` True: a tree and a hand-drawn wall too, and the report says so."""
 
     name = "t_matte"
     requires_artifacts: list[str] = []
@@ -55,14 +62,16 @@ class FakeMatte(CryptomattePass):
     def run_shot(self, reader: Any, frame_range: tuple[int, int]) -> dict[int, dict[str, Any]]:
         h, w = reader.read_frame(frame_range[0])[0].shape[:2]
         frames = list(range(frame_range[0], frame_range[1] + 1))
-        objs = {f: _objects(f, h, w) for f in frames}
+        extra = _set_dressing(h, w) if self.params.get("scenery") else {}
+        objs = {f: {**_objects(f, h, w), **extra} for f in frames}
         self._hard = {
             i: {
                 "label": name,
                 "frames": frames,
                 "stack": np.stack([objs[f][name] for f in frames]).astype(np.uint8),
+                "scenery": name == "tree",
             }
-            for i, name in enumerate(("person", "person_hand", "bag"), start=1)
+            for i, name in enumerate(objs[frames[0]], start=1)
         }
         self._first = frames[0]
         self._manifest: dict[str, str] = {}
@@ -80,6 +89,22 @@ class FakeMatte(CryptomattePass):
         if self._manifest:
             out["cryptomatte_header"] = {0: header_metadata(CRYPTOMATTE_TYPENAME, self._manifest)}
         return out
+
+    def report_fields(self) -> dict[str, Any]:
+        if not self.params.get("scenery"):
+            return {}
+        return {
+            "objects": [
+                {
+                    "id": i,
+                    "name": t["label"],
+                    "crypto_id": name_to_id(t["label"])[1],
+                    "from_click": t["label"] == "wall",
+                    "parent": None,
+                }
+                for i, t in self._hard.items()
+            ]
+        }
 
 
 class FakeCamera(CryptomattePass):
@@ -235,8 +260,12 @@ def make_older(version: Path) -> None:
     path.write_text(json.dumps(data), encoding="utf-8")
 
 
-def add_run(plate: Path, version: Path, to: Path, **over: Any) -> Shot:
+def add_run(
+    plate: Path, version: Path, to: Path, params: dict[str, Any] | None = None, **over: Any
+) -> Shot:
     """The 3D background added to the run in `to`."""
     shot = make_shot(plate, version, add_to=to, **{"colorspace": "auto", **over})
-    live_action_aov.run(Job(shot=shot, passes=[PassConfig(name="splat_gsplat")]))
+    live_action_aov.run(
+        Job(shot=shot, passes=[PassConfig(name="splat_gsplat", params=params or {})])
+    )
     return shot

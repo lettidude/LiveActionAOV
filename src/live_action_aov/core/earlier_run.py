@@ -21,6 +21,7 @@ the `input` and `files` blocks gets them from its other files
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -272,9 +273,20 @@ class DiskMasks:
     when the objects cover at least half of it."""
 
     def __init__(
-        self, run: EarlierRun, pattern: str, channels: list[str], frames: list[int], add_up: bool
+        self,
+        run: EarlierRun,
+        pattern: str,
+        channels: list[str],
+        frames: list[int],
+        add_up: bool,
+        leave_out: Sequence[int] = (),
     ) -> None:
-        self.run, self.pattern, self.channels, self.frames = run, pattern, channels, frames
+        self.run, self.pattern, self.frames = run, pattern, frames
+        # Cryptomatte ids of objects that are not masked: then the id channels
+        # are read too, in the order of their coverage.
+        self.leave_out = np.array(list(leave_out), np.uint32)
+        self.n = len(channels)
+        self.channels = channels + ([_id_channel(c) for c in channels] if leave_out else [])
         # Cryptomatte shares a pixel out between its objects; masks do not.
         self.add_up = add_up
 
@@ -286,6 +298,12 @@ class DiskMasks:
 
     def __getitem__(self, i: int) -> np.ndarray:
         cover = read_channels(self.file(self.frames[i]), self.channels)
+        if len(self.leave_out):
+            ids = [np.ascontiguousarray(c).view(np.uint32) for c in cover[self.n :]]
+            cover = [
+                np.where(np.isin(i, self.leave_out), 0.0, c)
+                for i, c in zip(ids, cover[: self.n], strict=True)
+            ]
         total = np.sum(cover, axis=0) if self.add_up else np.max(cover, axis=0)
         # Half covered, with room for the rounding of a sum.
         return np.asarray(total >= 0.5 - 1e-4, np.uint8)
@@ -327,19 +345,52 @@ def _crypto_coverage() -> list[str]:
     ]
 
 
-def load_masks(run: EarlierRun) -> tuple[dict[int, dict[str, Any]], str]:
+def _id_channel(coverage: str) -> str:
+    """`CryptoObject00.G` -> `CryptoObject00.R`, `.A` -> `.B`."""
+    return coverage[:-1] + {"G": "R", "A": "B"}[coverage[-1]]
+
+
+def _scenery(run: EarlierRun, keep: Any) -> tuple[list[Any], list[Any]] | None:
+    """The objects of `run` that stay in the background and the others, from
+    its report. None: the report does not say what the objects are."""
+    from live_action_aov.passes.matte.rank import kept_in_background
+
+    found = [o for p in run.report.passes if p.status in ("ran", "fell_back") for o in p.objects]
+    objects = {int(o.id): o for o in found if getattr(o, "crypto_id", "")}
+    if not objects:
+        return None
+    # Its own `scenery` is not used: an older version knew fewer names.
+    facts = {
+        i: {
+            "label": o.name,
+            "scenery": not getattr(o, "from_click", False),
+            "parent": getattr(o, "parent", None),
+        }
+        for i, o in objects.items()
+    }
+    kept = kept_in_background(facts, keep)
+    return [objects[i] for i in kept], [o for i, o in objects.items() if i not in kept]
+
+
+def load_masks(run: EarlierRun, keep: Any = None) -> tuple[dict[int, dict[str, Any]], str]:
     """(the object masks as the passes take them, a note for the artist).
 
     From the newest version that has any: its Cryptomatte, else its
-    `mask.<name>` channels. No objects at all: ({}, "")."""
+    `mask.<name>` channels. No objects at all: ({}, ""). `keep` = the pass's
+    `keep_labels`: these objects stay in the background."""
+    from live_action_aov.io.channels import mask_channel
+
     for r in run.chain():
         files = r.report.files
         assert files is not None
         a, b = r.report.shot.frame_range
         frames = list(range(int(a), int(b) + 1))
         note = ""
+        split = _scenery(r, keep) if keep else ([], [])
+        stay, cut = split or ([], [])
         if files.cryptomatte:
-            stack = DiskMasks(r, files.cryptomatte, _crypto_coverage(), frames, add_up=True)
+            ids = [int(o.crypto_id, 16) for o in stay]
+            stack = DiskMasks(r, files.cryptomatte, _crypto_coverage(), frames, True, ids)
         else:
             found = next(
                 (
@@ -351,12 +402,22 @@ def load_masks(run: EarlierRun) -> tuple[dict[int, dict[str, Any]], str]:
             )
             if found is None:
                 continue
-            stack = DiskMasks(r, found[0].pattern, found[1], frames, add_up=False)
+            gone = {mask_channel(o.name) for o in stay} - {mask_channel(o.name) for o in cut}
+            channels = [c for c in found[1] if c not in gone]
+            if not channels:
+                return {}, f"{r.label} has masks of scenery only: nothing is cut out."
+            stack = DiskMasks(r, found[0].pattern, channels, frames, add_up=False)
             if files.soft_masks:
                 note = (
                     f"{r.label} has soft masks and no Cryptomatte: the objects are cut out "
                     "at half their edge."
                 )
+        if split is None:
+            old = (
+                f"{r.label} does not say which objects are scenery: trees and buildings that "
+                "have a mask are cut out of the 3D background too."
+            )
+            note = f"{note} {old}".strip()
         missing = [f for f in frames if not stack.file(f).is_file()]
         if missing:
             raise EarlierRunError(
@@ -450,10 +511,12 @@ def prepare(shot: Any, passes: list[Any]) -> Borrowed:
         )
     if weaker_plate_check(run):
         notes.append(weaker_plate_check(run))
-    masks, note = load_masks(run)
+    masks, note = load_masks(
+        run, next((k for p in passes if (k := p.params.get("keep_labels"))), None)
+    )
     if note:
         notes.append(note)
-    if not masks:
+    elif not masks:
         notes.append(f"{run.label} has no object masks: people stay in the 3D background.")
     if run.report.shot.proxy_long_edge:
         notes.append(f"{run.label} ran on a proxy: the edge of its masks can be a pixel off.")

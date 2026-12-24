@@ -334,6 +334,31 @@ def test_sky_is_flagged_scenery_and_ranked_after_the_subjects() -> None:
     assert "sky" in next(iter(art["matte_concepts"].values()))
 
 
+@pytest.mark.parametrize(
+    ("scenery", "slots", "want"),
+    [
+        (["sky"], True, {1, 2, 3}),  # the default: free slots are used
+        (["sky"], False, {1, 2}),
+        (["person", "vehicle", "sky"], False, {1, 2, 3}),  # nothing else in the shot
+    ],
+)
+def test_scenery_slots_off_leaves_free_slots_empty(
+    scenery: list[str], slots: bool, want: set[int]
+) -> None:
+    plates = [np.full((32, 48, 3), 0.5, dtype=np.float32) for _ in range(5)]
+    pass_ = _SceneryFake(
+        {
+            "concepts": ["person", "vehicle", "sky"],
+            "scenery_labels": scenery,
+            "scenery_slots": slots,
+        }
+    )
+    pass_.run_shot(_FakeReader(plates, first=10), frame_range=(10, 14))
+    art = pass_.emit_artifacts()
+    assert {h["track_id"] for h in next(iter(art["sam3_instances"].values()))} == want
+    assert "sky" in next(iter(art["matte_concepts"].values()))
+
+
 def test_scenery_labels_list_overrides_the_word_list() -> None:
     n, h, w = 5, 32, 48
     plates = [np.full((h, w, 3), 0.5, dtype=np.float32) for _ in range(n)]

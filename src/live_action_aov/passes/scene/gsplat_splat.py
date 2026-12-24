@@ -58,6 +58,7 @@ from live_action_aov.core.pass_base import (
     UtilityPass,
 )
 from live_action_aov.io.channels import CH_SPLAT_A, CH_SPLAT_B, CH_SPLAT_G, CH_SPLAT_R, CH_SPLAT_Z
+from live_action_aov.passes.matte.rank import kept_in_background
 
 _log = logging.getLogger(__name__)
 
@@ -156,6 +157,11 @@ class GsplatSplatPass(UtilityPass):
         # SAM 3 exclusion: [] = every tracked object; or a list of labels.
         "mask_objects": True,
         "mask_labels": [],
+        # Tracked objects that stay in the background: [] = none; "auto" =
+        # scenery that stands still (tree, building, door:
+        # `matte.rank.STILL_WORDS`); or a list of labels. A label in
+        # `mask_labels` is always excluded.
+        "keep_labels": [],
         "mask_dilate_frac": 0.01,
         "seed": 0,
     }
@@ -534,10 +540,11 @@ def _object_masks(
     if not params.get("mask_objects", True) or not hard_masks:
         return []
     wanted = {str(x).lower() for x in (params.get("mask_labels") or [])}
+    kept = kept_in_background(hard_masks, params.get("keep_labels"))
     return [
         {"index": {fr: i for i, fr in enumerate(t.get("frames") or [])}, "stack": t["stack"]}
-        for t in hard_masks.values()
-        if not wanted or str(t.get("label", "")).lower() in wanted
+        for i, t in hard_masks.items()
+        if (i not in kept if not wanted else str(t.get("label", "")).lower() in wanted)
     ]
 
 

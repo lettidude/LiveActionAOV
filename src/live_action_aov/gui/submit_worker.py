@@ -420,7 +420,7 @@ def _sam3_matte_params(state: ShotState) -> dict[str, Any]:
     """Assemble the `sam3_matte` param dict from the GUI: text concepts and/or
     interactive click prompts. Both may be present (named clicks alongside
     concept categories). An empty dict means the pass uses its own defaults."""
-    params: dict[str, Any] = {}
+    params: dict[str, Any] = {"scenery_slots": False}  # trees and doors take no matte slot
     if (state.small_objects or "auto") != "auto":  # "auto" is the pass default
         params["small_objects"] = state.small_objects
     if state.crowd_mode:
@@ -521,8 +521,12 @@ def _build_pass_configs(state: ShotState) -> list[PassConfig]:
                 if whole and assigned.get(n):
                     rp["crop_labels"] = list(assigned[n])
             out.append(PassConfig(name=n, params=rp) if rp else PassConfig(name=n))
-        elif n == "camera_pycolmap" and not state.camera_pnp_fallback:
-            out.append(PassConfig(name=n, params={"pnp_fallback": False}))
+        elif n in ("camera_pycolmap", "splat_gsplat"):
+            # Trees and buildings get a mask, but stay in the 3D background.
+            sp: dict[str, object] = {"keep_labels": "auto"}
+            if n == "camera_pycolmap" and not state.camera_pnp_fallback:
+                sp["pnp_fallback"] = False
+            out.append(PassConfig(name=n, params=sp))
         elif n == "moge3":
             out.append(PassConfig(name=n, params=_moge3_params(state.enabled_models)))
         elif n in ("flow", "flow_megaflow") and state.tracker_proxy:

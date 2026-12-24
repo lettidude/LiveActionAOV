@@ -938,8 +938,8 @@ class InspectorPanel(QWidget):
         found_hint = QLabel(
             "SAM looks only for the names listed here, nothing else. Each one it finds is "
             "tracked and gets a Cryptomatte ID and a mask. Comma-separated, any words "
-            "(person, red car, dog). Sky, "
-            "buildings and trees get an ID but never one of the four matte slots. "
+            "(person, red car, dog). Sky and scenery (trees, buildings) get an ID but no "
+            "matte slot; scenery stays in the 3D background. "
             "Empty = the default list; with your own objects below, empty = only those."
         )
         found_hint.setStyleSheet("color: #999; font-size: 9pt;")

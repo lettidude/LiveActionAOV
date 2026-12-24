@@ -54,9 +54,12 @@ def test_whole_frame_ltx_is_a_run_engine_with_the_comfy_url(
 
 def test_pnp_fallback_toggle_reaches_the_camera_pass() -> None:
     on = _shot(enabled_models=["camera_pycolmap"])
-    assert _params(on)["camera_pycolmap"] == {}  # pass default: on
+    assert _params(on)["camera_pycolmap"] == {"keep_labels": "auto"}  # pnp default: on
     off = _shot(enabled_models=["camera_pycolmap"], camera_pnp_fallback=False)
-    assert _params(off)["camera_pycolmap"] == {"pnp_fallback": False}
+    assert _params(off)["camera_pycolmap"] == {"keep_labels": "auto", "pnp_fallback": False}
+    both = _params(_shot(enabled_models=["sam3_matte_on", "splat_gsplat"]))
+    assert both["camera_pycolmap"] == both["splat_gsplat"] == {"keep_labels": "auto"}
+    assert both["sam3_matte"]["scenery_slots"] is False
 
 
 def test_session_keeps_detector_and_pnp_choice() -> None:

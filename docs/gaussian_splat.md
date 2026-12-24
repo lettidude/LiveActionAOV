@@ -14,6 +14,11 @@ training — so `splat.rgb` is the scene *without* them: the background, built
 from the frames where the camera saw behind them. It is softer than the plate: a base for a
 patch, not a finished clean plate.
 
+Scenery that stands still (trees, buildings, walls, doors...) gets its mask and Cryptomatte ID but stays
+in the camera solve and in the background when you run from the app. On the command line that is the
+param `keep_labels: auto` of `camera_pycolmap` and `splat_gsplat`; empty, the default there, cuts out
+every tracked object. Sky, water and anything you draw by hand are always cut out.
+
 ## Installing gsplat (one time)
 
 gsplat contains CUDA kernels. Its own prebuilt Windows wheels stop at

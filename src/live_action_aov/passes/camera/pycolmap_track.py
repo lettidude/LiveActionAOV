@@ -88,6 +88,7 @@ from live_action_aov.passes.camera.moving_objects import (
     is_moving,
     measure_object_motion,
 )
+from live_action_aov.passes.matte.rank import kept_in_background
 
 _log = logging.getLogger(__name__)
 
@@ -164,6 +165,10 @@ class PyColmapCameraPass(UtilityPass):
         # SAM 3 exclusion: [] = every tracked object; or a list of labels.
         "mask_objects": True,
         "mask_labels": [],
+        # Tracked objects that are NOT excluded: [] = none; "auto" = scenery
+        # that stands still (tree, building, door: `matte.rank.STILL_WORDS`);
+        # or a list of labels. A label in `mask_labels` is always excluded.
+        "keep_labels": [],
         "mask_dilate_frac": 0.01,  # of the long edge, per side
         # Mask the SAM objects that MOVE (their flow against the motion the
         # camera predicts around them), whatever their label, plus every
@@ -851,6 +856,15 @@ class PyColmapCameraPass(UtilityPass):
                 for t in self._hard_masks.values()
                 if not wanted or str(t.get("label", "")).lower() in wanted
             ]
+        kept = kept_in_background(self._hard_masks, self.params.get("keep_labels"))
+        kept = {i for i in kept if str(self._hard_masks[i].get("label", "")).lower() not in wanted}
+        if kept:
+            stays = {id(self._hard_masks[i]) for i in kept}
+            tracks = [t for t in tracks if id(t) not in stays]
+            _log.info(
+                "Camera solve: scenery kept for the solve: %s",
+                ", ".join(sorted({str(self._hard_masks[i].get("label", "")) for i in kept})),
+            )
         if not tracks:
             return None
         self._masked_labels = sorted({str(t.get("label", "")) for t in tracks})

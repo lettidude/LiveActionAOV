@@ -428,6 +428,9 @@ class SAM3MattePass(UtilityPass):
         # take them in. "auto" = the scenery words in rank.SCENERY_WORDS, or
         # a list of labels. A user click is never scenery.
         "scenery_labels": "auto",
+        # False = scenery gets no hero slot as long as the shot has a subject;
+        # True = it takes the slots the subjects leave free.
+        "scenery_slots": True,
         # Ranking weights (RankWeights schema).
         "ranking": {
             "area": 0.4,
@@ -2349,8 +2352,12 @@ class SAM3MattePass(UtilityPass):
             self._to_rank_instance(inst, n_frames, plate_h, plate_w, first)
             for inst in self._instances
         ]
+        for_slots = ranked_input
+        if not self.params.get("scenery_slots", True):
+            subjects = [i for i in ranked_input if not i.scenery]
+            for_slots = subjects or ranked_input
         self._heroes = rank_and_assign(
-            ranked_input,
+            for_slots,
             rank_weights,
             n_clip_frames=n_frames,
             max_heroes=int(self.params["max_heroes"]),
@@ -2368,7 +2375,9 @@ class SAM3MattePass(UtilityPass):
             )
         hero_ids = {h.track_id for h in self._heroes}
         held = [i for i in ranked_input if i.scenery and i.track_id not in hero_ids]
-        if held and len(self._heroes) == int(self.params["max_heroes"]):
+        if held and (
+            len(self._heroes) == int(self.params["max_heroes"]) or for_slots is not ranked_input
+        ):
             _log.info(
                 "SAM3 matte: %d scenery track(s) kept out of the hero slots (%s); "
                 "they keep their mask.<label> channel and Cryptomatte id.",
@@ -2493,10 +2502,17 @@ class SAM3MattePass(UtilityPass):
         )
 
     def _is_scenery(self, track_id: int, label: str) -> bool:
-        """Scenery = a `scenery_labels` label that is NOT a user click."""
+        """Scenery = a `scenery_labels` label that is NOT a user click, nor a
+        part of something that is no scenery (the window of a car)."""
         if self._priority.get(track_id) == 1:
             return False
-        return _scenery_label_test(self.params.get("scenery_labels", "auto"))(label)
+        is_scenery = _scenery_label_test(self.params.get("scenery_labels", "auto"))
+        whole = self._parent.get(track_id)
+        if whole is not None:
+            names = [i.label for i in self._instances if i.track_id == whole]
+            if names and not is_scenery(names[0]):
+                return False
+        return is_scenery(label)
 
     # ------------------------------------------------------------------
     # Artifact emission

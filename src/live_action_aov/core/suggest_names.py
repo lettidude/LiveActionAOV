@@ -110,6 +110,13 @@ _TINY = _words(
 _ADJECTIVES = _words(
     "white, black, red, green, blue, brown, grey, gray, yellow, dark, large, small, old, metal, wooden, blurry, rocky, purple"
 )
+# The same thing under two names: with the first in the list, the others go.
+_SAME_THING = {
+    "tree": _words("trunk, tree trunk, branch, bark"),
+    "building": _words("house"),
+    "sea": _words("water"),
+    "ground": _words("floor, dirt"),
+}
 _KEEP_BOTH = _words("green screen, string light, led light, fairy light")
 _ALWAYS_S = _words(
     "glasses, sunglasses, goggles, binoculars, headphones, scissors, pliers, tongs, trousers, pants, shorts, "
@@ -201,6 +208,11 @@ def merge(per_frame: list[list[str]], cap: int = CAP) -> list[str]:
             join(n, head)  # "string light" says more than "light"
         elif n not in _KEEP_BOTH:
             join(head, n)
+
+    for name, others in _SAME_THING.items():
+        if name in votes:
+            for n in others & votes.keys():
+                del votes[n], rank[n]
 
     # A shirt or a ring with nobody in the picture can be the product itself.
     somebody = "person" in votes

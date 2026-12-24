@@ -41,6 +41,11 @@ uses [semantic versioning](https://semver.org/).
   small ones were enlarged before; for those, the previous setting does not bring the old motion back.
 
 ### Fixed
+- **Trees and buildings stay in the 3D background and in the camera solve.** With a tree or a building in
+  the names, they were cut out like a moving object and left holes. They still get their mask and
+  Cryptomatte ID, but no matte slot. People, animals, vehicles, sky, water and everything you draw
+  yourself are cut out as before. On the command line this is `keep_labels: auto` of the camera and
+  background passes.
 - NormalCrafter runs on clips shorter than 14 frames.
 - Output tab: a long output path wraps, the tab no longer scrolls sideways.
 - Movies: *Shot folder* shows the folder the run really writes to.

@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 
 import live_action_aov
+from live_action_aov.core import earlier_run
 from live_action_aov.core.earlier_run import (
     EarlierRunError,
     comp_parts,
@@ -130,6 +131,37 @@ def test_same_as_in_one_run(
         for a, b in zip(_splat(root / "v001", f), _splat(root / "v003", f), strict=True):
             np.testing.assert_array_equal(a, b)
     assert float(_splat(root / "v003", 2)[0].mean()) > 0.05  # there were masks
+
+
+@pytest.mark.parametrize("crypto", [True, False], ids=["cryptomatte", "masks"])
+def test_scenery_stays_in_the_background(plate: Path, root: Path, crypto: bool) -> None:
+    """The tree stays in, the wall drawn by hand is cut out: the same from
+    disk as in one run."""
+    params = {"t_matte": {"crypto": crypto, "scenery": True}}
+    keep = {"keep_labels": "auto"}
+    passes = ("t_matte", "t_camera", "splat_gsplat")
+    first_run(plate, root / "v001", passes, {**params, "splat_gsplat": keep})
+    first_run(plate, root / "v002", passes, params)  # the tree is cut out
+    first_run(plate, root / "v003", params=params)
+    assert add_run(plate, root / "v004", root / "v003", keep).status == "done"
+    assert add_run(plate, root / "v005", root / "v003").status == "done"
+    for f in range(1, N + 1):
+        kept, cut = _splat(root / "v001", f)[0], _splat(root / "v002", f)[0]
+        np.testing.assert_array_equal(kept, _splat(root / "v004", f)[0])
+        np.testing.assert_array_equal(cut, _splat(root / "v005", f)[0])
+        tree, wall = int(W * 0.95), int(W * 0.6)
+        assert kept[5, tree] == 0.0 and cut[5, tree] == 1.0
+        assert kept[5, wall] == cut[5, wall] == 1.0
+
+
+def test_a_run_that_does_not_say_what_is_scenery(plate: Path, root: Path) -> None:
+    """Nothing is kept, and the artist is told."""
+    first_run(plate, root / "v001", params={"t_matte": {"scenery": True}})
+    _edit_report(root / "v001", lambda d: [p.pop("objects", None) for p in d["passes"]])
+    shot = make_shot(plate, root / "v002", add_to=root / "v001", colorspace="auto")
+    ask = [PassConfig(name="splat_gsplat", params={"keep_labels": "auto"})]
+    assert any("which objects are scenery" in n for n in earlier_run.prepare(shot, ask).notes)
+    assert not earlier_run.prepare(shot, [PassConfig(name="splat_gsplat")]).notes
 
 
 def test_the_new_version_only_holds_the_new_pass(plate: Path, root: Path) -> None:
