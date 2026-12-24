@@ -6,6 +6,13 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Mattes
+- **SAM 3.1 says when other programs hold GPU memory.** The log now warns when they take a good part of
+  the card, with how much, so you can close them before a heavy shot. `sam31_strict_memory: true` (off by
+  default) also takes that memory off the limit, so a shot goes to SAM 3 sooner instead of risking a slow
+  run.
+- **More than one GPU:** the memory check before a SAM 3.1 Max run looks at the card the run uses.
+
 ## [0.13.0] — 2026-12-23
 
 Mattes that keep the small and late people, depth in metres that holds still, part of a shot
@@ -111,7 +118,7 @@ first list: those are the defaults that changed.
   decode. The run report also warns when two LTX calls do not agree where they join.
 - **SAM 3.1 out of GPU memory: a plain message**, and with the automatic detector a shot too big for the
   card goes to SAM 3 instead of spilling into system RAM (`sam31_no_spill: false` for the old
-  behaviour). The memory check counts other programs using the card: close them for a heavy shot.
+  behaviour). On Windows, memory held by other programs is not counted: close them for a heavy shot.
 - **`liveaov setup-sam31`** installs the SAM 3.1 environment in a folder the matte pass finds by itself.
 
 ### Steadier passes over time

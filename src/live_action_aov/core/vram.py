@@ -105,6 +105,24 @@ def free_memory(index: int | None = None) -> tuple[int, int] | None:
     return seen if card is None else (min(card[0], seen[0]), seen[1])
 
 
+def _own_reserved(index: int | None) -> int:
+    """Bytes this process's torch holds on the card. Never initialises CUDA."""
+    torch: Any = sys.modules.get("torch")
+    try:
+        if torch is None or not torch.cuda.is_initialized():
+            return 0
+        return int(torch.cuda.memory_reserved(index))
+    except Exception:
+        return 0
+
+
+def other_programs_memory(index: int | None = None) -> int | None:
+    """Bytes other programs (the desktop included) hold on torch's card
+    `index`, or None when the driver can't be read."""
+    card = card_memory(index)
+    return None if card is None else max(0, card[1] - card[0] - _own_reserved(index))
+
+
 def query_available_gb() -> float:
     """Return available CUDA VRAM in GB, other programs counted.
 
@@ -148,6 +166,7 @@ __all__ = [
     "VramPlan",
     "card_memory",
     "free_memory",
+    "other_programs_memory",
     "plan",
     "query_available_gb",
     "torch_memory",

@@ -120,6 +120,21 @@ def test_one_card_is_read_without_touching_torch(monkeypatch: pytest.MonkeyPatch
     assert vram.card_memory(0) == (20 * GIB, 32 * GIB)
 
 
+def test_what_other_programs_hold_leaves_our_own_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    import torch
+
+    _smi(monkeypatch, "GPU-aaaa, 20480, 32768\n")
+    monkeypatch.setattr(torch.cuda, "is_initialized", lambda: False)
+    assert vram.other_programs_memory(0) == 12 * GIB
+    monkeypatch.setattr(torch.cuda, "is_initialized", lambda: True)
+    monkeypatch.setattr(torch.cuda, "memory_reserved", lambda index=None: 5 * GIB)
+    assert vram.other_programs_memory(0) == 7 * GIB
+    monkeypatch.setattr(torch.cuda, "memory_reserved", lambda index=None: 15 * GIB)
+    assert vram.other_programs_memory(0) == 0
+    _smi(monkeypatch, "garbage")
+    assert vram.other_programs_memory(0) is None
+
+
 def test_plan_uses_the_card_wide_figure(monkeypatch: pytest.MonkeyPatch) -> None:
     _torch(monkeypatch, 30 * GIB, 32 * GIB)
     _smi(monkeypatch, "GPU-aaaa, 20480, 32768\n")

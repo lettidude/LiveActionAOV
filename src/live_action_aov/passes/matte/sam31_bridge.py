@@ -114,17 +114,32 @@ def worker_device(
     return ["--device", "cuda"], {"CUDA_VISIBLE_DEVICES": card}
 
 
-def no_spill_args(device: str = "") -> list[str]:
-    """Worker arguments that hold it to the GPU memory free now. The worker's
-    own environment only has torch's figure, which on Windows leaves other
-    programs out, so the driver's figure is read here and handed over (after
-    giving back this process's own unused cache). Unreadable = left out: the
-    worker goes by torch alone."""
-    from live_action_aov.core.device import cuda_index, empty_cache
-    from live_action_aov.core.vram import card_memory
+# Less than this is a normal desktop: no warning.
+OTHER_PROGRAMS_WARN_GB = 3.0
 
-    empty_cache()
-    card = card_memory(cuda_index(device) or 0)
+
+def no_spill_args(device: str = "", strict: bool = False) -> list[str]:
+    """Worker arguments that hold it to the free GPU memory, with a warning
+    when other programs hold a good part of the card.
+
+    The limit is torch's own figure. On Windows that leaves other programs
+    out: their memory can be moved away while they are idle, so a big shot
+    may still fit. `strict`: the driver's figure instead (other programs
+    counted), read here because the worker's environment has torch only.
+    Unreadable = no warning, torch's figure."""
+    from live_action_aov.core.device import cuda_index, empty_cache
+    from live_action_aov.core.vram import card_memory, other_programs_memory
+
+    empty_cache()  # this process's own unused cache is not worth holding
+    index = cuda_index(device) or 0
+    others = other_programs_memory(index)
+    if others is not None and others / 2**30 >= OTHER_PROGRAMS_WARN_GB:
+        _log.warning(
+            "SAM 3.1: other programs hold %.1f GB of the GPU's memory. A heavy shot may run "
+            "slowly or not fit: close them if you can.",
+            others / 2**30,
+        )
+    card = card_memory(index) if strict else None
     return ["--no-spill"] + ([] if card is None else ["--card-free", str(card[0])])
 
 
@@ -137,11 +152,13 @@ def run_sam31(
     checkpoint: str = "",
     device: str = "",
     no_spill: bool = False,
+    strict_memory: bool = False,
 ) -> list[Sam31Object]:
     """Track `concepts` through `frames` ((T, H, W, 3) display-referred
     0..1) with SAM 3.1. Masks come back at the frames' resolution.
     `device`: the device the run was asked to use ("" = the default).
-    `no_spill`: hold the worker to the GPU memory free when it starts."""
+    `no_spill`: hold the worker to the GPU memory free when it starts;
+    `strict_memory`: with other programs' memory taken off (`no_spill_args`)."""
     from PIL import Image
 
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "VIRTUAL_ENV"))}
@@ -173,7 +190,7 @@ def run_sam31(
             cmd += ["--checkpoint", checkpoint]
         cmd += device_args
         if no_spill:
-            cmd += no_spill_args(device)
+            cmd += no_spill_args(device, strict_memory)
         _log.info(
             "SAM 3.1: %d frames, concepts %s, seed frame %d%s",
             len(frames),
@@ -294,6 +311,7 @@ def run_sam31_small(
     split_dense: bool = False,
     device: str = "",
     no_spill: bool = False,
+    strict_memory: bool = False,
     info: dict[str, Any] | None = None,
 ) -> list[Sam31Track]:
     """`run_sam31` for small subjects: every seed frame in `seeds` is its own
@@ -313,7 +331,7 @@ def run_sam31_small(
     tile clip to that long side (SAM 3.1 reads about 1008 px and answers
     from low-res masks, so a bigger tile mostly costs memory);
     `device` holds the worker to the run's card and `no_spill` to the GPU
-    memory free when it starts, as in `run_sam31`;
+    memory free when it starts (`strict_memory` too), as in `run_sam31`;
     `free_between` gives the GPU cache back after every session;
     `split_dense`: a tile whose session hit its object cap is tracked again
     as 2x2 smaller tiles (a second worker run, dense tiles only). `info`
@@ -336,6 +354,7 @@ def run_sam31_small(
         "free_between": free_between,
         "device": device,
         "no_spill": no_spill,
+        "strict_memory": strict_memory,
     }
     _log.info(
         "SAM 3.1 (small objects): %d frames, concepts %s, seed frames %s, %d tile(s), "
@@ -426,6 +445,7 @@ def _call_worker(
     free_between: bool,
     device: str = "",
     no_spill: bool = False,
+    strict_memory: bool = False,
 ) -> dict[str, Any]:
     """One worker run on `fdir` + the tile folders; its result.json."""
     n = len(list(fdir.glob("*.jpg")))
@@ -458,7 +478,7 @@ def _call_worker(
     if free_between:
         cmd += ["--free-between"]
     if no_spill:
-        cmd += no_spill_args(device)
+        cmd += no_spill_args(device, strict_memory)
     if not primary:
         cmd += ["--no-primary"]
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "VIRTUAL_ENV"))}

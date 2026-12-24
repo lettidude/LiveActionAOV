@@ -467,6 +467,11 @@ class SAM3MattePass(UtilityPass):
         # run crawling. "auto" = on when `detector` is "auto" (there is a SAM 3
         # to fall back to), off when SAM 3.1 is asked for by name. false = as before.
         "sam31_no_spill": "auto",
+        # The free memory `sam31_no_spill` goes by. false = torch's figure, with
+        # a warning in the log when other programs hold a good part of the card.
+        # true = what the driver says is free, other programs taken off: a shot
+        # goes to SAM 3 sooner, also when they are idle and could make room.
+        "sam31_strict_memory": False,
         "sam31_python": "",  # its python.exe; "" = $LAOV_SAM31_PYTHON
         "sam31_checkpoint": "",  # "" = sam3.1_multiplex.pt from the HF cache
         "sam31_timeout_s": 3600,
@@ -1171,6 +1176,7 @@ class SAM3MattePass(UtilityPass):
             checkpoint=str(self.params.get("sam31_checkpoint", "") or ""),
             device=forced_device(self.device_support) or "",
             no_spill=sam31_no_spill(self.params),
+            strict_memory=_yes(self.params.get("sam31_strict_memory", False)),
         )
         min_cov = float(self.params.get("sam31_min_peak_coverage", 0.005))
         min_frames = int(self.params.get("sam31_min_frames", 3))
@@ -1360,6 +1366,7 @@ class SAM3MattePass(UtilityPass):
                 checkpoint=str(self.params.get("sam31_checkpoint", "") or ""),
                 device=forced_device(self.device_support) or "",
                 no_spill=sam31_no_spill(self.params),
+                strict_memory=_yes(self.params.get("sam31_strict_memory", False)),
                 **run_kw,
             )
             if tiles:
@@ -3181,6 +3188,13 @@ def _pick_seed_frame(n_frames: int, sample_frame: Any) -> int:
     return n_frames // 2
 
 
+def _yes(value: Any) -> bool:
+    """A setting as a yes/no; from the command line it comes as text."""
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return bool(value)
+
+
 def sam31_no_spill(params: dict[str, Any]) -> bool:
     """`sam31_no_spill` as a yes/no: "auto" holds SAM 3.1 to the free GPU
     memory only when the detector is "auto", where SAM 3 takes over a shot
@@ -3190,8 +3204,7 @@ def sam31_no_spill(params: dict[str, Any]) -> bool:
         text = value.strip().lower()
         if text == "auto":
             return str(params.get("detector", "auto")).strip().lower() == "auto"
-        return text in ("1", "true", "yes", "on")
-    return bool(value)
+    return _yes(value)
 
 
 def sam31_failure(message: str) -> tuple[str, str]:
