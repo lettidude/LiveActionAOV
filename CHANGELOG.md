@@ -57,6 +57,9 @@ uses [semantic versioning](https://semver.org/).
 - **Preview output: every mask shows under its own name on every frame.** When an object came in or left
   during the shot, the names moved to the wrong mask. The files were always right. An object that is not
   on a frame is black there, and one that comes in later is in the list from the start.
+- **LTX mattes: a second try for the main person.** When LTX leaves out the main person on a part of the
+  shot, that part is run once more. If they still get the simpler matte, the shot has a flag that says
+  where: "frames 1033-1064: simpler matte for person".
 - **Trees and buildings stay in the 3D background and in the camera solve.** With a tree or a building in
   the names, they were cut out like a moving object and left holes. They still get their mask and
   Cryptomatte ID, but no matte slot. People, animals, vehicles, sky, water and everything you draw

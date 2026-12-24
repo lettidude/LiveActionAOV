@@ -32,7 +32,8 @@ does not go in `needs_human`.
 
 `needs_human` kinds: `run_failed`, `pass_failed`, `pass_skipped`, `verdict` (a FAILED or WEAK pass), `fallback` (a
 pass did not run the engine it was asked for), `non_commercial`, `matte_collapse` (an object lost or shrunk to a
-sliver on frames X-Y), `camera_gap` (frames without a camera pose), `concept_not_found`.
+sliver on frames X-Y), `simpler_matte` (LTX did not find a main object on these frames, so it got a plainer
+matte), `camera_gap` (frames without a camera pose), `concept_not_found`.
 
 ## Verdicts and thresholds
 

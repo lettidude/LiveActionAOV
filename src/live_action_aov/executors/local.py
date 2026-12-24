@@ -365,6 +365,7 @@ class LocalExecutor(Executor):
         if borrowed is not None:
             artifacts.update(borrowed.artifacts)
         failed_passes: dict[str, str] = {}
+        run_notes: dict[str, dict[str, Any]] = {}
         # The ones in there because the artist skipped them (or what they need).
         by_user: set[str] = set()
         token = cancel if cancel is not None else CancelToken()
@@ -394,6 +395,7 @@ class LocalExecutor(Executor):
             arts: dict[str, dict[int, Any]],
             flows: FlowCache,
             extra_params: dict[str, Any],
+            core_range: tuple[int, int] | None = None,
         ) -> set[str]:
             """Run one pass on `frame_range`; returns the channels it wrote
             (empty when it failed on this footage or was skipped)."""
@@ -438,6 +440,8 @@ class LocalExecutor(Executor):
             pass_params.update(shot.pass_overrides.get(node.name, {}))
             pass_params.update(extra_params)
             instance = cls(pass_params)
+            instance.run_notes = run_notes.setdefault(node.name, {})
+            instance.core_range = core_range
             rr.pass_started(node.name)
             try:
                 with running(cancel), token.step(node.name):
@@ -1037,6 +1041,7 @@ class LocalExecutor(Executor):
                                 arts_w,
                                 flows_w,
                                 pinned.get(node.name, {}),
+                                (core_a, core_b),
                             )
                             if getattr(resolved_by_name[node.name][1], "window_crossfade", False):
                                 fade_names |= names

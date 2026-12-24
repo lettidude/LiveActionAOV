@@ -68,6 +68,7 @@ DEFAULT_POLICY: dict[str, Any] = {
     "weak_needs_human": True,
     "fallback_needs_human": True,  # a pass ran on its fallback engine
     "noncommercial_needs_human": True,  # a non-commercial model ran
+    "simpler_matte_needs_human": True,  # LTX left out a main object on some frames
     # An object's area under this fraction of its own median, for at least
     # `matte_collapse_min_frames` frames in a row: "lost or collapsed".
     "matte_collapse_ratio": 0.2,

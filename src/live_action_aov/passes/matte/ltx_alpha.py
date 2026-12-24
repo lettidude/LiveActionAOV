@@ -56,6 +56,10 @@ subject, fine hair on the hero). The others keep the whole-frame matte.
 the frames sent and the models / settings, so a rerun (a crash later in the
 shot, a change downstream) never repeats the diffusion.
 
+A window where LTX leaves out the main subject (the largest of the shot, or
+one it found in another window) is run once more with another seed
+(`whole_second_try`). Only that subject takes the second result.
+
 ComfyUI not running, or a node / model missing: the object falls back to
 ViTMatte with a warning - the run never fails because of it.
 
@@ -82,6 +86,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from live_action_aov.core import cancel
+from live_action_aov.core.cancel import CancelledError
 from live_action_aov.core.pass_base import (
     DeviceSupport,
     License,
@@ -206,6 +211,10 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
         # the object is matted without LTX (ViTMatte for a subject, SAM's
         # edge anti-aliased for scenery) and the log says so. 0 = never.
         "whole_min_cover": 0.5,
+        # When that object is the largest of the shot, or was found in another
+        # window of the run: one more LTX run of this window with another
+        # seed, for that object only, before it is matted without LTX.
+        "whole_second_try": True,
         "whole_long_edge": 1920,  # whole-frame working resolution
         "whole_chunk": 97,  # whole-frame frames per LTX call, 8n+1
         # A clip only a few frames longer than `whole_chunk` goes in ONE call
@@ -270,12 +279,21 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
         self._track_label = ""
         self._track_scenery = False
         self._first = 0
+        self._range = (0, 0)
         # Whole-frame mode: LTX foreground at working res (T, wh, ww) and the
         # nearest-owner map (T, wh, ww), -1 = no owner; built once per shot.
         self._fg_work: np.ndarray | None = None
         self._owner: np.ndarray | None = None
         self._owner_ids: list[int] = []
         self._plate_hw = (0, 0)
+        # The second try of this window: its foreground and owner map, and the
+        # tracks that took their matte from it.
+        self._second: tuple[np.ndarray, np.ndarray] | None = None
+        self._second_failed = False
+        self._from_second: list[int] = []
+        #: Whole frame: how two LTX calls agree over their overlap
+        #: (first frame of the join, IoU of alpha > 0.5, mean |dA|).
+        self.chunk_joins: list[tuple[int, float, float]] = []
 
     def _trust_outline(self) -> bool:
         # Generates its own outline on purpose; the SAM gate bounds it.
@@ -293,6 +311,7 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
         self, reader: Any, frame_range: tuple[int, int]
     ) -> dict[int, dict[str, np.ndarray]]:
         self._first = int(frame_range[0])
+        self._range = (int(frame_range[0]), int(frame_range[1]))
         self._reset_whole_frame()
         try:
             out = super().run_shot(reader, frame_range)
@@ -305,11 +324,10 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
 
             sfx = str(self.params.get("channel_suffix", "") or "")
             h, w = self._plate_hw
+            fg = self._foreground_layer()
             for i, f in enumerate(range(frame_range[0], frame_range[1] + 1)):
                 out.setdefault(f, {})[f"foreground{sfx}.a"] = np.clip(
-                    cv2.resize(
-                        self._fg_work[i].astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR
-                    ),
+                    cv2.resize(fg[i].astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR),
                     0.0,
                     1.0,
                 )
@@ -454,8 +472,31 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
         if floor <= 0.0 or sam_px == 0.0:
             return share
         cover = float(np.count_nonzero((share > 0.5) & (hard_stack > 0))) / sam_px
+        notes, tid = self._notes(), int(self._track_id or 0)
         if cover >= floor:
+            notes["seen"].add(tid)
             return share
+        if self._second_try_wanted(hard_stack):
+            again = self._second_share(plate_stack, hard_stack)
+            helped = again is not None and (
+                float(np.count_nonzero((again > 0.5) & (hard_stack > 0))) / sam_px >= floor
+            )
+            a, b = self._written()
+            who = self._track_label or "object"
+            notes["tries"].append({"frames": [a, b], "object": who, "helped": helped})
+            if again is not None and helped:
+                _log.info(
+                    "LTX alpha: '%s' (track %d) was missing on frames %d-%d; found with "
+                    "another seed.",
+                    who,
+                    tid,
+                    a,
+                    b,
+                )
+                notes["seen"].add(tid)
+                self._from_second.append(tid)
+                return again
+            notes["no_help"].add(tid)
         how = "SAM's edge, anti-aliased" if self._track_scenery else "ViTMatte"
         _log.warning(
             "LTX alpha: '%s' (track %s) is not foreground for LTX (its share covers %.0f%% "
@@ -466,17 +507,125 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
             how,
         )
         self.unseen.append(self._track_label or str(self._track_id))
+        if not self._track_scenery and self._in_written_frames(hard_stack):
+            notes["plain"].append((tid, self._track_label or "object", self._written()))
         if self._track_scenery:
             return antialiased(hard_stack)
         return self._vitmatte()._refine_instance(plate_stack, hard_stack)
 
+    # --- One more try with another seed -------------------------------
+
+    def _notes(self) -> dict[str, Any]:
+        """What the windows of this run know of each other: the tracks LTX
+        found (`seen`), those a second try did not help (`no_help`), the
+        second tries, and who was matted without LTX on which frames."""
+        if self.run_notes is None:
+            self.run_notes = {}
+        n = self.run_notes
+        for key, empty in (("seen", set), ("no_help", set), ("tries", list), ("plain", list)):
+            n.setdefault(key, empty())
+        return n
+
+    def _written(self) -> tuple[int, int]:
+        """The frames of this window that end up on disk."""
+        return self.core_range or self._range
+
+    def _in_written_frames(self, hard_stack: np.ndarray) -> bool:
+        a, b = self._written()
+        return bool(hard_stack[max(0, a - self._first) : b - self._first + 1].any())
+
+    def _main_track(self) -> int | None:
+        """The largest subject of the whole shot, by its SAM masks (they cover
+        every frame, so the first window already knows)."""
+        notes = self._notes()
+        if "main" not in notes:
+            size = {
+                int(t): sum(
+                    int(np.count_nonzero(stack_box(tr["stack"], k).crop))
+                    for k in range(len(tr.get("frames") or []))
+                )
+                for t, tr in self._hard_masks.items()
+                if tr.get("stack") is not None
+                and (tr.get("parent") is None or int(tr["parent"]) not in self._hard_masks)
+                and not _is_scenery_track(tr)
+            }
+            notes["main"] = max(size, key=lambda t: size[t]) if size else None
+        main: int | None = notes["main"]
+        return main
+
+    def _second_try_wanted(self, hard_stack: np.ndarray) -> bool:
+        """The main subject, or one LTX found in an earlier window. Not one it
+        has never seen and a second try did not help either (a parked car):
+        that would cost an LTX run in every window for nothing."""
+        if not bool(self.params.get("whole_second_try", True)) or self._track_scenery:
+            return False
+        notes, tid = self._notes(), int(self._track_id or 0)
+        if tid not in notes["seen"] and (tid != self._main_track() or tid in notes["no_help"]):
+            return False
+        return self._in_written_frames(hard_stack)
+
+    def _second_share(self, plate_stack: np.ndarray, hard_stack: np.ndarray) -> np.ndarray | None:
+        """This track's share of the window's second LTX run (run once, on the
+        first call), or None when that run failed. The first result stays what
+        every other object uses."""
+        if self._second_failed:
+            return None
+        first = (self._fg_work, self._owner, self._owner_ids, self.chunk_joins, self.params)
+        try:
+            if self._second is None:
+                _log.info(
+                    "LTX alpha: '%s' (track %s) is missing in this result: one more try with "
+                    "another seed.",
+                    self._track_label or "object",
+                    self._track_id,
+                )
+                self.params = {**self.params, "seed": int(self.params["seed"]) + 1}
+                self._fg_work = self._whole_frame_alpha(plate_stack)
+                owner, _ids = self._owner_map(hard_stack.shape[0])
+                self._second = (self._fg_work, owner)
+            self._fg_work, self._owner = self._second
+            return self._whole_frame_share(plate_stack, hard_stack)
+        except CancelledError:
+            raise
+        except (RuntimeError, OSError, ValueError, KeyError) as e:
+            _log.warning("LTX alpha: the second try did not work (%s).", e)
+            self._second_failed = True
+            return None
+        finally:
+            self._fg_work, self._owner, self._owner_ids, self.chunk_joins, self.params = first
+
+    def _foreground_layer(self) -> np.ndarray:
+        """The foreground of this window, with whoever only the second try found."""
+        assert self._fg_work is not None
+        if self._second is None or not self._from_second:
+            return self._fg_work
+        fg, owner = self._second
+        out = self._fg_work.copy()
+        for tid in self._from_second:
+            if tid in self._owner_ids:
+                mine = owner == self._owner_ids.index(tid)
+                out[mine] = np.maximum(out[mine], fg[mine])
+        return out
+
+    def _simpler(self) -> list[dict[str, Any]]:
+        """Matted without LTX, of the subjects it should have found: the main
+        one, and those it did find in some window."""
+        notes = self._notes()
+        if not notes["plain"]:
+            return []
+        want = {*notes["seen"], self._main_track()}
+        return [
+            {"id": t, "object": name, "frames": list(fr)}
+            for t, name, fr in notes["plain"]
+            if t in want
+        ]
+
     def _reset_whole_frame(self) -> None:
         self._fg_work, self._owner, self._owner_ids = None, None, []
+        self._second, self._second_failed, self._from_second = None, False, []
         #: Objects of the last run that LTX did not see as foreground.
         self.unseen: list[str] = []
-        #: Whole frame: how two LTX calls agree over their overlap
-        #: (first frame of the join, IoU of alpha > 0.5, mean |dA|).
-        self.chunk_joins: list[tuple[int, float, float]] = []
+        self.chunk_joins = []
 
     def _whole_frame_share(self, plate_stack: np.ndarray, hard_stack: np.ndarray) -> np.ndarray:
         """This track's share of the whole-frame LTX foreground."""
@@ -828,6 +977,11 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
                     f"LTX chunks disagree at frame {f} (IoU {i:.2f}): check the matte there"
                     for f, i, _d in bad
                 ]
+        if self._notes()["tries"]:
+            out["extra"]["second_tries"] = list(self._notes()["tries"])
+        simpler = self._simpler()
+        if simpler:
+            out["extra"]["simpler"] = simpler
         unseen = [str(u) for u in (getattr(self, "unseen", None) or [])]
         if unseen:
             out["fallbacks"] = [

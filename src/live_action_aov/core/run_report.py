@@ -566,6 +566,8 @@ class RunReportBuilder:
                     )
                 )
         human.extend(self.extra_human)
+        if pol.get("simpler_matte_needs_human", True):
+            human[:0] = [n for pr in self.passes.values() for n in _simpler_mattes(pr)]
         if status == "failed":
             human.insert(
                 0, NeedsHuman(source="run", kind="run_failed", reason=_short(error) or "failed")
@@ -736,6 +738,26 @@ def one_line(rep: RunReport) -> str:
 # ----------------------------------------------------------------------
 # Helpers
 # ----------------------------------------------------------------------
+
+
+def _simpler_mattes(pr: PassReport) -> list[NeedsHuman]:
+    """One line per object that got a plainer matte than asked on some frames
+    (`extra["simpler"]`: a list of `{object, frames}`, one per window)."""
+    frames: dict[str, set[int]] = {}
+    for e in pr.extra.get("simpler") or []:
+        a, b = e["frames"]
+        frames.setdefault(str(e["object"]), set()).update(range(int(a), int(b) + 1))
+    out = []
+    for name, fr in frames.items():
+        where = ", ".join(f"{a}-{b}" if a != b else str(a) for a, b in frame_spans(sorted(fr)))
+        out.append(
+            NeedsHuman(
+                source=pr.name,
+                kind="simpler_matte",
+                reason=f"frame{'s' if len(fr) > 1 else ''} {where}: simpler matte for {name}",
+            )
+        )
+    return out
 
 
 def _now() -> str:
