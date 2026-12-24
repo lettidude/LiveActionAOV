@@ -560,9 +560,33 @@ class CompParts:
     soft_masks: bool = False
 
 
+def _wrong_ao(run: EarlierRun, files: PassFiles) -> set[str]:
+    """The AO channels of these files when their header says the depth was in
+    metres: that AO is wrong. The files stay, a new comp does not read them."""
+    from live_action_aov.io.channels import AO_CHANNELS
+
+    found = set(AO_CHANNELS) & set(files.channels)
+    if not found:
+        return set()
+    import OpenImageIO as oiio
+
+    first, last = run.report.shot.frame_range
+    paths = (run.path(frame_file(files.pattern, f)) for f in range(int(first), int(last) + 1))
+    path = next((p for p in paths if p.is_file()), None)
+    inp = oiio.ImageInput.open(str(path)) if path is not None else None
+    if inp is None:
+        oiio.geterror()
+        return set()
+    try:
+        return found if inp.spec().getattribute("liveaov/depth/space") == "metric" else set()
+    finally:
+        inp.close()
+
+
 def comp_parts(run: EarlierRun, new_channels: set[str]) -> CompParts:
-    """Everything the chain holds that the new run did not make again. For
-    each channel the newest version wins."""
+    """Everything the chain holds that the new run did not make again, but
+    for an AO made from depth in metres. For each channel the newest version
+    wins."""
     out = CompParts()
     taken = set(new_channels)
     for r in run.chain():
@@ -573,7 +597,8 @@ def comp_parts(run: EarlierRun, new_channels: set[str]) -> CompParts:
             return f"../{label}/{inside}"
 
         for p in files.passes:
-            left = [c for c in p.channels if c not in taken]
+            skip = taken | _wrong_ao(r, p)
+            left = [c for c in p.channels if c not in skip]
             if left:
                 out.passes.append(
                     PassFiles(label=f"{p.label} {r.label}", pattern=up(p.pattern), channels=left)

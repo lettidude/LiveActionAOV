@@ -25,10 +25,11 @@ uses [semantic versioning](https://semver.org/).
   already steady, so the box is greyed out there. Depth is not touched.
 
 ### Changed
-- **AO is not made automatically any more.** It was not useful enough in comp, and with depth in metres
-  it darkened the wrong places. It is gone from new runs and from their Nuke script; every other pass is
-  the same. A job file can still ask for it by name (`ssao`) with a relative depth; with depth in metres
-  it is refused, with the reason.
+- **AO is not made automatically any more.** With depth in metres it darkened the wrong places: if you
+  used it from such a render, check that comp. It is gone from new runs and from their Nuke script, and
+  *Start from* does not bring it in from an older run with depth in metres; the old files stay. Every
+  other pass is the same. A job file can still ask for it by name (`ssao`) with a relative depth; with
+  depth in metres it is refused, with the reason.
 - **Preview output: plain layer names.** Depth, normals, position and motion are called that; the copies
   and the confidence layers are at the end of the list. Only masks, mattes and the foreground are drawn
   in red over the plate, everything else is grey or in colour.
