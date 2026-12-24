@@ -55,6 +55,9 @@ uses [semantic versioning](https://semver.org/).
 - Output tab: a long output path wraps, the tab no longer scrolls sideways.
 - Movies: *Shot folder* shows the folder the run really writes to.
 - *Start from* says at once when the plate is not the one the earlier run was made from.
+- The shot list always shows how each shot is doing, as a sign in front of its name. A long name is
+  shortened in the middle and nothing scrolls sideways; point at the shot for the whole text. A cancelled
+  shot is marked too.
 
 ## [0.13.0] — 2026-12-23
 

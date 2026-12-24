@@ -25,13 +25,14 @@ import logging
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QPoint, QSettings, Qt, QUrl
+from PySide6.QtCore import QModelIndex, QPersistentModelIndex, QPoint, QSettings, QSize, Qt, QUrl
 from PySide6.QtGui import (
     QBrush,
     QColor,
     QDesktopServices,
     QDragEnterEvent,
     QDropEvent,
+    QFontMetrics,
     QKeySequence,
     QShortcut,
 )
@@ -45,6 +46,9 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressDialog,
     QPushButton,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QVBoxLayout,
     QWidget,
 )
@@ -89,6 +93,9 @@ class ShotListPanel(QWidget):
         # guard reentrancy with a flag.
         self._list.itemChanged.connect(self._on_item_changed)
         self._list.setTextElideMode(Qt.TextElideMode.ElideRight)
+        # Every row fits the panel, so there is nothing to scroll to.
+        self._list.setItemDelegate(_RowDelegate(self._list))
+        self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._list.customContextMenuRequested.connect(self._on_context_menu)
         self._suppress_item_change = False
@@ -556,13 +563,15 @@ def _seed_auto_exposure(pixels: np.ndarray, colorspace: str) -> dict:
     )
 
 
+#: Status -> (the sign in front of the name, the words after it).
 _STATUS_MARKER = {
-    "new": "",
-    "queued": "• queued",
-    "running": "⟳ running",
-    "done": "✓ done",
-    "failed": "✗ failed",
-    "skipped": "skipped by you",
+    "new": ("", ""),
+    "queued": ("•", "queued"),
+    "running": ("⟳", "running"),
+    "done": ("✓", "done"),
+    "failed": ("✗", "failed"),
+    "cancelled": ("■", "cancelled"),
+    "skipped": ("»", "skipped by you"),
 }
 
 # Foreground colours per status — keeps the default row background so
@@ -643,38 +652,80 @@ def _inherit_colorspace(shot: ShotState, template: ShotState) -> None:
         shot.override = template.override
 
 
-def _format_item_label(shot: ShotState) -> str:
-    """One-line label for the shot list row.
-
-    Kept short so a narrow panel doesn't truncate the shot name itself.
-    Status marker appended when the shot has been submitted so the list
-    doubles as a submit dashboard. Full info lives in the tooltip.
-    """
-    start, end = shot.frame_range
-    n = end - start + 1
-    marker = _STATUS_MARKER.get(shot.status, "")
-    front = ""
+def _status(shot: ShotState) -> tuple[str, str]:
+    """(sign, words) for the shot's status; ("", "") for a new one."""
     if shot.status == "queued" and shot.put_off:
-        marker = "• later, starts again"
+        return "◷", "later, starts again"
     if shot.status == "done" and shot.last_run_mark == "skipped":
-        # Short: the panel is narrow. The tooltip says which, and "by you".
-        marker = f"✓ done, {len(shot.last_skipped)} skipped"
-    elif shot.status == "done" and shot.last_run_mark:
-        front = "⚠ "  # before the name: a long one pushes the rest out of view
-        marker = f"done, {_RUN_MARK.get(shot.last_run_mark, shot.last_run_mark)}"
-    suffix = f"   {marker}" if marker else ""
-    if shot.status in ("done", "failed", "cancelled") and shot.last_needs_human:
-        # The run report's "needs a human" count: look before you comp.
-        suffix += f"   ⚑ {len(shot.last_needs_human)}"
-    return f"{front}{shot.name}   ({n} fr){suffix}"
+        return "✓»", f"done, {len(shot.last_skipped)} skipped"
+    if shot.status == "done" and shot.last_run_mark:
+        return "⚠", f"done, {_RUN_MARK.get(shot.last_run_mark, shot.last_run_mark)}"
+    return _STATUS_MARKER.get(shot.status, ("", ""))
+
+
+def _row_texts(shot: ShotState) -> tuple[str, str, str, str, str]:
+    """(sign, name, frame count, status words, flag) of a row."""
+    start, end = shot.frame_range
+    sign, words = _status(shot)
+    # The run report's "needs a human" count: look before you comp.
+    looked_at = shot.status in ("done", "failed", "cancelled")
+    flag = f"⚑ {len(shot.last_needs_human)}" if looked_at and shot.last_needs_human else ""
+    return sign, shot.name, f"({end - start + 1} fr)", words, flag
+
+
+def _format_item_label(shot: ShotState) -> str:
+    """The whole row: "✓ sh010   (100 fr)   done   ⚑ 1"."""
+    sign, name, *rest = _row_texts(shot)
+    return "   ".join(filter(None, [f"{sign} {name}".strip(), *rest]))
+
+
+def _fit_label(shot: ShotState, metrics: QFontMetrics, width: int) -> str:
+    """The row in `width` pixels. The sign and the flag always stay; first the
+    frame count goes, then the words, then the middle of the name (its end
+    tells one take from the next). The tooltip has it all."""
+    sign, name, count, words, flag = _row_texts(shot)
+    front = f"{sign} " if sign else ""
+    for rest in ([count, words, flag], [words, flag], [flag]):
+        text = "   ".join(filter(None, [front + name, *rest]))
+        if metrics.horizontalAdvance(text) <= width:
+            return text
+    tail = f"   {flag}" if flag else ""
+    room = width - metrics.horizontalAdvance(front + tail)
+    return front + metrics.elidedText(name, Qt.TextElideMode.ElideMiddle, max(room, 0)) + tail
+
+
+class _RowDelegate(QStyledItemDelegate):
+    """Draws a shot's row in the width the panel has."""
+
+    def initStyleOption(
+        self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex
+    ) -> None:
+        super().initStyleOption(option, index)
+        shot = index.data(Qt.ItemDataRole.UserRole)
+        widget = option.widget
+        if not isinstance(shot, ShotState) or widget is None or option.rect.width() <= 0:
+            return
+        style = widget.style()
+        text = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, option, widget)
+        # The style keeps this much free on both sides of the text.
+        margin = style.pixelMetric(QStyle.PixelMetric.PM_FocusFrameHMargin, option, widget) + 1
+        option.text = _fit_label(shot, option.fontMetrics, text.width() - 2 * margin)
+
+    def sizeHint(
+        self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex
+    ) -> QSize:
+        # No width of its own: a long name must not make the list scroll sideways.
+        return QSize(1, super().sizeHint(option, index).height())
 
 
 def _format_item_tooltip(shot: ShotState) -> str:
     start, end = shot.frame_range
     n = end - start + 1
     w, h = shot.resolution
+    words = _status(shot)[1]
     lines = [
         f"<b>{shot.name}</b>",
+        *([f"Status: {words}"] if words else []),
         f"Folder: {shot.folder}",
         f"Pattern: {shot.sequence_pattern}",
         f"Frames: {start}–{end}  ({n} total)",
