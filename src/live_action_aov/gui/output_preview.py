@@ -38,7 +38,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from live_action_aov.core.output_layout import CAMERA_DIR, PASSES_DIR, SPLAT_DIR
+from live_action_aov.core.output_layout import CAMERA_DIR, LOGS_DIR, PASSES_DIR, SPLAT_DIR
+from live_action_aov.core.run_report import REPORT_SUFFIX
 from live_action_aov.gui.playback import PlayButton, Player
 from live_action_aov.gui.preview_loader import (
     DECODE_LOCK,
@@ -49,6 +50,7 @@ from live_action_aov.gui.preview_loader import (
     _resolve_frame_path,
 )
 from live_action_aov.gui.shot_state import ShotState
+from live_action_aov.io.channels import CANONICAL_CHANNEL_ORDER
 
 _FRAME_RE = re.compile(r"\.(\d+)\.(?=(?:crypto\.)?exr$)")
 _DISPLAY_LONG_EDGE = 1600
@@ -72,6 +74,52 @@ class Layer:
     channels: list[str]
 
 
+#: What an artist calls a channel or an EXR layer, top of the list first.
+_MAIN_NAMES = {
+    "Z": "depth",
+    "depth.Z": "depth",
+    "N": "normals",
+    "P": "position",
+    "motion": "motion",
+    "back": "motion back",
+    "matte": "matte",
+    "foreground": "foreground",
+}
+#: Doubles and measures, at the end of the list.
+_LAST_NAMES = {
+    "moge.Z": "MoGe depth",
+    "Z_raw": "depth raw",
+    "depth.confidence": "depth confidence",
+    "normals.confidence": "normals confidence",
+    "flow.confidence": "motion confidence",
+    "flow.occlusion": "motion occlusion",
+    "forward": "motion for Nuke",
+    "backward": "motion back for Nuke",
+    "motion_fb": "motion check",
+    "back_fb": "motion back check",
+}
+_NAMES = _MAIN_NAMES | _LAST_NAMES
+
+
+def _layer_name(channel: str) -> str:
+    layer, dot, _ = channel.rpartition(".")
+    if layer.lower().startswith("mask"):  # one entry per object, not a 2-ch "image"
+        return channel
+    if not dot:
+        return _NAMES.get(channel, "rgba" if channel.upper() in ("R", "G", "B", "A") else channel)
+    return _NAMES.get(channel) or _NAMES.get(layer, layer)
+
+
+def _list_position(layer: Layer) -> int:
+    """The passes, the masks, whatever else there is, then doubles and measures."""
+    main, last = list(_MAIN_NAMES.values()), list(_LAST_NAMES.values())
+    if layer.name in main:
+        return main.index(layer.name)
+    if layer.name in last:
+        return len(main) + 2 + last.index(layer.name)
+    return len(main) + (0 if layer.name.lower().startswith("mask") else 1)
+
+
 def scan_run(run_dir: Path) -> list[Layer]:
     """Every displayable layer of a run (Cryptomatte excluded)."""
     seqs: dict[str, _Sequence] = {}
@@ -83,21 +131,41 @@ def scan_run(run_dir: Path) -> list[Layer]:
         seq = seqs.setdefault(tmpl, _Sequence(tmpl, len(m.group(1))))
         seq.frames.append(int(m.group(1)))
     layers: list[Layer] = []
+    reported = _reported_channels(run_dir)
     for seq in seqs.values():
         seq.frames.sort()
-        seq.channels = _channel_names(seq.path(seq.frames[0]))
+        seq.channels = _all_channels(seq, reported)
         groups: dict[str, list[str]] = {}
         for ch in seq.channels:
-            if ch.lower().startswith("crypto"):
-                continue
-            layer = ch.rsplit(".", 1)[0] if "." in ch else "rgba"
-            groups.setdefault(layer, []).append(ch)
-        for n, chs in groups.items():
-            if n.lower().startswith("mask"):  # one entry per object, not a 2-ch "image"
-                layers += [Layer(c, seq, [c]) for c in chs]
-            else:
-                layers.append(Layer(n, seq, chs))
-    return layers
+            if not ch.lower().startswith("crypto"):
+                groups.setdefault(_layer_name(ch), []).append(ch)
+        layers += [Layer(n, seq, chs) for n, chs in groups.items()]
+    return sorted(layers, key=_list_position)
+
+
+def _reported_channels(run_dir: Path) -> dict[str, list[str]]:
+    """Every channel the run wrote, per file pattern, from its run report.
+    Empty while the run goes on, or for one that was stopped or is older."""
+    out: dict[str, list[str]] = {}
+    for p in sorted((run_dir / LOGS_DIR).glob(f"*{REPORT_SUFFIX}")):
+        try:
+            files = json.loads(p.read_text(encoding="utf-8")).get("files") or {}
+            for entry in files.get("passes") or []:
+                out[Path(str(entry["pattern"])).name] = [str(c) for c in entry["channels"]]
+        except Exception:
+            continue
+    return out
+
+
+def _all_channels(seq: _Sequence, reported: dict[str, list[str]]) -> list[str]:
+    """The channels of ALL the frames: a mask is only in the files of the
+    frames where its object is, so no single file has the whole list."""
+    pattern = Path(seq.template).name.replace("{frame}", "#" * seq.pad)
+    found = reported.get(pattern)
+    if found is None:
+        found = list(dict.fromkeys(c for f in seq.frames for c in _channel_names(seq.path(f))))
+    known = {c: i for i, c in enumerate(CANONICAL_CHANNEL_ORDER)}
+    return sorted(found, key=lambda c: known.get(c, len(known)))
 
 
 def _channel_names(path: Path) -> list[str]:
@@ -113,21 +181,27 @@ def _channel_names(path: Path) -> list[str]:
 
 
 def read_layer(layer: Layer, frame: int) -> np.ndarray:
-    """(H, W, C) float32 of just this layer's channels."""
+    """(H, W, C) float32 of just this layer's channels, found by name in this
+    frame's own file: the list changes along a shot. One that is not there is black."""
     import OpenImageIO as oiio
 
-    idx = [layer.seq.channels.index(c) for c in layer.channels]
-    lo, hi = min(idx), max(idx) + 1
     inp = oiio.ImageInput.open(str(layer.seq.path(frame)))
     if inp is None:
         raise OSError(f"cannot open {layer.seq.path(frame)}")
     try:
         spec = inp.spec()
-        px = inp.read_image(0, 0, lo, hi, oiio.FLOAT)
+        place = {c: i for i, c in enumerate(spec.channelnames)}
+        idx = [place[c] for c in layer.channels if c in place]
+        out = np.zeros((spec.height, spec.width, len(layer.channels)), np.float32)
+        if idx:
+            lo, hi = min(idx), max(idx) + 1
+            px = inp.read_image(0, 0, lo, hi, oiio.FLOAT)
+            arr = np.asarray(px, dtype=np.float32).reshape(spec.height, spec.width, hi - lo)
+            here = [k for k, c in enumerate(layer.channels) if c in place]
+            out[..., here] = arr[..., [i - lo for i in idx]]
     finally:
         inp.close()
-    arr = np.asarray(px, dtype=np.float32).reshape(spec.height, spec.width, hi - lo)
-    return _pad_to_display_window(arr[..., [i - lo for i in idx]], spec)
+    return _pad_to_display_window(out, spec)
 
 
 def _pad_to_display_window(arr: np.ndarray, spec: Any) -> np.ndarray:
@@ -156,7 +230,7 @@ def layer_to_display(
     layer: Layer, px: np.ndarray, held: list[Range] | None = None
 ) -> tuple[np.ndarray, np.ndarray | None]:
     """Display RGB in [0, 1], plus a single-channel matte (for the
-    over-plate view) when the layer is one.
+    over-plate view) when the layer is a mask, a matte or the foreground.
 
     Depth and motion are stretched to fit the frame. With `held` (an empty list
     to start with) the first frame sets the stretch for the next ones: in
@@ -172,11 +246,12 @@ def layer_to_display(
     px = np.nan_to_num(px, nan=0.0, posinf=0.0, neginf=0.0)
     names = [c.rsplit(".", 1)[-1].lower() for c in layer.channels]
     lname = layer.name.lower()
-    if px.shape[-1] == 1 or names == ["z"]:
+    if px.shape[-1] == 1:
         v = px[..., 0]
-        if lname.startswith(("mask", "matte")) or (v.min() >= 0.0 and v.max() <= 1.0):
+        is_matte = lname.startswith(("mask", "matte", "foreground"))
+        if is_matte or lname == "ao" or names[0] in ("confidence", "occlusion"):
             m = np.clip(v, 0.0, 1.0)
-            return np.repeat(m[..., None], 3, axis=-1), m
+            return np.repeat(m[..., None], 3, axis=-1), m if is_matte else None
         if held:
             lo, hi = held[0]
         else:
@@ -184,14 +259,16 @@ def layer_to_display(
             lo, hi = stretch((float(p1), float(p99)))
         g = np.clip((v - lo) / max(hi - lo, 1e-6), 0.0, 1.0)
         return np.repeat(g[..., None], 3, axis=-1), None
-    if lname.startswith("n") and px.shape[-1] >= 3 and px[..., :3].min() < -0.05:
+    if lname == "normals" and px.shape[-1] >= 3:
         return np.clip(px[..., :3] * 0.5 + 0.5, 0.0, 1.0), None
-    if px.shape[-1] == 2:  # motion vectors: u, v -> red / green around grey
+    if names in (["x", "y"], ["u", "v"]):  # motion vectors: u, v -> red / green around grey
         s = held[0][1] if held else float(np.percentile(np.abs(px), 99.0))
         s = max(stretch((0.0, s))[1], 1e-6)
         rg = np.clip(px / (2 * s) + 0.5, 0.0, 1.0)
         return np.concatenate([rg, np.full_like(rg[..., :1], 0.5)], axis=-1), None
-    rgb = px[..., :3] if px.shape[-1] >= 3 else np.repeat(px[..., :1], 3, axis=-1)
+    rgb = px[..., :3]
+    if rgb.shape[-1] < 3:  # a matte with two slots
+        rgb = np.concatenate([rgb, np.zeros_like(rgb[..., :1])], axis=-1)
     alpha = px[..., 3] if px.shape[-1] >= 4 and names[-1] == "alpha" else None
     disp = np.clip(_linear_to_srgb(np.clip(rgb, 0.0, None)), 0.0, 1.0)
     if alpha is not None and rgb.max() <= 1e-6:  # alpha-only rgba (a matte)

@@ -237,6 +237,12 @@ class UtilityPass(ABC):
         return list(cls.smoothable_channels)
 
     @classmethod
+    def depth_in_metres(cls, params: dict[str, Any]) -> bool:
+        """True if this configuration writes Z in metres (bigger = farther),
+        not a relative 0 to 1 depth (bigger = nearer)."""
+        return "depth_metric" in cls.provides_artifacts and bool(params.get("emit_depth", True))
+
+    @classmethod
     def stabilisable_for(cls, params: dict[str, Any]) -> list[str]:
         """Channels the opt-in window stabiliser touches when this pass sets
         `stabilise`. The smoothable ones; for a pass with none (video

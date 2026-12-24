@@ -63,8 +63,8 @@ def test_scan_finds_layers_and_frames(tmp_path: Path) -> None:
 
     layers = {layer.name: layer for layer in scan_run(_run(tmp_path))}
     # Each mask is its own entry (two masks are not a 2-channel image).
-    assert set(layers) == {"depth", "mask.person", "mask.hand", "N", "motion"}
-    assert layers["N"].channels == ["N.x", "N.y", "N.z"]
+    assert set(layers) == {"depth", "mask.person", "mask.hand", "normals", "motion"}
+    assert layers["normals"].channels == ["N.x", "N.y", "N.z"]
     assert layers["depth"].seq.frames == [1001, 1002]
 
 

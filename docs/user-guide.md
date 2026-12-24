@@ -118,7 +118,7 @@ liveaov-gui
 6. **Run** — runs the pipeline; a log panel shows progress. If one pass fails the others still run. When something did not run as asked (another engine used, a pass failed or skipped) a notice at the end lists it with the reason, and the shot is marked in the list.
 
    In the viewer, **Play** (or the space bar) loops over the shot, or over the frames chosen in *This shot*. The first time round goes as fast as the frames can be read.
-7. **Preview output** (button, or right-click a shot) — look at what the last run made without Nuke: pick a version and a layer (each mask, depth, normals, flow, the splat background ...), scrub or **Play** (space bar) the frames, show a mask over the plate. Depth and motion keep one display range while they play, so flicker is the pass and not the display. Camera and splat solves are summarised (frames solved, reprojection error, PSNR). Right-click also opens the output / plate folder and the comp in Nuke.
+7. **Preview output** (button, or right-click a shot) — look at what the last run made without Nuke: pick a version and a layer (each mask, depth, normals, motion, the splat background ...), scrub or **Play** (space bar) the frames, show a mask over the plate. Depth and motion keep one display range while they play, so flicker is the pass and not the display. Camera and splat solves are summarised (frames solved, reprojection error, PSNR). Right-click also opens the output / plate folder and the comp in Nuke.
 
 ## Output folders
 

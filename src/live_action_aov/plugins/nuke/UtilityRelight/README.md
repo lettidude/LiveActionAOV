@@ -48,7 +48,7 @@ Part of the [LiveActionAOV](https://github.com/lettidude/LiveActionAOV) toolkit 
 | # | Name | Content |
 |---|------|---------|
 | 0 | `src` | beauty plate (RGB) |
-| 1 | `aov` | LiveActionAOV sidecar EXR (`N`, `P`, `Z`, optional `ao`) |
+| 1 | `aov` | LiveActionAOV sidecar EXR (`N`, `P`, `Z`); an `ao` layer of your own is optional |
 
 The node is layer-agnostic — pick which layer is which from the **Channels** tab. Defaults assume LiveActionAOV naming.
 
