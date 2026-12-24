@@ -115,6 +115,7 @@ class MainWindow(QMainWindow):
         # back when the box is set so the button pops out.
         self._inspector.crop_mode_changed.connect(self._viewport.set_crop_mode)
         self._viewport.crop_mode_ended.connect(self._inspector.crop_mode_finished)
+        self._inspector.suggest_names.starting.connect(self._viewport.release_mask_preview)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.addWidget(self._shot_list)
@@ -772,6 +773,7 @@ class MainWindow(QMainWindow):
         # Free the resident mask-preview model (if any) so the executor's
         # passes get the whole GPU — same VRAM-hygiene rule as between passes.
         self._viewport.release_mask_preview()
+        self._inspector.suggest_names.release()
         # Environment precheck — every pass in the catalog is a neural
         # model that needs CUDA. Don't let the user wait 20 minutes for
         # a CPU-fp16 failure they could have been warned about in 2s.

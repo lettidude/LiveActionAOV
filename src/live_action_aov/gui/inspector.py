@@ -83,6 +83,7 @@ from live_action_aov.gui.shot_list import (
 )
 from live_action_aov.gui.shot_state import ClickInstance, ShotRegistry, ShotState
 from live_action_aov.gui.start_from import StartFrom
+from live_action_aov.gui.suggest_names import SuggestNames
 from live_action_aov.gui.terms_note import link
 from live_action_aov.io.colorspace_detect import SUPPORTED_COLORSPACES
 
@@ -1072,6 +1073,9 @@ class InspectorPanel(QWidget):
         masks_layout.addWidget(found_hint)
         masks_layout.addWidget(self._sam3_concepts_edit)
         masks_layout.addLayout(preset_row)
+        # A click proposes names for the field above; a run only reads the field.
+        self.suggest_names = SuggestNames(self._registry)
+        masks_layout.addWidget(self.suggest_names)
         masks_layout.addSpacing(14)
         masks_layout.addWidget(_section_label("Your own objects"))
         masks_layout.addWidget(masks_hint)

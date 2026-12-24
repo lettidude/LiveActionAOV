@@ -7,6 +7,12 @@ uses [semantic versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Suggest names** (Masks tab, optional). SAM only finds the names it is given: this button looks at the
+  shot and suggests them, for one shot or for all the loaded ones. It then tries each name on a few
+  frames and shows on how many SAM finds it. You tick what you want; names you typed stay, and nothing
+  runs by itself. It needs [Ollama](https://ollama.com), which you install yourself, and your plates stay
+  on your machine: see *Suggest names* in docs/install.md. On the command line:
+  `liveaov suggest-names <folder>` prints the names.
 - **Add the 3D background to a run you already have.** In the Passes tab pick *Start from: v003*: the
   camera and the mattes of that version are used again, the new version only holds the background, and
   its comp script reads both. Keep the version folders next to each other. On the command line:

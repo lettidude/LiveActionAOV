@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+from typing import Any
+
+import pytest
 from typer.testing import CliRunner
 
 from live_action_aov.cli.app import _resolve_semantic_passes, app
@@ -106,10 +109,6 @@ def test_matte_alias_with_matanyone2_refiner_respected() -> None:
     assert out == ["sam3_matte", "matanyone2"]
 
 
-def _no_model(_self: object) -> None:
-    raise RuntimeError("no model in unit tests")
-
-
 def test_matanyone2_license_gate_blocks_without_opt_in(test_plate_1080p) -> None:
     """Phase 3 round 2 exit criterion: NC refiner must not run without
     --allow-noncommercial, even when the detector is commercial-safe."""
@@ -131,10 +130,21 @@ def test_matanyone2_license_gate_blocks_without_opt_in(test_plate_1080p) -> None
     assert "matanyone2" in combined.lower()
 
 
-def test_matanyone2_gate_clears_with_opt_in(test_plate_1080p, monkeypatch) -> None:
-    """With --allow-noncommercial the gate opens: the run fails later (exit 1),
-    NOT at the gate (exit 2). SAM 3 never loads, even when it is in the cache."""
-    monkeypatch.setattr("live_action_aov.passes.matte.sam3.SAM3MattePass._load_model", _no_model)
+def test_matanyone2_gate_clears_with_opt_in(
+    test_plate_1080p, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With --allow-noncommercial the gate opens and the job reaches the
+    executor. It stops there: going on would load the real SAM 3 on any
+    machine that has it."""
+    from live_action_aov.executors.local import LocalExecutor
+
+    reached: list[list[str]] = []
+
+    def submit(self: LocalExecutor, job: Any, *_a: Any, **_k: Any) -> None:
+        reached.append([p.name for p in job.passes])
+        raise RuntimeError("far enough")
+
+    monkeypatch.setattr(LocalExecutor, "submit", submit)
     result = runner.invoke(
         app,
         [
@@ -149,4 +159,5 @@ def test_matanyone2_gate_clears_with_opt_in(test_plate_1080p, monkeypatch) -> No
             "--allow-noncommercial",
         ],
     )
-    assert result.exit_code != 2
+    assert result.exit_code == 1
+    assert len(reached) == 1 and "matanyone2" in reached[0]
