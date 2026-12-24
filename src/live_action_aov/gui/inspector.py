@@ -33,6 +33,7 @@ emit `shot_updated` so the viewport re-renders with the new settings.
 from __future__ import annotations
 
 import dataclasses
+import re
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
@@ -2030,14 +2031,14 @@ class InspectorPanel(QWidget):
             f"{self._current.folder.name}_utility" if plate else "<shot name>"
         )
         root = self._current.output_external_root
-        self._out_root_label.setText("<no root chosen>" if root is None else str(root))
+        self._out_root_label.setText("<no root chosen>" if root is None else _wrapping(root))
         if not plate and root is None:
             self._resolved_out_label.setText("⚠ Pick an output root before submitting.")
             return
         shot_root = self._current.resolve_output_dir()
         nxt = next_version_dir(shot_root) if shot_root is not None else None
         adds = f"  (adds to {self._current.add_to})" if self._current.add_to else ""
-        self._resolved_out_label.setText(f"next run → {nxt}{adds}")
+        self._resolved_out_label.setText(f"next run → {_wrapping(nxt)}{adds}")
 
     def _on_model_selected(self, key: str) -> None:
         """Radio turned on — enforce single-select per category by
@@ -2229,6 +2230,12 @@ def _naming_example(shot: ShotState) -> str:
         )
     except ValueError as e:
         return str(e)
+
+
+def _wrapping(path: object) -> str:
+    """A path a label can wrap: Qt only breaks lines at spaces, so a long one
+    made the tab wider than the panel. For showing only (invisible characters)."""
+    return re.sub(r"([\\/_])", "\\1\u200b", str(path))
 
 
 def _indented(widget: QWidget) -> QWidget:

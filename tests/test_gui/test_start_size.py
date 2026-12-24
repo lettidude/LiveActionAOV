@@ -4,6 +4,7 @@ scroll bar, no word cut off at the right edge."""
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 
@@ -13,6 +14,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QScrollArea, QTabWidget
 
 from live_action_aov.gui import main_window, models_dialog
+from live_action_aov.gui.shot_state import ShotState
 from live_action_aov.gui.theme import apply_theme
 from live_action_aov.models import readiness
 from live_action_aov.models.readiness import Readiness
@@ -95,3 +97,23 @@ def test_a_row_shows_its_licence_or_what_is_missing_never_both(
     monkeypatch.setattr(readiness, "pass_readiness", lambda *_a, **_k: Readiness())
     panel.refresh_pass_setup()
     assert shown("flow") == (False, True)
+
+
+@pytest.mark.parametrize("mode", ["plate", "root"])
+def test_a_long_output_path_wraps(
+    themed: main_window.MainWindow, tmp_path: Path, mode: str
+) -> None:
+    folder = Path(
+        "D:/SHOWS/A_LONG_SHOW_NAME/SEQUENCES/SQ_0100/SH_0100_a_long_shot_name/a_long_plate_name"
+    )
+    shot = ShotState(folder.name, folder, "p.####.exr", (1001, 1010), (1920, 1080))
+    shot.output_mode, shot.output_external_root = mode, folder
+    themed._registry.add(shot)
+    themed._registry.set_current(shot)
+    tabs = themed._inspector.findChild(QTabWidget)
+    tabs.setCurrentIndex([tabs.tabText(i) for i in range(tabs.count())].index("Output"))
+    for _ in range(5):
+        QApplication.processEvents()
+    assert tabs.currentWidget().horizontalScrollBar().maximum() == 0
+    shown = themed._inspector._resolved_out_label.text().replace("\u200b", "")
+    assert shown.endswith(str(shot.resolve_output_dir() / "v001"))
