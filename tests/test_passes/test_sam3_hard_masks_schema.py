@@ -130,7 +130,7 @@ def test_per_track_entry_has_exactly_six_keys(_artifacts) -> None:
     `scenery` (bool: sky, building, tree, ... and not a user click) tells the
     refiners to keep SAM's edge and never grow another object's crop to it."""
     inner = next(iter(_artifacts["sam3_hard_masks"].values()))
-    want = {"label", "frames", "stack", "layer", "parent", "scenery"}
+    want = {"label", "frames", "stack", "layer", "parent", "scenery", "from_click"}
     for tid, data in inner.items():
         assert set(data.keys()) == want, (
             f"Track {tid} schema drift: got {sorted(data.keys())!r}, want exactly {sorted(want)!r}"
@@ -357,6 +357,29 @@ def test_scenery_slots_off_leaves_free_slots_empty(
     art = pass_.emit_artifacts()
     assert {h["track_id"] for h in next(iter(art["sam3_instances"].values()))} == want
     assert "sky" in next(iter(art["matte_concepts"].values()))
+
+
+def test_a_name_with_a_scenery_word_in_it_keeps_its_slot() -> None:
+    """App settings: the climber is a subject, the trunk and the sky are not."""
+    names = {"person": "rock climber", "vehicle": "trunk", "sky": "sky"}
+
+    class _Named(_SceneryFake):
+        def _detect_seed(self, seed_frame, concepts):  # type: ignore[override]
+            return [(i, names[n], m) for i, n, m in super()._detect_seed(seed_frame, concepts)]
+
+    plates = [np.full((32, 48, 3), 0.5, dtype=np.float32) for _ in range(5)]
+    pass_ = _Named({"concepts": list(names.values()), "scenery_slots": False})
+    pass_.run_shot(_FakeReader(plates, first=10), frame_range=(10, 14))
+    art = pass_.emit_artifacts()
+    heroes = next(iter(art["sam3_instances"].values()))
+    assert [h["label"] for h in heroes] == ["rock climber"]
+    hard = next(iter(art["sam3_hard_masks"].values()))
+    # The refiners' flag is the old one, word for word.
+    assert {d["label"]: d["scenery"] for d in hard.values()} == {
+        "rock climber": True,
+        "trunk": False,
+        "sky": True,
+    }
 
 
 def test_scenery_labels_list_overrides_the_word_list() -> None:

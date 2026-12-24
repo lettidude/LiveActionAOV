@@ -15,6 +15,7 @@ from live_action_aov.passes.matte.rank import (
     HeroOverride,
     Instance,
     RankWeights,
+    is_only_scenery,
     is_scenery_label,
     is_still_label,
     kept_in_background,
@@ -243,26 +244,36 @@ def test_scenery_tie_break_is_the_same_deterministic_one() -> None:
 
 def test_still_scenery_is_only_what_is_known_word_by_word() -> None:
     for name in ("tree", "Tree trunk", "trunk", "branches", "old brick wall", "wooden door"):
-        assert is_still_label(name) and is_scenery_label(name), name
+        assert is_still_label(name) and is_only_scenery(name), name
     for name in ("sky", "water", "greenscreen", "person", "car", "car door", "elephant trunk", ""):
         assert not is_still_label(name), name
-    assert is_scenery_label("sky") and not is_scenery_label("car door")
+    assert is_only_scenery("sky") and is_only_scenery("water")
+    # One known word is not enough: these are subjects, cut out and in a slot.
+    for name in ("water bottle", "rock climber", "road bike", "street dog", "floor lamp"):
+        assert not is_still_label(name) and not is_only_scenery(name), name
+    assert not is_still_label("beach ball") and not is_only_scenery("beach ball")
+
+
+def test_the_refiners_test_does_not_know_the_new_words() -> None:
+    """`is_scenery_label` decides who LTX refines: as before."""
+    for name in ("trunk", "branch", "plant", "door", "window", "fence"):
+        assert is_still_label(name) and not is_scenery_label(name), name
 
 
 def test_what_stays_in_the_background() -> None:
-    def obj(label: str, scenery: bool = True, parent: int | None = None) -> dict[str, object]:
-        return {"label": label, "scenery": scenery, "parent": parent}
+    def obj(label: str, drawn: bool = False, parent: int | None = None) -> dict[str, object]:
+        return {"label": label, "from_click": drawn, "parent": parent}
 
     objects = {
-        1: obj("person", scenery=False),
+        1: obj("person"),
         2: obj("tree"),
         3: obj("sky"),
-        4: obj("tree", scenery=False),  # drawn by hand
-        5: obj("car", scenery=False),
+        4: obj("tree", drawn=True),  # drawn by hand
+        5: obj("car"),
         6: obj("window", parent=5),
         7: obj("building"),
         8: obj("window", parent=7),
-        9: obj("gizmo", scenery=False),
+        9: {"label": "gizmo"},
     }
     assert kept_in_background(objects, []) == kept_in_background(objects, None) == set()
     assert kept_in_background(objects, "auto") == {2, 7, 8}

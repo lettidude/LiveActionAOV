@@ -196,31 +196,37 @@ def _label_words(label: str) -> list[str]:
     return label.lower().replace("-", " ").replace("_", " ").split()
 
 
-def is_still_label(label: str) -> bool:
-    """Scenery that stands still. Every word has to be known: a "car door" or
-    an "elephant trunk" is not part of the set."""
+def _names_only(label: str, known: frozenset[str]) -> bool:
     words = _label_words(label)
-    return (
-        bool(words)
-        and words[-1] in STILL_WORDS
-        and all(w in STILL_WORDS or w in _DESCRIBING for w in words)
-    )
+    return bool(words) and words[-1] in known and all(w in known or w in _DESCRIBING for w in words)
+
+
+def is_still_label(label: str) -> bool:
+    """Scenery that stands still. Every word has to be known: a "rock climber",
+    a "car door" or an "elephant trunk" is not part of the set."""
+    return _names_only(label, STILL_WORDS)
+
+
+def is_only_scenery(label: str) -> bool:
+    """`is_still_label`, or sky and water. Stricter than `is_scenery_label`
+    (any word): a "beach ball" is a thing."""
+    return _names_only(label, STILL_WORDS | SCENERY_WORDS)
 
 
 def is_scenery_label(label: str) -> bool:
-    """True when any word of `label` is a scenery word ("sky", "old building"),
-    or the label is a still part of the set ("tree trunk", "door")."""
-    return any(w in SCENERY_WORDS for w in _label_words(label)) or is_still_label(label)
+    """True when any word of `label` is a scenery word ("sky", "old building").
+    The refiners keep SAM's edge for these."""
+    return any(w in SCENERY_WORDS for w in _label_words(label))
 
 
 def kept_in_background(objects: Mapping[int, Mapping[str, Any]], keep: Any) -> set[int]:
     """Ids of the tracked objects that are NOT cut out of the camera solve and
-    the 3D background. `objects`: id -> {"label", "scenery", "parent"}, as in
-    `sam3_hard_masks`. `keep` (the passes' `keep_labels`): empty = none,
+    the 3D background. `objects`: id -> {"label", "from_click", "parent"}, as
+    in `sam3_hard_masks`. `keep` (the passes' `keep_labels`): empty = none,
     "auto" = scenery that stands still, or a list of labels.
 
-    With "auto" an object the user drew is never kept (`scenery` is False for
-    it), whatever its name. A part of something that is cut out goes with it:
+    With "auto" an object the user drew is never kept (or one that does
+    not say), whatever its name. A part of something that is cut out goes with it:
     the window of a car."""
     if not keep:
         return set()
@@ -230,7 +236,7 @@ def kept_in_background(objects: Mapping[int, Mapping[str, Any]], keep: Any) -> s
         kept = {
             i
             for i, o in objects.items()
-            if o.get("scenery") and is_still_label(str(o.get("label", "")))
+            if o.get("from_click") is False and is_still_label(str(o.get("label", "")))
         }
     else:
         names = {str(x).strip().lower() for x in keep}
@@ -439,6 +445,7 @@ __all__ = [
     "Instance",
     "RankWeights",
     "SlotName",
+    "is_only_scenery",
     "is_scenery_label",
     "is_still_label",
     "kept_in_background",

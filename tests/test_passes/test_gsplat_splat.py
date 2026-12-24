@@ -75,8 +75,8 @@ def test_sam3_objects_are_excluded_from_training():
 def test_scenery_stays_in_training_when_asked():
     stack = np.ones((1, 4, 4), np.uint8)
     masks = {
-        1: {"label": "person", "frames": [7], "stack": stack, "scenery": False},
-        2: {"label": "tree", "frames": [7], "stack": stack, "scenery": True},
+        1: {"label": "person", "frames": [7], "stack": stack, "from_click": False},
+        2: {"label": "tree", "frames": [7], "stack": stack, "from_click": False},
     }
     assert len(_object_masks(masks, {})) == 2 == len(_object_masks(masks, {"keep_labels": []}))
     assert len(_object_masks(masks, {"keep_labels": "auto"})) == 1

@@ -69,7 +69,7 @@ class FakeMatte(CryptomattePass):
                 "label": name,
                 "frames": frames,
                 "stack": np.stack([objs[f][name] for f in frames]).astype(np.uint8),
-                "scenery": name == "tree",
+                "from_click": name == "wall",
             }
             for i, name in enumerate(objs[frames[0]], start=1)
         }

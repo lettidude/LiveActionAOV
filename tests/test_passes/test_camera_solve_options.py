@@ -371,7 +371,7 @@ def test_mask_moving_objects_keeps_static_ones_and_listed_labels(
     labels, m = masked()
     assert labels == ["bird", "building", "vehicle"] and m[56, 220] == 0
     # Scenery stays in the solve, unless it is asked for by name.
-    tracks[3]["scenery"] = True
+    tracks[3]["from_click"] = False
     assert masked()[0] == ["bird", "building", "vehicle"]
     labels, m = masked(keep_labels="auto")
     assert labels == ["bird", "vehicle"] and m[56, 220] == 255 and m[110, 60] == 0

@@ -359,11 +359,10 @@ def _scenery(run: EarlierRun, keep: Any) -> tuple[list[Any], list[Any]] | None:
     objects = {int(o.id): o for o in found if getattr(o, "crypto_id", "")}
     if not objects:
         return None
-    # Its own `scenery` is not used: an older version knew fewer names.
     facts = {
         i: {
             "label": o.name,
-            "scenery": not getattr(o, "from_click", False),
+            "from_click": getattr(o, "from_click", None),
             "parent": getattr(o, "parent", None),
         }
         for i, o in objects.items()

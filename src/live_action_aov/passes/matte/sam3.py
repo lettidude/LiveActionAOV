@@ -78,6 +78,7 @@ from live_action_aov.passes.matte.rank import (
     HeroOverride,
     Instance,
     RankWeights,
+    is_only_scenery,
     is_scenery_label,
     mean_coverage,
     rank_and_assign,
@@ -2498,15 +2499,27 @@ class SAM3MattePass(UtilityPass):
             centrality=_mean_or_zero(centralities),
             motion_energy=_mean_or_zero(motion_energies),
             user_priority=0.0,
-            scenery=self._is_scenery(inst.track_id, inst.label),
+            scenery=(
+                self._is_scenery(inst.track_id, inst.label)
+                if self.params.get("scenery_slots", True)
+                else self._gets_no_slot(inst.track_id, inst.label)
+            ),
         )
 
     def _is_scenery(self, track_id: int, label: str) -> bool:
-        """Scenery = a `scenery_labels` label that is NOT a user click, nor a
-        part of something that is no scenery (the window of a car)."""
+        """Scenery = a `scenery_labels` label that is NOT a user click."""
         if self._priority.get(track_id) == 1:
             return False
-        is_scenery = _scenery_label_test(self.params.get("scenery_labels", "auto"))
+        return _scenery_label_test(self.params.get("scenery_labels", "auto"))(label)
+
+    def _gets_no_slot(self, track_id: int, label: str) -> bool:
+        """`scenery_slots` off: scenery by its whole name (a "rock climber" is
+        a subject), not a user click, nor a part of something that is no
+        scenery (the window of a car)."""
+        if self._priority.get(track_id) == 1:
+            return False
+        spec = self.params.get("scenery_labels", "auto")
+        is_scenery = is_only_scenery if spec == "auto" else _scenery_label_test(spec)
         whole = self._parent.get(track_id)
         if whole is not None:
             names = [i.label for i in self._instances if i.track_id == whole]
@@ -2636,6 +2649,8 @@ class SAM3MattePass(UtilityPass):
                     # Scenery (sky, building, …): refiners keep SAM's edge
                     # and never grow another object's crop to take it in.
                     "scenery": self._is_scenery(inst.track_id, inst.label),
+                    # Drawn by the user: always cut out of the background.
+                    "from_click": self._priority.get(inst.track_id) == 1,
                 }
         except MemoryError as exc:
             # The pre-flight in run_shot should catch this first, but if the
