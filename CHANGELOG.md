@@ -16,8 +16,10 @@ uses [semantic versioning](https://semver.org/).
 - The run report and the EXR header keep NormalCrafter's conditions for paid work.
 - **Motion (RAFT) is more accurate**: it now looks at a larger picture of the plate. Every motion output
   changes a little (vectors, confidence, occlusion), and so does whatever follows the motion, such as
-  the smoothed passes. A small plate or proxy is never enlarged any more. The user guide says how to go
-  back to the previous size, to match older renders. MegaFlow is unchanged.
+  the smoothed passes. The user guide says how to go back to the previous size, to match older renders.
+  MegaFlow is unchanged.
+- **Small plates and small proxies are no longer enlarged for RAFT**: it works on them at their own size.
+  Their motion changes too, and going back to the previous size does not bring the old result back.
 
 ### Added
 - **Steady normals** (Passes tab > *Normals*, off by default): blends each frame with its neighbours,
