@@ -29,7 +29,7 @@ from live_action_aov.io.channels import (  # noqa: E402
     CH_MOTION_X,
     CH_MOTION_Y,
 )
-from live_action_aov.passes.flow.raft import RAFTPass  # noqa: E402
+from live_action_aov.passes.flow.raft import RAFTPass, _inference_size  # noqa: E402
 
 pytestmark = pytest.mark.slow
 
@@ -45,6 +45,27 @@ def _make_pair(h: int = 64, w: int = 96, shift_x: int = 8) -> np.ndarray:
     a[y0:y1, x0:x1, :] = 0.9
     b[y0:y1, x0 + shift_x : x1 + shift_x, :] = 0.9
     return np.stack([a, b], axis=0)
+
+
+def test_default_size_and_the_previous_one() -> None:
+    assert RAFTPass().params["inference_resolution"] == 1024
+    assert _inference_size(1080, 1920, 1024) == (576, 1024)
+    # 520 on a normal plate is exactly the size used before.
+    for h, w in ((1080, 1920), (1152, 2048), (2160, 3840), (3164, 4448), (1920, 1080), (540, 960)):
+        r = 520 / max(h, w)
+        before = tuple(max(128, int(round(s * r / 8)) * 8) for s in (h, w))
+        assert _inference_size(h, w, 520) == before
+
+
+@pytest.mark.parametrize("plate", [(540, 960), (720, 1000), (1021, 577), (590, 1026), (301, 535)])
+@pytest.mark.parametrize("target", [520, 1024, 4096])
+def test_a_plate_is_never_enlarged(plate: tuple[int, int], target: int) -> None:
+    size = _inference_size(*plate, target)
+    assert all(s <= p and s % 8 == 0 for s, p in zip(size, plate, strict=True))
+
+
+def test_a_tiny_plate_gets_the_smallest_size_raft_can_run() -> None:
+    assert _inference_size(64, 96, 1024) == (128, 128)
 
 
 def test_raft_forward_motion_is_nonzero_on_moving_subject() -> None:

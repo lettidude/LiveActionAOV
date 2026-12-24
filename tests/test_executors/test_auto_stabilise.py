@@ -7,6 +7,7 @@ of it - pixels and header.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,7 @@ pytest.importorskip("torch")
 from live_action_aov.cli.app import app
 from live_action_aov.core.pass_base import ChannelSpec, License, PassType, TemporalMode, UtilityPass
 from live_action_aov.core.registry import get_registry
-from live_action_aov.io.channels import CH_Z
+from live_action_aov.io.channels import CH_N_X, CH_N_Y, CH_N_Z, CH_Z
 from live_action_aov.io.oiio_io import HAS_OIIO
 
 runner = CliRunner()
@@ -184,3 +185,59 @@ def test_median_mean_runs_through_the_executor(test_plate_1080p: Path, tmp_path:
     on = _run(test_plate_1080p, tmp_path / "b", "--stabilise", f"{DEPTH}=median_mean:5")
     assert on[0][1]["liveaov/smooth/temporal_stabilise::" + DEPTH + "/mode"] == "median_mean"
     assert any(not np.array_equal(x[0], y[0]) for x, y in zip(base, on, strict=True))
+
+
+class _NoisyDepthAndNormals(_NoisyDepth):
+    """One pass that writes Z and N, like MoGe-3."""
+
+    name = "fake_zn_for_stab_test"
+    produces_channels = [ChannelSpec(name=c) for c in (CH_Z, CH_N_X, CH_N_Y, CH_N_Z)]
+    smoothable_channels = [CH_Z, CH_N_X, CH_N_Y, CH_N_Z]
+
+    def run_shot(self, reader: Any, frame_range: tuple[int, int]):  # type: ignore[override]
+        out = super().run_shot(reader, frame_range)
+        for f, ch in out.items():
+            n = np.random.default_rng(100 + f).normal(0, 0.05, (3, *ch[CH_Z].shape))
+            n[2] += 1.0
+            n = (n / np.linalg.norm(n, axis=0)).astype(np.float32)
+            ch.update({CH_N_X: n[0], CH_N_Y: n[1], CH_N_Z: n[2]})
+        return out
+
+
+@pytest.mark.skipif(not HAS_OIIO, reason="OpenImageIO not installed")
+def test_steady_normals_leave_the_depth_of_the_same_pass_alone(
+    test_plate_1080p: Path, tmp_path: Path
+) -> None:
+    import OpenImageIO as oiio
+
+    zn = _NoisyDepthAndNormals.name
+    get_registry().register_pass(zn, _NoisyDepthAndNormals)
+
+    def run(out: Path, *extra: str) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
+        res = runner.invoke(
+            app,
+            [
+                "run-shot",
+                str(test_plate_1080p),
+                "--out",
+                str(out),
+                "--passes",
+                f"{FLOW},{zn}",
+                *extra,
+            ],
+        )
+        assert res.exit_code == 0, res.stdout
+        exrs = sorted((out / test_plate_1080p.name).glob("v*/passes/*.utility.*.exr"))
+        spec = oiio.ImageBuf(str(exrs[2]))
+        px = spec.get_pixels(oiio.FLOAT)
+        attrs = {a.name: a.value for a in spec.spec().extra_attribs}
+        return {n: px[..., i] for i, n in enumerate(spec.spec().channelnames)}, attrs
+
+    off, _ = run(tmp_path / "off")
+    only_n = json.dumps([CH_N_X, CH_N_Y, CH_N_Z])
+    sets = ("stabilise=blend", "stabilise_window=5", f"stabilise_channels={only_n}")
+    on, attrs = run(tmp_path / "on", *(a for s in sets for a in ("--set", f"{zn}.{s}")))
+    assert np.array_equal(on[CH_Z], off[CH_Z])  # the depth keeps its own smoother
+    assert not np.array_equal(on[CH_N_X], off[CH_N_X])
+    assert attrs[f"liveaov/smooth/temporal_stabilise::{zn}/applied_to"] == "N.x,N.y,N.z"
+    assert attrs[f"liveaov/smooth/temporal_smooth::{zn}/applied_to"] == CH_Z

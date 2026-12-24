@@ -146,6 +146,10 @@ class ShotState:
     # Injected as the camera_pycolmap `pnp_fallback`.
     camera_pnp_fallback: bool = True
 
+    # "Steady normals" (Passes tab): average the per-frame normals over a few
+    # frames along the motion. Needs a Motion pass. Injected as `stabilise`.
+    steady_normals: bool = False
+
     # Work range: the frames to PROCESS, inside `frame_range` (the whole
     # plate, which the viewer keeps scrubbing). None = every plate frame.
     work_range: tuple[int, int] | None = None

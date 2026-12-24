@@ -523,6 +523,8 @@ class LocalExecutor(Executor):
             # Off by default: with no pass asking, nothing here changes.
             stab_post: list[PostConfig] = []
             stabilised: set[str] = set()
+            # `stabilise_channels` narrows it; the rest of the pass keeps its EMA.
+            narrowed: dict[str, set[str]] = {}
             for node in ordered:
                 pc, cls = resolved_by_name[node.name]
                 stab_mode = _stabilise_mode(
@@ -538,6 +540,9 @@ class LocalExecutor(Executor):
                     continue
                 merged = {**getattr(cls, "DEFAULT_PARAMS", {}), **pc.params}
                 chans = cls.stabilisable_for(merged)
+                only = merged.get("stabilise_channels")
+                if only:
+                    chans = [c for c in chans if c in only]
                 if not chans:
                     continue
                 stab_post.append(
@@ -556,7 +561,10 @@ class LocalExecutor(Executor):
                         },
                     )
                 )
-                stabilised.add(node.name)
+                if only:
+                    narrowed[node.name] = set(chans)
+                else:
+                    stabilised.add(node.name)
             # Flow-confidence mode of the flow pass, handed on to the
             # auto-wired smoothers so both read the same forward-backward test.
             # Absolute (the default) adds nothing: params and output unchanged.
@@ -595,6 +603,8 @@ class LocalExecutor(Executor):
                         smoothable = cls.smoothable_for(merged)
                     else:
                         smoothable = list(getattr(cls, "smoothable_channels", []) or [])
+                    if node.name in narrowed:
+                        smoothable = [c for c in smoothable if c not in narrowed[node.name]]
                     if not smoothable:
                         continue
                     auto_name = f"temporal_smooth::{node.name}"

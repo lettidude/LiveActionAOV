@@ -14,6 +14,18 @@ uses [semantic versioning](https://semver.org/).
   first, and where the terms are. *Show non-commercial models* is now *Show research-only models*; which
   models it hides (DSINE, DepthCrafter, DepthPro) and how they ask before a run have not changed.
 - The run report and the EXR header keep NormalCrafter's conditions for paid work.
+- **Motion (RAFT) is more accurate**: it now looks at a larger picture of the plate. Every motion output
+  changes a little (vectors, confidence, occlusion), and so does whatever follows the motion, such as
+  the smoothed passes. The user guide says how to go back to the previous size, to match older renders.
+  MegaFlow is unchanged.
+- **RAFT never enlarges a plate any more**: a small plate or proxy is used at its own size. Only the very
+  small ones were enlarged before; for those, the previous setting does not bring the old motion back.
+
+### Added
+- **Steady normals** (Passes tab > *Normals*, off by default): blends each frame with its neighbours,
+  following the motion, to calm small wobble in MoGe-3 and DSINE normals. It is not a cure for flicker
+  that comes from the model. It needs the Motion pass, and ticking it turns Motion on. NormalCrafter is
+  already steady, so the box is greyed out there. Depth is not touched.
 
 ### Fixed
 - NormalCrafter runs on clips shorter than 14 frames.
