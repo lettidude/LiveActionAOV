@@ -67,8 +67,18 @@ from live_action_aov.core.output_layout import (
     validate_naming,
 )
 from live_action_aov.gui.engine_menu import OBJECT_ENGINES, RUN_ENGINES, EngineButton
-from live_action_aov.gui.pass_catalog import PASS_CATALOG, ModelEntry, recommended_models
-from live_action_aov.gui.shot_list import remember_output_mode, remember_output_root
+from live_action_aov.gui.pass_catalog import (
+    PASS_CATALOG,
+    ModelEntry,
+    find_entry,
+    recommended_models,
+    shown_as,
+)
+from live_action_aov.gui.shot_list import (
+    choose_colorspace,
+    remember_output_mode,
+    remember_output_root,
+)
 from live_action_aov.gui.shot_state import ClickInstance, ShotRegistry, ShotState
 from live_action_aov.io.colorspace_detect import SUPPORTED_COLORSPACES
 
@@ -124,8 +134,14 @@ class InspectorPanel(QWidget):
 
         # --- Colorspace dropdown + provenance ---
         self._colorspace_box = QComboBox()
-        self._colorspace_box.addItems(list(SUPPORTED_COLORSPACES))
-        self._colorspace_box.currentTextChanged.connect(self._on_colorspace_changed)
+        for name in SUPPORTED_COLORSPACES:
+            self._colorspace_box.addItem(name, name)
+        # The "auto" line says what Auto found: it must not widen the panel.
+        self._colorspace_box.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self._colorspace_box.setMinimumContentsLength(16)
+        self._colorspace_box.currentIndexChanged.connect(self._on_colorspace_changed)
 
         self._provenance_label = QLabel("(no shot selected)")
         self._provenance_label.setWordWrap(True)
@@ -329,6 +345,8 @@ class InspectorPanel(QWidget):
         # "not installed" / "not downloaded" next to a pass that cannot run
         # here yet; filled by refresh_pass_setup().
         self._setup_markers: dict[str, QLabel] = {}
+        # The tick box under an entry ("Real metres"), by the entry's key.
+        self._option_checks: dict[str, QCheckBox] = {}
         self._off_radios: dict[str, QRadioButton] = {}
         self._category_groups: dict[str, QButtonGroup] = {}
         # Collapsible section containers so users can hide categories
@@ -420,16 +438,17 @@ class InspectorPanel(QWidget):
                 row_layout.addWidget(radio)
                 row_layout.addStretch()
                 # Short marker (the full licence is the tooltip) so the
-                # inspector never needs a horizontal scroll.
-                colour = "#5ec864" if entry.commercial else "#e0a040"
-                license_marker = QLabel("✓" if entry.commercial else "⚠ NC")
+                # inspector never needs a horizontal scroll. In words: a green
+                # tick here was read as "installed, ready to run".
+                colour = "#7f9a82" if entry.commercial else "#e0a040"
+                license_marker = QLabel("licence OK" if entry.commercial else "⚠ NC")
                 license_marker.setToolTip(
                     f"{entry.license_tag} - commercial use OK"
                     if entry.commercial
                     else f"{entry.license_tag} - non-commercial: NOT FOR PRODUCTION USE"
                 )
                 license_marker.setStyleSheet(
-                    f"color: {colour}; font-size: 10pt; padding-right: 2px;"
+                    f"color: {colour}; font-size: 8pt; padding-right: 2px;"
                 )
                 setup_marker = QLabel("")
                 setup_marker.setVisible(False)
@@ -437,6 +456,21 @@ class InspectorPanel(QWidget):
                 row_layout.addWidget(setup_marker)
                 row_layout.addWidget(license_marker)
                 section_layout.addWidget(row)
+                if entry.option:
+                    check = QCheckBox(entry.option)
+                    check.setChecked(True)
+                    check.setEnabled(False)  # until its entry is picked
+                    radio.toggled.connect(check.setEnabled)
+                    check.toggled.connect(
+                        lambda _on, key=entry.key: self._on_model_option_toggled(key)
+                    )
+                    self._option_checks[entry.key] = check
+                    section_layout.addWidget(_indented(check))
+                if entry.note:
+                    note = QLabel(entry.note)
+                    note.setStyleSheet("color: #8f9196; font-size: 8pt;")
+                    note.setWordWrap(True)
+                    section_layout.addWidget(_indented(note))
 
             passes_block.addWidget(section)
             # Wire the header click — late so the closure captures the
@@ -647,8 +681,8 @@ class InspectorPanel(QWidget):
         )
         self._recommended_btn = QPushButton("Use the recommended set")
         self._recommended_btn.setToolTip(
-            "Matte (SAM + default engine), Cryptomatte, MoGe-3 depth + normals, "
-            "RAFT motion, camera track + Gaussian splat background "
+            "Matte (SAM + default engine), Cryptomatte, steady depth in metres, MoGe-3 "
+            "normals, RAFT motion, camera + point cloud + 3D background "
             "(camera only when gsplat is not installed)."
         )
         self._recommended_btn.clicked.connect(self._on_recommended_clicked)
@@ -873,8 +907,9 @@ class InspectorPanel(QWidget):
         masks_hint.setStyleSheet("color: #999; font-size: 9pt;")
         masks_hint.setWordWrap(True)
         found_hint = QLabel(
-            "Every one of these found in the shot is tracked and gets a Cryptomatte ID "
-            "and a mask. Comma-separated, any words (person, red car, dog). Sky, "
+            "SAM looks only for the names listed here, nothing else. Each one it finds is "
+            "tracked and gets a Cryptomatte ID and a mask. Comma-separated, any words "
+            "(person, red car, dog). Sky, "
             "buildings and trees get an ID but never one of the four matte slots. "
             "Empty = the default list; with your own objects below, empty = only those."
         )
@@ -886,9 +921,10 @@ class InspectorPanel(QWidget):
             ("People", "person", "Only people."),
             ("People + vehicles", "person, vehicle", "People, cars, bikes, trucks."),
             (
-                "Everything",
+                "Default list",
                 "",
-                "The default list: person, vehicle, tree, building, sky, water, animal.",
+                "Only these: person, vehicle, tree, building, sky, water, animal. "
+                "Anything else must be named.",
             ),
         ):
             btn = QPushButton(label)
@@ -1100,7 +1136,8 @@ class InspectorPanel(QWidget):
                 self._frames_label.setText("—")
                 self._provenance_label.setText("(no shot selected)")
                 self._low_conf_warning.setText("")
-                self._colorspace_box.setCurrentText("auto")
+                self._show_auto_colorspace(None)
+                self._colorspace_box.setCurrentIndex(0)
                 self._exposure_slider.setValue(0)
                 self._exposure_spin.setValue(0.0)
                 self._refresh_mask_list()
@@ -1117,15 +1154,11 @@ class InspectorPanel(QWidget):
             self._refresh_colorspace_options(shot)
 
             # Pick the selection: override wins, else "auto".
-            self._colorspace_box.setCurrentText(shot.override or "auto")
-            self._provenance_label.setText(shot.colorspace_label())
-
-            if shot.detected is not None and not shot.detected.confident:
-                self._low_conf_warning.setText(
-                    "⚠ low confidence — double-check the preview against a known-good display."
-                )
-            else:
-                self._low_conf_warning.setText("")
+            self._show_auto_colorspace(shot)
+            self._colorspace_box.setCurrentIndex(
+                max(self._colorspace_box.findData(shot.override or "auto"), 0)
+            )
+            self._show_colorspace_state(shot)
 
             ev = float(shot.exposure_ev)
             self._exposure_slider.setValue(int(round(ev * 10)))
@@ -1197,10 +1230,21 @@ class InspectorPanel(QWidget):
                     if entry.key in enabled:
                         picked = entry.key
                         break
+                for entry in entries:  # an entry's option is on until told otherwise
+                    if entry.key in self._option_checks:
+                        check = self._option_checks[entry.key]
+                        check.blockSignals(True)
+                        check.setChecked(entry.option_off not in enabled)
+                        check.blockSignals(False)
                 if picked is not None:
-                    self._model_radios[picked].setChecked(True)
+                    shown, _option_on = shown_as(picked)
+                    self._model_radios[shown].setChecked(True)
                 else:
                     self._off_radios[category].setChecked(True)
+                for entry in entries:
+                    if entry.key in self._option_checks:
+                        on = self._model_radios[entry.key].isChecked()
+                        self._option_checks[entry.key].setEnabled(on)
                 for btn in group.buttons():
                     btn.blockSignals(False)
             self.apply_noncommercial_visibility()
@@ -1262,29 +1306,55 @@ class InspectorPanel(QWidget):
     def _refresh_colorspace_options(self, shot: ShotState) -> None:
         """Make sure any exotic detected colorspace name (studio
         internal, etc.) also appears in the dropdown as an option."""
-        current = self._colorspace_box.currentText()
+        current = self._colorspace_box.currentData()
         desired = list(SUPPORTED_COLORSPACES)
         if shot.detected is not None and shot.detected.detected not in desired:
             desired.append(shot.detected.detected)
         # Only rebuild if the set changed, to avoid flicker.
-        actual = [self._colorspace_box.itemText(i) for i in range(self._colorspace_box.count())]
+        actual = [self._colorspace_box.itemData(i) for i in range(self._colorspace_box.count())]
         if actual != desired:
             self._colorspace_box.blockSignals(True)
             self._colorspace_box.clear()
-            self._colorspace_box.addItems(desired)
+            for name in desired:
+                self._colorspace_box.addItem(name, name)
             if current in desired:
-                self._colorspace_box.setCurrentText(current)
+                self._colorspace_box.setCurrentIndex(desired.index(current))
             self._colorspace_box.blockSignals(False)
+
+    def _show_auto_colorspace(self, shot: ShotState | None) -> None:
+        """The dropdown's first line: what Auto found, and where."""
+        detected = shot.detected if shot is not None else None
+        self._colorspace_box.setItemText(0, detected.short_label() if detected else "auto")
+
+    def _show_colorspace_state(self, shot: ShotState) -> None:
+        """The two lines under the dropdown, and its colour: amber while the
+        answer is Auto's guess or Auto needs one from the artist."""
+        self._provenance_label.setText(shot.colorspace_label())
+        guess = shot.override in (None, "auto") and (
+            shot.detected is not None and not shot.detected.confident
+        )
+        self._colorspace_box.setStyleSheet("QComboBox { color: #e0a040; }" if guess else "")
+        if shot.colorspace_choices():
+            self._low_conf_warning.setText(
+                "⚠ Auto cannot tell: choose the colourspace in the menu above."
+            )
+        elif guess:
+            self._low_conf_warning.setText(
+                "⚠ This is a guess: check the picture, or choose the colourspace in the menu above."
+            )
+        else:
+            self._low_conf_warning.setText("")
 
     # --- UI → Shot state ---
 
-    def _on_colorspace_changed(self, choice: str) -> None:
+    def _on_colorspace_changed(self, index: int) -> None:
         if self._building or self._current is None:
             return
-        self._current.override = None if choice == "auto" else choice
+        choice = str(self._colorspace_box.itemData(index) or "auto")
+        choose_colorspace(self._current, None if choice == "auto" else choice)
         # Update the provenance label immediately — don't wait for the
         # round-trip through the registry.
-        self._provenance_label.setText(self._current.colorspace_label())
+        self._show_colorspace_state(self._current)
         self._registry.notify_updated(self._current)
 
     def _on_exposure_slider_changed(self, value: int) -> None:
@@ -1500,7 +1570,7 @@ class InspectorPanel(QWidget):
             w.setEnabled(active is not None)
 
     def _on_concept_preset(self, text: str) -> None:
-        """People / People + vehicles / Everything: fill the names field."""
+        """People / People + vehicles / Default list: fill the names field."""
         if self._current is None:
             return
         self._sam3_concepts_edit.setText(text)
@@ -1663,7 +1733,6 @@ class InspectorPanel(QWidget):
         is on. A model the current shot already uses stays visible, so a saved
         session never hides what it will run."""
         from live_action_aov.gui.models_dialog import show_noncommercial
-        from live_action_aov.gui.pass_catalog import find_entry
 
         show = show_noncommercial()
         enabled = set(self._current.enabled_models) if self._current is not None else set()
@@ -1674,11 +1743,10 @@ class InspectorPanel(QWidget):
     def refresh_pass_setup(self) -> None:
         """Mark the passes this machine cannot run (yet). Read again after the
         Models window and before every Run."""
-        from live_action_aov.gui.pass_catalog import find_entry
         from live_action_aov.models.readiness import pass_readiness
 
         for key, marker in self._setup_markers.items():
-            entry = find_entry(key)
+            entry = find_entry(self._key_to_run(key))
             found = [pass_readiness(p) for p in entry.expansion] if entry is not None else []
             bad = [r for r in found if r.state == "missing"]
             late = [r for r in found if r.state == "download"]
@@ -1933,10 +2001,24 @@ class InspectorPanel(QWidget):
         # so we can prune them all in one pass.
         category_keys = {e.key for e in PASS_CATALOG.get(category, [])}
         enabled = [k for k in self._current.enabled_models if k not in category_keys]
-        enabled.append(key)
+        enabled.append(self._key_to_run(key))
         self._current.enabled_models = enabled
         self._update_preview_refiner_note()
         self._registry.notify_updated(self._current)
+
+    def _key_to_run(self, key: str) -> str:
+        """The catalog key behind a row: its option's own when that is off."""
+        entry = find_entry(key)
+        check = self._option_checks.get(key)
+        if entry is None or check is None or check.isChecked():
+            return key
+        return entry.option_off
+
+    def _on_model_option_toggled(self, key: str) -> None:
+        """The tick box under an entry changed: run the other one."""
+        self.refresh_pass_setup()
+        if self._model_radios[key].isChecked():
+            self._on_model_selected(key)
 
     def _on_model_multi_toggled(self, key: str, checked: bool) -> None:
         """Multi-select category toggle: add/remove `key` independently —
@@ -2019,7 +2101,7 @@ class InspectorPanel(QWidget):
         """Revert both knobs to auto-detected values in one shot."""
         if self._current is None:
             return
-        self._current.override = None
+        choose_colorspace(self._current, None)
         self._current.exposure_ev = float(self._current.auto_ev or 0.0)
         # Rebuild flips both controls back and updates the provenance
         # labels; then a single `notify_updated` triggers the viewport
@@ -2050,6 +2132,15 @@ def _naming_example(shot: ShotState) -> str:
         return str(e)
 
 
+def _indented(widget: QWidget) -> QWidget:
+    """A line that belongs to the entry above it."""
+    row = QWidget()
+    lay = QHBoxLayout(row)
+    lay.setContentsMargins(36, 0, 0, 2)
+    lay.addWidget(widget, stretch=1)
+    return row
+
+
 def _section_label(text: str) -> QLabel:
     lbl = QLabel(text)
     lbl.setStyleSheet("font-weight: bold; color: #ccc;")
@@ -2075,13 +2166,13 @@ _PASS_BLOCKS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ),
     (
         "Geometry",
-        "Depth in metres, normals, world position.",
+        "Depth (in metres, or relative = near / far with no unit), normals, world position.",
         ("Depth", "Normals", "Albedo"),
     ),
     ("Motion", "Forward and backward motion vectors.", ("Motion",)),
     (
         "Camera & splat",
-        "Nuke camera with its verdict in the label, point cloud, Gaussian splat background (the set behind the masked objects).",
+        "Pick one: the second does everything the first does, and more.",
         ("Camera",),
     ),
 )

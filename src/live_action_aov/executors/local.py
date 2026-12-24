@@ -53,6 +53,7 @@ from live_action_aov.io.channels import (
     FLOW_FB_CHANNELS,
     FLOW_VECTOR_CHANNELS,
 )
+from live_action_aov.io.colorspace_name import colorspace_from_name
 from live_action_aov.io.movie_ingest import read_sidecar as read_movie_sidecar
 from live_action_aov.io.oiio_io import OiioError
 from live_action_aov.io.readers.crop import wrap_if_crop
@@ -313,6 +314,7 @@ class LocalExecutor(Executor):
             reader = wrapped
         else:
             reader = raw_reader
+        _warn_if_name_disagrees(shot, reader)
         writer = ExrSidecarWriter(
             compression=shot.delivery_compression,
             dtype=shot.delivery_dtype,
@@ -1720,6 +1722,30 @@ def _upscale_channels_to_plate(
         for i, c in enumerate(NORMAL_XYZ):
             upscaled[c] = n[..., i].astype(np.float32)
     return upscaled
+
+
+def _warn_if_name_disagrees(shot: Shot, reader: Any) -> None:
+    """Colourspace on auto (command line, job files): the run keeps to the
+    file's own header, but says so when the plate's name tells another story."""
+    if shot.colorspace and shot.colorspace != "auto":
+        return
+    hint = colorspace_from_name(shot.sequence_pattern, Path(shot.folder).name)
+    if hint is None:
+        return
+    if isinstance(reader, DisplayTransformedReader):
+        used = reader._resolve_colorspace()
+        if used in hint.choices:
+            return
+        what = f"this run reads it as {used}"
+    else:
+        what = "this run gives the pixels to the passes as they are"
+    _log.warning(
+        "Colourspace: the plate's name says %s, but %s. If the name is right, set it with "
+        "--colorspace %s (and --display-transform).",
+        hint.said,
+        what,
+        " or ".join(hint.choices),
+    )
 
 
 def _desqueeze_wanted(shot: Shot, classes: list[type[UtilityPass]]) -> bool:
