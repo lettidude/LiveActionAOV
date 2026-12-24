@@ -118,7 +118,7 @@ liveaov-gui
 6. **Run** — runs the pipeline; a log panel shows progress. If one pass fails the others still run. When something did not run as asked (another engine used, a pass failed or skipped) a notice at the end lists it with the reason, and the shot is marked in the list.
 
    In the viewer, **Play** (or the space bar) loops over the shot, or over the frames chosen in *This shot*. The first time round goes as fast as the frames can be read.
-7. **Preview output** (button, or right-click a shot) — look at what the last run made without Nuke: pick a version and a layer (each mask, depth, normals, flow, the splat background ...), scrub or **Play** (space bar) the frames, show a mask over the plate. Depth and motion keep one display range while they play, so flicker is the pass and not the display. Camera and splat solves are summarised (frames solved, reprojection error, PSNR). Right-click also opens the output / plate folder and the comp in Nuke.
+7. **Preview output** (button, or right-click a shot) — look at what the last run made without Nuke: pick a version and a layer (each mask, depth, normals, motion, the splat background ...), scrub or **Play** (space bar) the frames, show a mask over the plate. Depth and motion keep one display range while they play, so flicker is the pass and not the display. Camera and splat solves are summarised (frames solved, reprojection error, PSNR). Right-click also opens the output / plate folder and the comp in Nuke.
 
 ## Output folders
 
@@ -210,7 +210,7 @@ Every run writes `<shot>_v###.comp.nk` at the top of its version folder. Open it
 | camera | the solved Camera2, the point cloud (ReadGeo2 of `camera/<shot>_v###.cloud.obj`, coloured by `.cloud.png`) in a Scene, and a ScanlineRender over the plate: drop Cards on the points to check the track; `Track_check_half` shows the cloud at 50% over the plate, the quickest way to see whether the track sticks. With a depth pass in the run the cloud is the set itself, dense and in the plate's colours (lifted on dark plates), without the tracked people; without depth it is the solve's feature points |
 | example | with a splat and masks: a Keymix that replaces every masked object with the splat background (watch `splat.alpha`: areas the camera never saw are empty) |
 
-Paths are relative to the script, so a whole version folder can be copied to another machine. In Nuke our `mask.*` layer is called `mask_extra.*` (Nuke reserves `mask`); the script already uses the Nuke names.
+Paths are relative to the script, so a whole version folder can be copied to another machine. In Nuke our `mask.*` layer is called `mask_extra.*` (Nuke reserves `mask`); the script already uses the Nuke names. Use this script rather than a Read made by hand: a hand-made Read shows a mask only once you go to a frame where its object is in the picture.
 
 Nuke caps a script at **1023 channels in total** (every layer of every Read). One Read with 600 masks, 600 Shuffles and the every-mask matte loads and checks fine in Nuke 16; keep a run (plus whatever else is in your script) under ~1000 channels.
 

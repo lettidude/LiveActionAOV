@@ -25,6 +25,14 @@ uses [semantic versioning](https://semver.org/).
   already steady, so the box is greyed out there. Depth is not touched.
 
 ### Changed
+- **AO is not made automatically any more.** With depth in metres it darkened the wrong places: if you
+  used it from such a render, check that comp. It is gone from new runs and from their Nuke script, and
+  *Start from* does not bring it in from an older run with depth in metres; the old files stay. Every
+  other pass is the same. A job file can still ask for it by name (`ssao`) with a relative depth; with
+  depth in metres it is refused, with the reason.
+- **Preview output: plain layer names.** Depth, normals, position and motion are called that; the copies
+  and the confidence layers are at the end of the list. Only masks, mattes and the foreground are drawn
+  in red over the plate, everything else is grey or in colour.
 - **NormalCrafter is back in the Normals list.** Paid work is free under US$1M of yearly revenue, after a
   free registration with Stability AI: a line under the pass says so, with the link, and a note explains
   it once. On the command line it no longer needs `--allow-noncommercial`. MoGe-3 stays the default.
@@ -41,6 +49,9 @@ uses [semantic versioning](https://semver.org/).
   small ones were enlarged before; for those, the previous setting does not bring the old motion back.
 
 ### Fixed
+- **Preview output: every mask shows under its own name on every frame.** When an object came in or left
+  during the shot, the names moved to the wrong mask. The files were always right. An object that is not
+  on a frame is black there, and one that comes in later is in the list from the start.
 - **Trees and buildings stay in the 3D background and in the camera solve.** With a tree or a building in
   the names, they were cut out like a moving object and left holes. They still get their mask and
   Cryptomatte ID, but no matte slot. People, animals, vehicles, sky, water and everything you draw

@@ -72,6 +72,7 @@ from live_action_aov.io.writers.nuke_comp import (
     matte_engine_label,
     pass_group,
 )
+from live_action_aov.post.ssao import NO_AO_ON_METRES
 from live_action_aov.shared.optical_flow.cache import FlowCache
 
 METADATA_NAMESPACE = "liveaov"
@@ -282,6 +283,17 @@ class LocalExecutor(Executor):
         resolved_by_name = {pc.name: (pc, cls) for (pc, cls) in resolved}
         for node in ordered:
             rr.declare(node.name, resolved_by_name[node.name][1])
+
+        if any(p.name == "ssao" for p in job.post):
+            # Before the first frame: the depth would only say so at the end.
+            for pc, cls in resolved:
+                merged = {
+                    **(getattr(cls, "DEFAULT_PARAMS", {}) or {}),
+                    **pc.params,
+                    **shot.pass_overrides.get(pc.name, {}),
+                }
+                if cls.depth_in_metres(merged):
+                    raise ValueError(NO_AO_ON_METRES)
 
         if shot.crop is not None:
             whole = [pc.name for pc, cls in resolved if getattr(cls, "needs_full_frame", False)]
@@ -512,15 +524,6 @@ class LocalExecutor(Executor):
             # free once depth exists. See post/position_from_depth.py for
             # the intrinsics-source priority chain.
             from live_action_aov.io.channels import (
-                CH_N_X as _CH_N_X,
-            )
-            from live_action_aov.io.channels import (
-                CH_N_Y as _CH_N_Y,
-            )
-            from live_action_aov.io.channels import (
-                CH_N_Z as _CH_N_Z,
-            )
-            from live_action_aov.io.channels import (
                 CH_Z as _CH_Z,
             )
 
@@ -528,22 +531,9 @@ class LocalExecutor(Executor):
             if has_depth and "position_from_depth" not in existing_post_names:
                 auto_post.append(PostConfig(name="position_from_depth", params={}))
 
-            # Auto-wire SSAO when both depth and a full normal triplet
-            # landed in `per_frame_channels`. Hemispheric sampling gives
-            # compers a baked ambient-occlusion channel for free — no
-            # catalog entry needed on the GUI side yet. Defaults are
-            # conservative (16 samples); users can override via a
-            # manual post config in the Job YAML.
-            has_normals = any(
-                _CH_N_X in ch and _CH_N_Y in ch and _CH_N_Z in ch
-                for ch in per_frame_channels.values()
-            )
-            if has_depth and has_normals and "ssao" not in existing_post_names:
-                auto_post.append(PostConfig(name="ssao", params={}))
-
             # --- Opt-in flow-warped window stabiliser (`stabilise: median |
             # mean | blend` on any pass). Replaces that pass's EMA and runs
-            # before the derived posts (P, AO) so they see the steady values.
+            # before the derived posts (P) so they see the steady values.
             # Off by default: with no pass asking, nothing here changes.
             stab_post: list[PostConfig] = []
             stabilised: set[str] = set()

@@ -28,7 +28,7 @@ from live_action_aov.core.earlier_run import (
 from live_action_aov.core.job import Job, PassConfig
 from live_action_aov.core.registry import get_registry
 from live_action_aov.core.run_report import load_report
-from live_action_aov.io.oiio_io import HAS_OIIO
+from live_action_aov.io.oiio_io import HAS_OIIO, write_exr
 from tests.fixtures.earlier_run import (
     PASSES,
     FakeSplat,
@@ -244,6 +244,36 @@ def test_newest_version_wins_per_channel(plate: Path, root: Path) -> None:
     owner = {c: p.pattern for p in parts.passes for c in p.channels}
     assert all(owner[c].startswith("../v002/") for c in SPLAT)
     assert parts.cryptomatte.startswith("../v001/")
+
+
+@pytest.mark.parametrize(("space", "read"), [("metric", False), ("relative", True)])
+def test_ao_made_from_metres_is_not_read_again(
+    plate: Path, root: Path, space: str, read: bool
+) -> None:
+    """Runs up to 0.13.0 made AO by themselves, wrong on depth in metres."""
+    first_run(plate, root / "v001")
+    for f in range(1, N + 1):
+        write_exr(
+            root / "v001" / "passes" / "more" / f"sh_v001.more.{f:04d}.exr",
+            np.ones((H, W, 2), np.float32),
+            ["ao.a", "P.x"],
+            attrs={"liveaov/depth/space": space},
+        )
+    entry = {
+        "label": "more",
+        "pattern": "passes/more/sh_v001.more.####.exr",
+        "channels": ["ao.a", "P.x"],
+    }
+    _edit_report(root / "v001", lambda d: d["files"]["passes"].append(entry))
+    before = _hashes(root / "v001")
+    assert add_run(plate, root / "v002", root / "v001").status == "done"
+    assert _hashes(root / "v001") == before  # the old files stay as they are
+    parts = comp_parts(open_run(root / "v001"), set())
+    more = next(p for p in parts.passes if "/more/" in p.pattern)
+    assert more.channels == (["ao.a", "P.x"] if read else ["P.x"])
+    comp = (root / "v002" / "sh_v002.comp.nk").read_text(encoding="utf-8")
+    assert "sh_v001.more" in comp
+    assert ("{ao " in comp) == read
 
 
 def test_the_whole_shot_folder_can_move(plate: Path, root: Path, tmp_path: Path) -> None:

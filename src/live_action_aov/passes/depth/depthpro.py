@@ -96,6 +96,10 @@ class DepthProPass(UtilityPass):
         "smooth": "auto",
     }
 
+    @classmethod
+    def depth_in_metres(cls, params: dict[str, Any]) -> bool:
+        return True
+
     def __init__(self, params: dict[str, Any] | None = None) -> None:
         super().__init__(params)
         for k, v in self.DEFAULT_PARAMS.items():
