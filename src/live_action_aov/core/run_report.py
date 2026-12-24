@@ -36,6 +36,7 @@ from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from live_action_aov.core.run_record import RunFiles, RunInput
 from live_action_aov.core.verdicts import (
     Thresholds,
     collapse_spans,
@@ -184,6 +185,13 @@ class RunReport(BaseModel):
     summaries: dict[str, dict[str, Any]] = Field(default_factory=dict)
     needs_human: list[NeedsHuman] = Field(default_factory=list)
     sidecars: dict[str, str] = Field(default_factory=dict)
+    #: How the plate was read, and the run's own files (`core.run_record`).
+    #: None in a report written before they existed, or when the run stopped
+    #: before them.
+    input: RunInput | None = None
+    files: RunFiles | None = None
+    #: The earlier version this run was added to ("v003", next to this one).
+    adds_to: str = ""
     thresholds: dict[str, Any] = Field(default_factory=dict)
     summary: str = ""
     notes: list[str] = Field(default_factory=lambda: list(NOTES))
@@ -320,6 +328,10 @@ class RunReportBuilder:
         self.ram = PeakRamSampler().start()
         self._vram_peak: float | None = None
         self._pass_t0: dict[str, float] = {}
+        # Set by the executor (`core.run_record`, `core.earlier_run`).
+        self.input: RunInput | None = None
+        self.files: RunFiles | None = None
+        self.adds_to = ""
 
     # --- passes ---------------------------------------------------------
 
@@ -549,6 +561,9 @@ class RunReportBuilder:
             summaries=self.summaries,
             needs_human=human,
             sidecars={k: str(v) for k, v in (getattr(shot, "sidecars", {}) or {}).items()},
+            input=self.input,
+            files=self.files,
+            adds_to=self.adds_to,
             thresholds=th.as_dict(),
         )
         rep.summary = one_line(rep)

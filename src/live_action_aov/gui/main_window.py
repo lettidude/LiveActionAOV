@@ -65,6 +65,7 @@ from live_action_aov.gui.session_io import (
 )
 from live_action_aov.gui.shot_list import ShotListPanel, choose_colorspace
 from live_action_aov.gui.shot_state import ShotRegistry, ShotState
+from live_action_aov.gui.start_from import add_problem
 from live_action_aov.gui.submit_worker import (
     PassIssue,
     SubmitResult,
@@ -783,7 +784,7 @@ class MainWindow(QMainWindow):
                 return
         # SAM 3.1 runs in its own environment: check it now, not after
         # the first shot's depth pass.
-        if any(s.detector == "sam3.1" and "sam3_matte_on" in s.enabled_models for s in queue):
+        if any(s.detector == "sam3.1" and "sam3_matte_on" in s.run_models for s in queue):
             from live_action_aov.passes.matte.sam31_bridge import find_python
 
             try:
@@ -805,6 +806,10 @@ class MainWindow(QMainWindow):
             outside = outside_range_message(shot)
             if outside:
                 QMessageBox.warning(self, "Object outside the frames to process", outside)
+                return
+            problem = add_problem(shot)
+            if problem:
+                QMessageBox.warning(self, f"Cannot add to {shot.add_to}", problem)
                 return
 
         if not self._check_colorspace(queue):
@@ -889,7 +894,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(msg)
         self._log_panel.append_lifecycle(
             f"===== Submit start: {shot.name} "
-            f"({len(shot.enabled_models)} model{'s' if len(shot.enabled_models) != 1 else ''}) ====="
+            f"({len(shot.run_models)} model{'s' if len(shot.run_models) != 1 else ''}) ====="
         )
         self._submit_worker.submit(shot, skip=self._skip_passes)
 
@@ -942,6 +947,10 @@ class MainWindow(QMainWindow):
             outside = outside_range_message(shot)
             if outside:
                 self._log_panel.append_error(f"{outside} Skipped.")
+                continue
+            problem = add_problem(shot)
+            if problem:
+                self._log_panel.append_error(f"'{shot.name}': {problem} Skipped.")
                 continue
             if shot.colorspace_choices():
                 self._log_panel.append_error(
@@ -1029,6 +1038,8 @@ class MainWindow(QMainWindow):
                 self._log_panel.append_error(f"Needs a human: {line}")
         if result.success:
             target.status = "done"
+            if target.last_run_mark != "failed":
+                target.add_to = ""  # back to a run of its own, with the artist's ticks
             target.last_sidecar_dir = result.sidecar_dir
             self._log_panel.append_lifecycle(
                 f"===== Submit done: {target.name} → {result.sidecar_dir} ====="
@@ -1121,7 +1132,7 @@ def _mac_check(shots: list[ShotState]) -> tuple[list[str], list[str]]:
     reg = get_registry()
     names: dict[str, object] = {}
     for shot in shots:
-        for name in expand_models(list(shot.enabled_models)):
+        for name in expand_models(list(shot.run_models)):
             try:
                 names[name] = reg.get_pass(name)
             except KeyError:
@@ -1209,7 +1220,7 @@ def _collect_nc_entries(shots: list[ShotState]) -> list[tuple[str, str, str]]:
     confirmation dialog reads deterministically."""
     entries: list[tuple[str, str, str]] = []
     for shot in shots:
-        for entry in has_noncommercial(shot.enabled_models):
+        for entry in has_noncommercial(shot.run_models):
             entries.append((shot.name, entry.label, entry.license_tag))
     return entries
 

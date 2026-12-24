@@ -6,6 +6,14 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Add the 3D background to a run you already have.** In the Passes tab pick *Start from: v003*: the
+  camera and the mattes of that version are used again, the new version only holds the background, and
+  its comp script reads both. Keep the version folders next to each other. On the command line:
+  `--add-to v003` (or `latest`). Works on runs made from this version on.
+- The run report also says how the plate was read (colourspace, exposure, pixel aspect, the plate's
+  files) and which files the run wrote.
+
 ## [0.13.0] — 2026-12-23
 
 Mattes that keep the small and late people, depth in metres that holds still, part of a shot

@@ -101,6 +101,16 @@ class ShotState:
     # combos) into concrete plugin names for the executor.
     enabled_models: list[str] = field(default_factory=list)
 
+    # "Start from" (Passes tab): the earlier version ("v003") the next run
+    # adds the 3D background to; "" = a run of its own. Runtime only: never
+    # saved, and `enabled_models` keeps the artist's own ticks meanwhile.
+    add_to: str = ""
+
+    @property
+    def run_models(self) -> list[str]:
+        """The catalog keys the next run uses."""
+        return ["splat_only"] if self.add_to else self.enabled_models
+
     # What SAM 3 should detect, for the Matte AND Cryptomatte passes
     # (both run the `sam3_matte` detector). Comma-separated free text,
     # e.g. "person, red car, dog". Empty = the pass's built-in default
@@ -192,7 +202,7 @@ class ShotState:
         }
         seen: set[str] = set()
         out: list[str] = []
-        for k in self.enabled_models:
+        for k in self.run_models:
             cat = key_to_category.get(k)
             if cat and cat not in seen:
                 out.append(cat)

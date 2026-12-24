@@ -27,7 +27,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from live_action_aov.core import hardware
+from live_action_aov.core import earlier_run, hardware
 from live_action_aov.core.cancel import CancelledError, CancelToken
 from live_action_aov.core.dag import PassNode, topological_sort
 from live_action_aov.core.job import Job, PassConfig, PostConfig, Shot
@@ -36,6 +36,7 @@ from live_action_aov.core.output_layout import LOGS_DIR, file_name, frame_templa
 from live_action_aov.core.output_layout import sidecar_template as layout_sidecar_template
 from live_action_aov.core.pass_base import TemporalMode, UtilityPass
 from live_action_aov.core.registry import get_registry
+from live_action_aov.core.run_record import PassFiles, RunFiles, record_input
 from live_action_aov.core.run_report import RunReportBuilder, report_path, write_report
 from live_action_aov.core.work_dir import make_work_dir
 from live_action_aov.executors.base import Executor
@@ -183,10 +184,21 @@ class LocalExecutor(Executor):
         # placed alongside the outputs. See `core/logging_setup.py` for why
         # we want both a sidecar-local log and a central mirror.
         sidecar_dir = shot.output_dir or shot.folder
+        # Added to an earlier run: compared with it and read back first, so a
+        # refusal loads nothing and leaves no version folder behind.
+        borrowed: earlier_run.Borrowed | None = None
+        if shot.add_to is not None:
+            borrowed = earlier_run.prepare(shot, list(job.passes))
+            for pc in job.passes:
+                missing = registry.get_pass(pc.name).missing_setup(pc.params)
+                if missing:
+                    raise earlier_run.EarlierRunError(missing)
         with RunLoggingSession(
             shot_name=shot.name, sidecar_dir=sidecar_dir / LOGS_DIR
         ) as log_paths:
-            return self._submit_logged(job, report, registry, shot, sidecar_dir, log_paths, cancel)
+            return self._submit_logged(
+                job, report, registry, shot, sidecar_dir, log_paths, cancel, borrowed
+            )
 
     def _submit_logged(
         self,
@@ -197,6 +209,7 @@ class LocalExecutor(Executor):
         sidecar_dir: Path,
         log_paths: Any,
         cancel: CancelToken | None,
+        borrowed: earlier_run.Borrowed | None = None,
     ) -> Job:
         """The run, then its `logs/<shot>_v###.run_report.json` - written
         whatever happened (done, failed, cancelled)."""
@@ -204,7 +217,7 @@ class LocalExecutor(Executor):
         error = ""
         try:
             return self._submit_run(
-                job, caller_report, registry, shot, sidecar_dir, log_paths, cancel, rr
+                job, caller_report, registry, shot, sidecar_dir, log_paths, cancel, rr, borrowed
             )
         except CancelledError:
             raise
@@ -227,6 +240,7 @@ class LocalExecutor(Executor):
         log_paths: Any,
         cancel: CancelToken | None,
         rr: RunReportBuilder,
+        borrowed: earlier_run.Borrowed | None = None,
     ) -> Job:
         _log.info(
             "passes=%s post=%s frames=%s colorspace=%s proxy=%s output=%s",
@@ -256,8 +270,15 @@ class LocalExecutor(Executor):
         for pc in job.passes:
             resolved.append((pc, registry.get_pass(pc.name)))
 
+        if borrowed is not None:
+            rr.adds_to = borrowed.run.label
+            for note in borrowed.notes:
+                _log.warning("%s", note)
+
         nodes = [_node_for(pc, cls) for (pc, cls) in resolved]
-        ordered = topological_sort(nodes)
+        ordered = topological_sort(
+            nodes, frozenset(borrowed.artifacts) if borrowed is not None else frozenset()
+        )
         resolved_by_name = {pc.name: (pc, cls) for (pc, cls) in resolved}
         for node in ordered:
             rr.declare(node.name, resolved_by_name[node.name][1])
@@ -315,6 +336,7 @@ class LocalExecutor(Executor):
         else:
             reader = raw_reader
         _warn_if_name_disagrees(shot, reader)
+        _record_input(rr, shot, reader, desqueezed)
         writer = ExrSidecarWriter(
             compression=shot.delivery_compression,
             dtype=shot.delivery_dtype,
@@ -322,6 +344,8 @@ class LocalExecutor(Executor):
 
         # Shared state published between passes and post-processors.
         artifacts: dict[str, dict[int, Any]] = {}
+        if borrowed is not None:
+            artifacts.update(borrowed.artifacts)
         failed_passes: dict[str, str] = {}
         total_passes = max(1, len(ordered))
         sidecar_template = layout_sidecar_template(shot)
@@ -686,6 +710,8 @@ class LocalExecutor(Executor):
                         shot.pixel_aspect
                     )
                     attrs_base[f"{METADATA_NAMESPACE}/input/processing"] = "desqueezed"
+                if borrowed is not None:
+                    attrs_base[f"{METADATA_NAMESPACE}/adds_to"] = borrowed.run.label
             if whole:
                 report(0.9, "Writing sidecars…")
 
@@ -882,6 +908,17 @@ class LocalExecutor(Executor):
                         f"Pass {pass_idx + 1}/{total_passes}: {node.name}",
                     )
                     run_node(node, shot.frame_range, per_frame_channels, artifacts, flow_cache, {})
+                if borrowed is not None:
+                    # The post steps work on this run's passes only.
+                    for name in borrowed.artifacts:
+                        artifacts.pop(name, None)
+                    empty = earlier_run.fill_empty_frames(per_frame_channels, shot.frame_range)
+                    if empty:
+                        _log.warning(
+                            "No camera on %d frames: they are written empty (from %d).",
+                            len(empty),
+                            empty[0],
+                        )
                 per_frame_channels, applied = apply_posts(per_frame_channels, artifacts, flow_cache)
                 write_frames(per_frame_channels, artifacts, applied, None, True)
                 del per_frame_channels
@@ -974,7 +1011,7 @@ class LocalExecutor(Executor):
                 # The camera, its points and the USD are already on disk.
                 _log.warning("could not write the display point cloud", exc_info=True)
             try:
-                comp = _write_comp_script(
+                files = _run_files(
                     shot,
                     sidecar_dir,
                     sidecar_template,
@@ -982,6 +1019,10 @@ class LocalExecutor(Executor):
                     per_pass,
                     writer._delivery_corrupts_crypto(),
                     _matte_info(ordered, resolved_by_name, shot, rr),
+                )
+                rr.files = files
+                comp = _write_comp_script(
+                    shot, sidecar_dir, files, borrowed.run if borrowed is not None else None
                 )
                 if comp is not None:
                     shot.sidecars["comp"] = comp
@@ -1387,24 +1428,32 @@ def _write_display_cloud(
     _log.info("Display point cloud: %s", cloud.note)
 
 
-def _write_comp_script(
+def _record_input(rr: RunReportBuilder, shot: Shot, reader: Any, desqueezed: bool) -> None:
+    """The report's `input` block. Never raises: a report must not fail a run."""
+    try:
+        rr.input = record_input(shot, reader, desqueezed)
+    except Exception:
+        _log.warning("could not record how the plate was read", exc_info=True)
+
+
+def _run_files(
     shot: Shot,
     sidecar_dir: Path,
     sidecar_template: str,
     written_channels: dict[str, Path],
     per_pass: bool,
     crypto_split: bool,
-    matte_info: MatteInfo | None = None,
-) -> Path | None:
-    """`<shot>.comp.nk`: every output of the run wired up in Nuke."""
-    from live_action_aov.io.writers.nuke_comp import CompRead, write_comp_script
-
-    if not written_channels and "camera_nk" not in shot.sidecars:
-        return None
+    matte_info: MatteInfo,
+) -> RunFiles:
+    """The files this run wrote, as paths inside its version folder: for its
+    comp script, its report, and a later run added to it."""
     pattern = _hash_pattern(sidecar_template)
     crypto = [c for c in written_channels if c.lower().startswith("crypto")]
-    reads: list[CompRead] = []
-    crypto_rel: str | None = None
+    out = RunFiles(
+        matte_engine=matte_info.matte,
+        mask_detector=matte_info.detector,
+        soft_masks=matte_info.soft_masks,
+    )
     if per_pass:
         groups: dict[str, list[str]] = {}
         for ch in written_channels:
@@ -1412,49 +1461,90 @@ def _write_comp_script(
                 continue
             groups.setdefault(pass_group(ch), []).append(ch)
         for g, chs in groups.items():
-            reads.append(
-                CompRead(
-                    group=g, rel_pattern=_hash_pattern(frame_template(shot, g, sub=g)), channels=chs
+            out.passes.append(
+                PassFiles(
+                    label=g, pattern=_hash_pattern(frame_template(shot, g, sub=g)), channels=chs
                 )
             )
         if crypto:
             cg = pass_group(crypto[0])
-            crypto_rel = _hash_pattern(
+            out.cryptomatte = _hash_pattern(
                 frame_template(shot, "crypto" if crypto_split else cg, sub=cg)
             )
     else:
         main = [c for c in written_channels if c not in crypto]
         if main:
-            reads.append(CompRead(group="all passes", rel_pattern=pattern, channels=main))
+            out.passes.append(PassFiles(label="all passes", pattern=pattern, channels=main))
         if crypto:
-            crypto_rel = _hash_pattern(frame_template(shot, "crypto")) if crypto_split else pattern
-    plate = (Path(shot.folder) / shot.sequence_pattern).as_posix()
-    cam = shot.sidecars.get("camera_nk")
-    # The cloud made for looking at when there is one, else the solve's points.
-    pts = shot.sidecars.get("camera_cloud_obj") or shot.sidecars.get("camera_points_obj")
-    tex = shot.sidecars.get("camera_cloud_tex") if "camera_cloud_obj" in shot.sidecars else None
-    pts_rel = tex_rel = None
-    if pts is not None:
+            out.cryptomatte = (
+                _hash_pattern(frame_template(shot, "crypto")) if crypto_split else pattern
+            )
+
+    def inside(path: Path | None) -> str:
+        if path is None:
+            return ""
         try:
-            pts_rel = Path(pts).relative_to(sidecar_dir).as_posix()
-            tex_rel = Path(tex).relative_to(sidecar_dir).as_posix() if tex is not None else None
+            return Path(path).relative_to(sidecar_dir).as_posix()
         except ValueError:
-            pts_rel = tex_rel = None
+            return ""
+
+    out.camera = inside(shot.sidecars.get("camera"))
+    out.camera_nuke = inside(shot.sidecars.get("camera_nk"))
+    # The cloud made for looking at when there is one, else the solve's points.
+    out.points = inside(
+        shot.sidecars.get("camera_cloud_obj") or shot.sidecars.get("camera_points_obj")
+    )
+    if out.points and "camera_cloud_obj" in shot.sidecars:
+        out.points_colours = inside(shot.sidecars.get("camera_cloud_tex"))
+    return out
+
+
+def _write_comp_script(
+    shot: Shot, sidecar_dir: Path, files: RunFiles, earlier: earlier_run.EarlierRun | None = None
+) -> Path | None:
+    """`<shot>.comp.nk`: every output of the run wired up in Nuke, with the
+    passes of the run it was added to (`earlier`)."""
+    from live_action_aov.io.writers.nuke_comp import CompRead, write_comp_script
+
+    cam = shot.sidecars.get("camera_nk")
+    if not files.passes and not files.cryptomatte and cam is None:
+        return None
+    reads = [
+        CompRead(group=p.label, rel_pattern=p.pattern, channels=p.channels) for p in files.passes
+    ]
+    camera_nk = Path(cam) if cam is not None else None
+    crypto, points, colours = files.cryptomatte, files.points, files.points_colours
+    info = MatteInfo(files.matte_engine, files.mask_detector, files.soft_masks)
+    note = ""
+    if earlier is not None:
+        parts = earlier_run.comp_parts(earlier, {c for p in files.passes for c in p.channels})
+        label = Path(sidecar_dir).name
+        reads = [CompRead(f"{r.group} {label}", r.rel_pattern, r.channels) for r in reads] + [
+            CompRead(p.label, p.pattern, p.channels) for p in parts.passes
+        ]
+        crypto = crypto or parts.cryptomatte
+        if camera_nk is None:
+            camera_nk = parts.camera_nuke
+            points, colours = parts.points, parts.points_colours
+        info = MatteInfo(parts.matte_engine, parts.mask_detector, parts.soft_masks)
+        bases = " and ".join(r.label for r in earlier.chain())
+        note = f"{label} adds to {bases}.\nKeep these folders next to each other."
     out = Path(sidecar_dir) / file_name(shot, "comp", "nk")
     return write_comp_script(
         out,
         shot_name=shot.name,
-        plate_pattern=plate,
+        plate_pattern=(Path(shot.folder) / shot.sequence_pattern).as_posix(),
         frame_range=tuple(shot.frame_range),
         resolution=tuple(shot.resolution),
         pixel_aspect=float(shot.pixel_aspect),
         reads=reads,
-        camera_nk=Path(cam) if cam is not None else None,
-        points_obj_rel=pts_rel,
-        points_tex_rel=tex_rel,
-        crypto_rel_pattern=crypto_rel,
-        matte_info=matte_info,
+        camera_nk=camera_nk,
+        points_obj_rel=points or None,
+        points_tex_rel=colours or None,
+        crypto_rel_pattern=crypto or None,
+        matte_info=info,
         plate_colorspace=shot.colorspace,
+        note=note,
     )
 
 

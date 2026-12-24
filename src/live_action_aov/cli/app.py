@@ -30,8 +30,13 @@ from rich.table import Table
 import live_action_aov
 from live_action_aov.cli.models_cmd import models_app
 from live_action_aov.core.cancel import CancelledError, CancelToken
+from live_action_aov.core.earlier_run import EarlierRun, EarlierRunError, open_run
 from live_action_aov.core.job import Job, PassConfig, Shot
-from live_action_aov.core.output_layout import next_version_dir, plate_sibling_dir
+from live_action_aov.core.output_layout import (
+    latest_version_dir,
+    next_version_dir,
+    plate_sibling_dir,
+)
 from live_action_aov.core.pass_base import License
 from live_action_aov.core.registry import get_registry
 from live_action_aov.core.work_dir import set_work_root
@@ -400,7 +405,7 @@ def run_shot(
         ),
     ] = False,
     display_transform: Annotated[
-        bool,
+        bool | None,
         typer.Option(
             "--display-transform/--no-display-transform",
             help="Apply a clip-uniform display transform (auto-exposure + "
@@ -410,7 +415,7 @@ def run_shot(
             "unchanged. Exposure is analysed once per clip so there "
             "is no temporal flicker.",
         ),
-    ] = False,
+    ] = None,
     colorspace: Annotated[
         str | None,
         typer.Option(
@@ -542,6 +547,16 @@ def run_shot(
             "(numbers, true/false, lists), else kept as text.",
         ),
     ] = None,
+    add_to: Annotated[
+        str | None,
+        typer.Option(
+            "--add-to",
+            help="Add the passes to an earlier run of this shot: `v003`, `latest` or its "
+            "folder. The run gets its own version with only the new passes, and its comp "
+            "reads both. Frames, crop, proxy and colour come from the earlier run. "
+            "For now: `splat_gsplat` (the 3D background).",
+        ),
+    ] = None,
 ) -> None:
     """Run passes on a plate (a sequence folder or a movie) and write sidecar EXRs."""
     fb_mode = flow_confidence.strip().lower()
@@ -607,6 +622,22 @@ def run_shot(
 
     # Discover the sequence - find one plate frame, derive a `####` pattern.
     pattern, frame_range, resolution, pixel_aspect = _sniff_sequence(folder)
+    if shot_root is None:
+        shot_root = out / folder.name if out is not None else plate_sibling_dir(folder)
+    earlier: EarlierRun | None = None
+    if add_to:
+        try:
+            earlier = _earlier_run(add_to, shot_root)
+        except EarlierRunError as e:
+            console.print(f"[red]{e}[/red]")
+            raise typer.Exit(code=2) from None
+        # What is not asked for on the command line comes from that run.
+        shot_root = earlier.folder.parent
+        was = earlier.report.shot
+        first = was.frame_range[0] if first is None else first
+        last = was.frame_range[1] if last is None else last
+        if display_transform is None and earlier.report.input is not None:
+            display_transform = earlier.report.input.display_transform
     plate_first, plate_last = frame_range
     work_first = plate_first if first is None else int(first)
     work_last = plate_last if last is None else int(last)
@@ -626,6 +657,8 @@ def run_shot(
         except ValueError:
             console.print("[red]--crop wants four integers: x,y,w,h (plate pixels).[/red]")
             raise typer.Exit(code=2) from None
+    elif earlier is not None:
+        crop_box = earlier.report.shot.crop
     proxy_long_edge: int | None = None
     if proxy:
         if proxy.strip().lower() == "auto":
@@ -648,6 +681,8 @@ def run_shot(
             except ValueError:
                 console.print("[red]--proxy wants `auto` or a long edge in pixels.[/red]")
                 raise typer.Exit(code=2) from None
+    elif earlier is not None:
+        proxy_long_edge = earlier.report.shot.proxy_long_edge
     try:
         shot = Shot(
             name=shot_name,
@@ -655,18 +690,15 @@ def run_shot(
             proxy_long_edge=proxy_long_edge,
             window_frames=window,
             stability_qc=stability_qc,
-            apply_display_transform=display_transform,
+            apply_display_transform=bool(display_transform),
             colorspace=colorspace or "auto",
             sequence_pattern=pattern,
             frame_range=(work_first, work_last),
             resolution=resolution,
             pixel_aspect=pixel_aspect,
             passes_enabled=pass_names,
-            output_dir=next_version_dir(
-                shot_root
-                if shot_root is not None
-                else (out / folder.name if out is not None else plate_sibling_dir(folder))
-            ),
+            output_dir=next_version_dir(shot_root),
+            add_to=earlier.folder if earlier is not None else None,
             naming=naming or "",
             crop=crop_box,
             tracker_proxy=tracker_proxy,
@@ -758,6 +790,9 @@ def run_shot(
         # (128 + signal number). Lets shell scripts distinguish
         # user-cancelled runs from real failures.
         raise typer.Exit(code=130) from None
+    except EarlierRunError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=2) from None
     except Exception as e:
         console.print(f"[red]FAILED:[/red] {e}")
         _print_run_report(shot)
@@ -767,6 +802,19 @@ def run_shot(
 
     console.print(f"[green]Done.[/green] {shot.sidecars.get('comp') or shot.output_dir}")
     _print_run_report(shot)
+
+
+def _earlier_run(add_to: str, shot_root: Path) -> EarlierRun:
+    """`--add-to`: `v003`, `latest`, or the version folder itself."""
+    want = add_to.strip()
+    if want.lower() == "latest":
+        newest = latest_version_dir(shot_root)
+        if newest is None:
+            raise EarlierRunError("This shot has no earlier run to add to.")
+        return open_run(newest)
+    if re.fullmatch(r"v\d+", want, re.IGNORECASE):
+        return open_run(shot_root / want.lower())
+    return open_run(Path(want).resolve())
 
 
 def _print_run_report(shot: Shot) -> None:

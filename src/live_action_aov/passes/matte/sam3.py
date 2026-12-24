@@ -2523,6 +2523,8 @@ class SAM3MattePass(UtilityPass):
                     "area": area,
                     "parent": self._parent.get(inst.track_id),
                     "from_click": self._priority.get(inst.track_id) == 1,
+                    "front_to_back": self._layer.get(inst.track_id),
+                    "scenery": self._is_scenery(inst.track_id, inst.label),
                 }
             )
         concepts = [str(c) for c in (self.params.get("concepts") or [])]
