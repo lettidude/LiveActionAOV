@@ -210,7 +210,7 @@ Every run writes `<shot>_v###.comp.nk` at the top of its version folder. Open it
 | camera | the solved Camera2, the point cloud (ReadGeo2 of `camera/<shot>_v###.cloud.obj`, coloured by `.cloud.png`) in a Scene, and a ScanlineRender over the plate: drop Cards on the points to check the track; `Track_check_half` shows the cloud at 50% over the plate, the quickest way to see whether the track sticks. With a depth pass in the run the cloud is the set itself, dense and in the plate's colours (lifted on dark plates), without the tracked people; without depth it is the solve's feature points |
 | example | with a splat and masks: a Keymix that replaces every masked object with the splat background (watch `splat.alpha`: areas the camera never saw are empty) |
 
-Paths are relative to the script, so a whole version folder can be copied to another machine. In Nuke our `mask.*` layer is called `mask_extra.*` (Nuke reserves `mask`); the script already uses the Nuke names.
+Paths are relative to the script, so a whole version folder can be copied to another machine. In Nuke our `mask.*` layer is called `mask_extra.*` (Nuke reserves `mask`); the script already uses the Nuke names. Use this script rather than a Read made by hand: a hand-made Read shows a mask only once you go to a frame where its object is in the picture.
 
 Nuke caps a script at **1023 channels in total** (every layer of every Read). One Read with 600 masks, 600 Shuffles and the every-mask matte loads and checks fine in Nuke 16; keep a run (plus whatever else is in your script) under ~1000 channels.
 
