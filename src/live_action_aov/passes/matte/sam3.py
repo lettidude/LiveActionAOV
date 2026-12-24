@@ -2192,7 +2192,7 @@ class SAM3MattePass(UtilityPass):
                 if str(self.params.get("detector", "auto")).lower() != "auto":
                     raise
                 # "auto" promised a result: redo the concepts with SAM 3.
-                _log.warning("SAM 3.1 failed, using SAM 3 for this shot: %s", str(e)[-400:])
+                _log.warning("SAM 3.1 failed, using SAM 3 for this shot: %s", str(e)[:1500])
                 use31 = False
                 self.detector_used = "sam3"
                 self.detector_reason, self.detector_fallback = sam31_failure(str(e))
@@ -3210,8 +3210,18 @@ def sam31_no_spill(params: dict[str, Any]) -> bool:
 def sam31_failure(message: str) -> tuple[str, str]:
     """(the run report's engine reason, the fallback reason) for a SAM 3.1
     run that failed and was redone with SAM 3. Out of GPU memory gets a
-    plain sentence: torch's own message is long and its tail says nothing."""
+    plain sentence: torch's own message is long. The driver's bare "CUDA
+    error: out of memory" is not torch hitting the card's limit: it could not
+    get system memory (RAM + page file on Windows) for the run."""
     low = message.lower()
+    if "cuda error: out of memory" in low:
+        return (
+            "the computer was short of memory for SAM 3.1 on this shot",
+            "SAM 3.1 was refused memory by the system, most likely because the computer (not "
+            "the graphics card) was running short: on Windows that is RAM + page file. SAM 3 "
+            "made the mattes instead. Close programs you don't need, or let Windows manage "
+            "the page file size, and run the shot again.",
+        )
     if "out of memory" in low or "outofmemoryerror" in low:
         return (
             "SAM 3.1 ran out of GPU memory on this shot",
@@ -3219,7 +3229,7 @@ def sam31_failure(message: str) -> tuple[str, str]:
             "shots and more objects need more); SAM 3 made the mattes instead. A shorter "
             "frame range or a free card keeps SAM 3.1.",
         )
-    return "SAM 3.1 failed on this shot", message[-300:]
+    return "SAM 3.1 failed on this shot", message[:300]
 
 
 def _mean_or_zero(values: list[float]) -> float:

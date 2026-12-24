@@ -123,6 +123,40 @@ def other_programs_memory(index: int | None = None) -> int | None:
     return None if card is None else max(0, card[1] - card[0] - _own_reserved(index))
 
 
+def commit_memory() -> tuple[int, int] | None:
+    """(free, limit) bytes of what Windows can still promise to programs: RAM
+    plus page file. A program using the card needs room here as well, so a
+    run can be refused memory with the card and the RAM half empty. None on
+    other systems, or when it can't be read."""
+    import ctypes
+
+    windll: Any = getattr(ctypes, "windll", None)
+    if windll is None:  # not Windows
+        return None
+    try:
+
+        class _Status(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong),
+                ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+            ]
+
+        st = _Status()
+        st.dwLength = ctypes.sizeof(_Status)
+        if not windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+            return None
+        return int(st.ullAvailPageFile), int(st.ullTotalPageFile)
+    except Exception:
+        return None
+
+
 def query_available_gb() -> float:
     """Return available CUDA VRAM in GB, other programs counted.
 
@@ -165,6 +199,7 @@ def plan(
 __all__ = [
     "VramPlan",
     "card_memory",
+    "commit_memory",
     "free_memory",
     "other_programs_memory",
     "plan",

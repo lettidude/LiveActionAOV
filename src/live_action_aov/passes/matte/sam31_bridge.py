@@ -28,8 +28,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -143,6 +145,103 @@ def no_spill_args(device: str = "", strict: bool = False) -> list[str]:
     return ["--no-spill"] + ([] if card is None else ["--card-free", str(card[0])])
 
 
+# A progress bar ("47%|####6     | 70/150 [00:16<00:05, 15.72it/s]"): the frame
+# loader writes them to the end of the output, after the error.
+_PROGRESS = re.compile(r"\d+%\|.*\|\s*\d+/\d+|\bit/s\]|\bs/it\]")
+_ERROR_LINE = re.compile(r"^[A-Za-z_][\w.]*(?:Error|Exception|Interrupt)\b(?::|$)")
+
+
+def worker_error(stderr: str) -> str:
+    """The worker's own error first, then the end of its output without the
+    progress bars."""
+    lines = [ln.rstrip() for ln in stderr.replace("\r", "\n").splitlines()]
+    lines = [ln for ln in lines if ln.strip() and not _PROGRESS.search(ln)]
+    found = [ln for ln in lines if _ERROR_LINE.match(ln)]
+    tail = "\n".join(lines)[-1500:]
+    return f"{found[-1][:500]}\n{tail}" if found else tail
+
+
+class _LowestCommit:
+    """The least room Windows had left (RAM + page file) while the worker ran."""
+
+    def __init__(self, every_s: float = 0.5) -> None:
+        self.low: int | None = None
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._watch, args=(every_s,), daemon=True)
+
+    def _watch(self, every_s: float) -> None:
+        from live_action_aov.core import vram
+
+        while True:
+            got = vram.commit_memory()
+            if got is None:
+                return
+            self.low = got[0] if self.low is None else min(self.low, got[0])
+            if self._stop.wait(every_s):
+                return
+
+    def __enter__(self) -> _LowestCommit:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._stop.set()
+        self._thread.join()
+
+
+def _card_total(index: int) -> int | None:
+    try:
+        import torch
+
+        return int(torch.cuda.get_device_properties(index).total_memory)
+    except Exception:
+        return None
+
+
+def warn_if_commit_is_short(device: str = "") -> None:
+    """Windows has to back what a program puts on the card with RAM + page
+    file. Less room there than the card is big: a long shot may be refused."""
+    from live_action_aov.core import vram
+    from live_action_aov.core.device import cuda_index
+
+    commit = vram.commit_memory()
+    card = None if commit is None else _card_total(cuda_index(device) or 0)
+    if commit is None or card is None or commit[0] >= card:
+        return
+    _log.warning(
+        "SAM 3.1: Windows has %.1f GB of memory left to give (RAM + page file), less than the "
+        "card's %.1f GB. A long shot may fail: close programs you don't need, or let Windows "
+        "manage the page file size.",
+        commit[0] / 2**30,
+        card / 2**30,
+    )
+
+
+def _run_worker(cmd: list[str], env: dict[str, str], timeout_s: float, device: str) -> None:
+    """Run the worker, its output in the log; a RuntimeError that starts with
+    the worker's own error when it fails."""
+    warn_if_commit_is_short(device)
+    with _LowestCommit() as commit:
+        try:
+            proc = subprocess.run(
+                cmd, capture_output=True, text=True, timeout=timeout_s, env=env, check=False
+            )
+        except subprocess.TimeoutExpired as e:
+            raise RuntimeError(f"SAM 3.1 took over {timeout_s:.0f} s") from e
+    for line in (proc.stdout or "").splitlines():
+        _log.info("SAM 3.1: %s", line)
+    if proc.returncode != 0:
+        if commit.low is not None:
+            _log.info(
+                "SAM 3.1: Windows had %.1f GB of memory left to give at the lowest point "
+                "(RAM + page file).",
+                commit.low / 2**30,
+            )
+        raise RuntimeError(
+            f"SAM 3.1 worker failed (exit {proc.returncode}): {worker_error(proc.stderr or '')}"
+        )
+
+
 def run_sam31(
     frames: np.ndarray,
     concepts: list[str],
@@ -198,18 +297,7 @@ def run_sam31(
             seed_local,
             f", device {device}" if device else "",
         )
-        try:
-            proc = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=timeout_s, env=env, check=False
-            )
-        except subprocess.TimeoutExpired as e:
-            raise RuntimeError(f"SAM 3.1 took over {timeout_s:.0f} s") from e
-        for line in (proc.stdout or "").splitlines():
-            _log.info("SAM 3.1: %s", line)
-        if proc.returncode != 0:
-            raise RuntimeError(
-                f"SAM 3.1 worker failed (exit {proc.returncode}): {(proc.stderr or '')[-1500:]}"
-            )
+        _run_worker(cmd, env, timeout_s, device)
         return read_results(odir)
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -486,18 +574,7 @@ def _call_worker(
     device_args, device_env = worker_device(device, env)  # same card rule as run_sam31
     cmd += device_args
     env.update(device_env)
-    try:
-        proc = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=timeout_s, env=env, check=False
-        )
-    except subprocess.TimeoutExpired as e:
-        raise RuntimeError(f"SAM 3.1 took over {timeout_s:.0f} s") from e
-    for line in (proc.stdout or "").splitlines():
-        _log.info("SAM 3.1: %s", line)
-    if proc.returncode != 0:
-        raise RuntimeError(
-            f"SAM 3.1 worker failed (exit {proc.returncode}): {(proc.stderr or '')[-1500:]}"
-        )
+    _run_worker(cmd, env, timeout_s, device)
     res: dict[str, Any] = json.loads((odir / "result.json").read_text(encoding="utf-8"))
     _log.info(
         "SAM 3.1: worker %s s, peak VRAM %s GB (torch allocated).",

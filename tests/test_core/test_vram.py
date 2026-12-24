@@ -135,6 +135,17 @@ def test_what_other_programs_hold_leaves_our_own_out(monkeypatch: pytest.MonkeyP
     assert vram.other_programs_memory(0) is None
 
 
+def test_commit_memory_is_read_on_windows_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    import ctypes
+    import sys
+
+    if sys.platform == "win32":
+        got = vram.commit_memory()
+        assert got is not None and 0 < got[0] <= got[1]
+    monkeypatch.delattr(ctypes, "windll", raising=False)
+    assert vram.commit_memory() is None
+
+
 def test_plan_uses_the_card_wide_figure(monkeypatch: pytest.MonkeyPatch) -> None:
     _torch(monkeypatch, 30 * GIB, 32 * GIB)
     _smi(monkeypatch, "GPU-aaaa, 20480, 32768\n")

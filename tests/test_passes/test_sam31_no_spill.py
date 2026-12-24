@@ -233,3 +233,79 @@ def test_the_small_objects_path_holds_too(monkeypatch: pytest.MonkeyPatch) -> No
         p._instances, p._priority = [], {}
         p._add_sam31_small(frames, ["person"], 15, 1)
     assert got == [True, False]
+
+
+# --- the system's memory, and the worker's real error ---------------------------
+
+_DRIVER_OOM = """Traceback (most recent call last):
+  File "sam3_multiplex_tracking.py", line 1124, in _postprocess_output_batched
+    "out_binary_masks": torch.zeros(
+torch.AcceleratorError: CUDA error: out of memory
+Search for `cudaErrorMemoryAllocation' in the docs.
+
+"""
+_BARS = "".join(
+    f"frame loading (image folder) [rank=0]:  {k}%|####6     | {k}/150 [00:16<00:05, 15.72it/s]\r"
+    for k in range(40, 100)
+)
+
+
+def _failing_worker(monkeypatch: pytest.MonkeyPatch, stderr: str) -> str:
+    import subprocess
+
+    monkeypatch.setattr(
+        sam31_bridge.subprocess,
+        "run",
+        lambda cmd, **_: subprocess.CompletedProcess(cmd, 1, "", stderr),
+    )
+    with pytest.raises(RuntimeError) as e:
+        sam31_bridge.run_sam31(np.full((2, 20, 30, 3), 0.5, np.float32), ["person"], 0, "py312")
+    return str(e.value)
+
+
+def test_the_real_error_comes_first_and_progress_bars_go(monkeypatch: pytest.MonkeyPatch) -> None:
+    message = _failing_worker(monkeypatch, _DRIVER_OOM + _BARS)
+    assert message.startswith(
+        "SAM 3.1 worker failed (exit 1): torch.AcceleratorError: CUDA error: out of memory"
+    )
+    assert "it/s" not in message and "_postprocess_output_batched" in message
+    # No error line at all: what is left of the output.
+    assert sam31_bridge.worker_error(_BARS + "Segmentation fault\n") == "Segmentation fault"
+    assert sam31_bridge.worker_error("") == ""
+
+
+def test_the_report_tells_the_computer_from_the_card(monkeypatch: pytest.MonkeyPatch) -> None:
+    reason, why = sam31_failure(_failing_worker(monkeypatch, _DRIVER_OOM + _BARS))
+    assert "computer" in reason and "page file" in why and "SAM 3 made the mattes" in why
+    torch_oom = "torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB.\n"
+    reason, why = sam31_failure(_failing_worker(monkeypatch, torch_oom))
+    assert reason == "SAM 3.1 ran out of GPU memory on this shot" and "page file" not in why
+
+
+@pytest.mark.parametrize(("free_gb", "warned"), [(20, True), (60, False), (None, False)])
+def test_a_warning_when_windows_is_short_of_memory(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    free_gb: int | None,
+    warned: bool,
+) -> None:
+    from live_action_aov.core import vram
+
+    commit = None if free_gb is None else (free_gb * 2**30, 100 * 2**30)
+    monkeypatch.setattr(vram, "commit_memory", lambda: commit)
+    monkeypatch.setattr(sam31_bridge, "_card_total", lambda index: 32 * 2**30)
+    with caplog.at_level("INFO"):
+        _failing_worker(monkeypatch, _DRIVER_OOM)
+    assert ("Windows has 20.0 GB" in caplog.text) is warned
+    assert ("at the lowest point" in caplog.text) is (free_gb is not None)
+
+
+def test_no_card_figure_no_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from live_action_aov.core import vram
+
+    monkeypatch.setattr(vram, "commit_memory", lambda: (2**30, 2**35))
+    monkeypatch.setattr(sam31_bridge, "_card_total", lambda index: None)
+    sam31_bridge.warn_if_commit_is_short()
+    assert caplog.text == ""
