@@ -179,7 +179,8 @@ def _fb_occlusion(
     bc = torch.from_numpy(bwd_cur.astype(np.float32, copy=False))[None]
     scale = 1.0
     if inference_resolution:
-        scale = max(max(h, w) / float(inference_resolution), 1e-6)
+        # The flow passes never enlarge a plate smaller than their target size.
+        scale = max(max(h, w) / float(inference_resolution), 1.0)
     # The round trip starts at frame t: bwd_cur first, then fwd_prev sampled
     # where it lands.
     occlusion = fb_occlusion_ramp(

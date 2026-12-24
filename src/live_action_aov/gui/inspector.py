@@ -70,6 +70,7 @@ from live_action_aov.core.output_layout import (
 from live_action_aov.gui.engine_menu import OBJECT_ENGINES, RUN_ENGINES, EngineButton
 from live_action_aov.gui.pass_catalog import (
     PASS_CATALOG,
+    STEADY_NORMALS,
     ModelEntry,
     find_entry,
     recommended_models,
@@ -487,6 +488,8 @@ class InspectorPanel(QWidget):
                     self._model_notes[entry.key] = _indented(note)
                     section_layout.addWidget(self._model_notes[entry.key])
 
+            if category == "Normals":
+                self._add_steady_normals(section_layout)
             passes_block.addWidget(section)
             # Wire the header click — late so the closure captures the
             # right section widget. Toggling hides the section as a
@@ -1266,6 +1269,7 @@ class InspectorPanel(QWidget):
                 for btn in group.buttons():
                     btn.blockSignals(False)
             self.apply_noncommercial_visibility()
+            self._sync_steady_normals()
 
             # SAM 3 concepts free-text (drives Matte + Cryptomatte).
             self._sam3_concepts_edit.setText(shot.sam3_concepts)
@@ -2034,6 +2038,7 @@ class InspectorPanel(QWidget):
         enabled = [k for k in self._current.enabled_models if k not in category_keys]
         enabled.append(self._key_to_run(key))
         self._current.enabled_models = enabled
+        self._sync_steady_normals()
         self._update_preview_refiner_note()
         self._registry.notify_updated(self._current)
 
@@ -2072,7 +2077,46 @@ class InspectorPanel(QWidget):
         self._current.enabled_models = [
             k for k in self._current.enabled_models if k not in category_keys
         ]
+        if category == "Motion":
+            self._current.steady_normals = False  # it cannot work without
+        self._sync_steady_normals()
         self._update_preview_refiner_note()
+        self._registry.notify_updated(self._current)
+
+    def _add_steady_normals(self, layout: QVBoxLayout) -> None:
+        """The "Steady normals" tick box, for the per-frame normals."""
+        self._steady_normals_check = QCheckBox("Steady normals")
+        self._steady_normals_check.toggled.connect(self._on_steady_normals_toggled)
+        self._steady_normals_note = QLabel()
+        self._steady_normals_note.setStyleSheet("color: #8f9196; font-size: 8pt;")
+        self._steady_normals_note.setWordWrap(True)
+        layout.addWidget(_indented(self._steady_normals_check))
+        layout.addWidget(_indented(self._steady_normals_note))
+        self._sync_steady_normals()
+
+    def _sync_steady_normals(self) -> None:
+        """Show the shot's setting, and why it is greyed out when it is."""
+        enabled = self._current.enabled_models if self._current is not None else []
+        check = self._steady_normals_check
+        usable = any(k in STEADY_NORMALS for k in enabled)
+        check.blockSignals(True)
+        wanted = self._current is not None and self._current.steady_normals
+        check.setChecked(usable and wanted)
+        check.blockSignals(False)
+        check.setEnabled(usable)
+        self._steady_normals_note.setText(
+            "NormalCrafter is already steady: nothing to add."
+            if "normalcrafter" in enabled
+            else "Blends each frame with its neighbours, following the motion. Calms small "
+            "wobble; stronger flicker can stay. Needs Motion: ticking this turns it on."
+        )
+
+    def _on_steady_normals_toggled(self, on: bool) -> None:
+        if self._building or self._current is None:
+            return
+        self._current.steady_normals = on
+        if on and self._off_radios["Motion"].isChecked():
+            self._model_radios["flow"].setChecked(True)  # RAFT; tells the others too
         self._registry.notify_updated(self._current)
 
     def _on_apply_passes_to_all(self) -> None:
@@ -2091,6 +2135,7 @@ class InspectorPanel(QWidget):
         src_small = self._current.small_objects
         src_detector = self._current.detector
         src_pnp = bool(self._current.camera_pnp_fallback)
+        src_steady = bool(self._current.steady_normals)
         src_refiner_model = self._current.refiner_model
         src_default_engine = self._current.default_engine
         count = 0
@@ -2104,6 +2149,7 @@ class InspectorPanel(QWidget):
             shot.small_objects = src_small
             shot.detector = src_detector
             shot.camera_pnp_fallback = src_pnp
+            shot.steady_normals = src_steady
             shot.refiner_model = src_refiner_model
             shot.default_engine = src_default_engine
             self._registry.notify_updated(shot)

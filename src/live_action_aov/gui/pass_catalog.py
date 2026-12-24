@@ -270,6 +270,11 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
 }
 
 
+#: Normals that "Steady normals" works on: the per-frame ones (NormalCrafter
+#: already looks at the whole clip). Catalog key -> plugin.
+STEADY_NORMALS = {"moge3_normals": "moge3", "dsine": "dsine"}
+
+
 def find_entry(key: str) -> ModelEntry | None:
     for entries in PASS_CATALOG.values():
         for e in entries:
@@ -360,6 +365,7 @@ def recommended_models(steady_depth: bool = True) -> list[str]:
 
 __all__ = [
     "PASS_CATALOG",
+    "STEADY_NORMALS",
     "ModelEntry",
     "expand_models",
     "find_entry",

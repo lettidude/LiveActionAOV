@@ -97,6 +97,7 @@ def shot_to_dict(s: ShotState) -> dict[str, Any]:
         "crowd_mode": bool(s.crowd_mode),
         "detector": s.detector,
         "camera_pnp_fallback": bool(s.camera_pnp_fallback),
+        "steady_normals": bool(s.steady_normals),
         "work_range": None if s.work_range is None else [int(v) for v in s.work_range],
         "crop": None if s.crop is None else [int(v) for v in s.crop],
         "refiner_model": s.refiner_model,
@@ -180,6 +181,7 @@ def shot_from_dict(d: dict[str, Any]) -> ShotState:
         crowd_mode=bool(d.get("crowd_mode", False)),
         detector=str(d.get("detector", "sam3")),
         camera_pnp_fallback=bool(d.get("camera_pnp_fallback", True)),
+        steady_normals=bool(d.get("steady_normals", False)),
         work_range=(
             None if not d.get("work_range") else (int(d["work_range"][0]), int(d["work_range"][1]))
         ),

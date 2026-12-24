@@ -31,8 +31,9 @@ from live_action_aov.core.job import Job, PassConfig, Shot
 from live_action_aov.core.output_layout import next_version_dir, run_dir
 from live_action_aov.core.pass_base import DisplayTransformParams
 from live_action_aov.executors.local import LocalExecutor
-from live_action_aov.gui.pass_catalog import expand_models, pass_label
+from live_action_aov.gui.pass_catalog import STEADY_NORMALS, expand_models, pass_label
 from live_action_aov.gui.shot_state import ClickInstance, ShotState
+from live_action_aov.io.channels import CH_N_X, CH_N_Y, CH_N_Z
 
 
 @dataclass(frozen=True)
@@ -543,7 +544,20 @@ def _build_pass_configs(state: ShotState) -> list[PassConfig]:
             params["comfy_url"] = comfy_url()
             params["mode"] = "per_object"
         out.append(PassConfig(name=eng_plugin, params=params))
+    if state.steady_normals:
+        steady = {p for key, p in STEADY_NORMALS.items() if key in state.enabled_models}
+        for pc in out:
+            if pc.name in steady:
+                pc.params = {**pc.params, **_STEADY_NORMALS_PARAMS}
     return out
+
+
+#: "Steady normals": only N, so a depth from the same pass is left alone.
+_STEADY_NORMALS_PARAMS: dict[str, Any] = {
+    "stabilise": "blend",
+    "stabilise_window": 5,
+    "stabilise_channels": [CH_N_X, CH_N_Y, CH_N_Z],
+}
 
 
 def _moge3_params(enabled: list[str]) -> dict[str, object]:
