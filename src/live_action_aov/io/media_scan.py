@@ -54,7 +54,9 @@ FORMAT_LABELS: dict[str, str] = {
 #: Output files of a previous run (see `core.output_layout`).
 SIDECAR_TOKENS: tuple[str, ...] = (".utility.", ".hero.", ".mask.", ".crypto.")
 #: Folders LAOV writes into; never plates.
-_OUTPUT_DIR_RE = re.compile(r"(?:_utility$|^v\d{3,}$|^passes$|^camera$|^splat$|^logs$|^source$)")
+_OUTPUT_DIR_RE = re.compile(
+    r"(?:_utility$|^v\d{3,}$|^passes$|^camera$|^splat$|^logs$|^source(?:_v\d{3,})?$)"
+)
 
 # Last run of digits before the extension = the frame number.
 _TAIL_DIGITS_RE = re.compile(r"(\d+)(?=\.[A-Za-z0-9]+$)")

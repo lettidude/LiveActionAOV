@@ -6,6 +6,17 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- **Full-range movies import with the right levels.** Movies recorded in full range (common for camera
+  log footage) came in with shifted exposure and contrast. They now keep their levels and their full
+  bit depth (10-bit stays 10-bit). Other movies import exactly as before.
+- **If 0.13.0 already converted such a movie, import it again.** The new frames go to a new folder
+  (`source_v002`) and the old ones are left alone; the app tells you when it happens. Saved sessions
+  keep using the old frames until you import the movie again.
+
+### Added
+- The import log and `<name>.movie.json` say which range the movie is tagged with and which one was used.
+
 ## [0.13.0] — 2026-12-23
 
 Mattes that keep the small and late people, depth in metres that holds still, part of a shot

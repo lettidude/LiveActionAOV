@@ -595,7 +595,7 @@ def run_shot(
             raise typer.Exit(code=2)
         shot_name = folder.stem
         shot_root = out / shot_name if out is not None else movie_shot_root(folder)
-        console.print(f"[cyan]Movie[/cyan] {folder.name}: frames in {shot_root / SOURCE_DIR}")
+        console.print(f"[cyan]Movie[/cyan] {folder.name}: converting to frames")
         try:
             converted = convert_movie(folder, shot_root / SOURCE_DIR)
         except MovieError as e:
@@ -603,6 +603,14 @@ def run_shot(
             raise typer.Exit(code=2) from None
         if converted.reused:
             console.print("  frames already converted, reusing them")
+        console.print(f"  frames in {converted.folder}")
+        console.print(f"  levels: {converted.levels}")
+        if converted.wrong_levels_folder is not None:
+            console.print(
+                "[yellow]  An earlier version converted this movie with wrong levels. Those "
+                f"frames are kept in {converted.wrong_levels_folder}; this run does not use "
+                "them.[/yellow]"
+            )
         folder = converted.folder
 
     # Discover the sequence - find one plate frame, derive a `####` pattern.
