@@ -209,6 +209,7 @@ def test_the_camera_says_it_is_alive(batch) -> None:
     token = window._submit_worker._cancel
     window._on_submit_progress(0.42, "Pass 3/6: camera_pycolmap")
     before = window._progress.format()
+    assert before == "42%  —  Pass 3/6: Camera + point cloud"
     with token.step("camera_pycolmap"):
         window._show_alive()
         assert window._progress.format() == before  # a step that says nothing: as today
@@ -224,6 +225,18 @@ def test_the_camera_says_it_is_alive(batch) -> None:
         assert window._slow_hint.parent() is window.statusBar()
     window._show_alive()
     assert window._slow_hint.isHidden()
+
+
+def test_plain_names_in_the_progress_bar(batch) -> None:
+    window, _shots, _ran = batch
+    for label, shown in (
+        ("splat_gsplat (whole clip)", "Gaussian splat (background) (whole clip)"),
+        ("Window 1/3 (1-40): moge3", "Window 1/3 (1-40): MoGe-3 (depth / normals)"),
+        ("Writing sidecars (2/5)", "Writing sidecars (2/5)"),
+        ("Analysing plate exposure…", "Analysing plate exposure…"),
+    ):
+        window._on_submit_progress(0.5, label)
+        assert window._progress.format() == f"50%  —  {shown}"
 
 
 def test_a_skipped_step_is_no_alarm(batch) -> None:

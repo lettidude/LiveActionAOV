@@ -73,7 +73,7 @@ def guarded(proc: subprocess.Popen[Any]) -> Iterator[None]:
 
     def watch() -> None:
         while not over.wait(_POLL_S):
-            if token.stops_child():
+            if token.is_stopping():
                 end_tree(proc)
                 return
 
@@ -82,14 +82,14 @@ def guarded(proc: subprocess.Popen[Any]) -> Iterator[None]:
     try:
         yield
     except Exception:
-        if not token.stops_child():
+        if not token.is_stopping():
             raise
     finally:
         over.set()
         watcher.join(_GONE_S + 1.0)
-        if token.stops_child():
+        if token.is_stopping():
             end_tree(proc)
-    if token.stops_child():
+    if token.is_stopping():
         raise cancel.StepStopped(token.reason())
 
 

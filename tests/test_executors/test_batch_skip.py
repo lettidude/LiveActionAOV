@@ -189,8 +189,9 @@ def test_skip_shot_while_writing_leaves_whole_files(test_plate_1080p: Path, tmp_
     assert job.shot.status == "skipped"
 
 
-def test_cancel_ends_the_child_at_once(test_plate_1080p: Path, tmp_path: Path) -> None:
-    job = _job(test_plate_1080p, tmp_path / "v001", ["bs_child", "bs_depth"])
+@pytest.mark.parametrize("hangs", ["bs_child", "bs_here"])
+def test_cancel_ends_the_running_pass(test_plate_1080p: Path, tmp_path: Path, hangs: str) -> None:
+    job = _job(test_plate_1080p, tmp_path / "v001", [hangs, "bs_depth"])
     got = _run_and(job, tmp_path / "pids", lambda t: t.cancel("Cancelled by user"))
     assert isinstance(got["raised"], CancelledError) and str(got["raised"]) == "Cancelled by user"
     assert got["ended"] - got["t0"] < 2.0 + 1.0

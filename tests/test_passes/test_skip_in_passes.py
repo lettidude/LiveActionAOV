@@ -53,7 +53,7 @@ def _stopped(work: Callable[[], object], when: Callable[[], object], skip: str) 
     return time.monotonic() - t0
 
 
-@pytest.mark.parametrize("skip", ["skip_step", "skip_shot"])
+@pytest.mark.parametrize("skip", ["skip_step", "skip_shot", "cancel"])
 def test_the_camera_ends_and_no_fallback_starts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, skip: str
 ) -> None:
@@ -92,6 +92,10 @@ def test_what_the_camera_says() -> None:
         "solving, try 1 of 4, lens locked"
     )
     assert say("Camera solve: 80/90 frames registered", four) == ""
+
+
+def test_when_the_camera_is_called_slow() -> None:
+    assert cam._SLOW_BASE_S + 96 * cam._SLOW_PER_FRAME_S == 780.0  # 13 min
 
 
 def test_sam31_ends(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -162,9 +166,10 @@ def _polled() -> None:
         time.sleep(0.01)
 
 
+@pytest.mark.parametrize("stop", ["skip_step", "skip_shot", "cancel"])
 @pytest.mark.parametrize("ours", ["running", "waiting"])
 def test_ltx_ends_our_job_only(
-    comfy: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ours: str
+    comfy: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ours: str, stop: str
 ) -> None:
     if ours == "running":
         _Comfy.running, _Comfy.waiting = ["ours"], ["theirs"]
@@ -172,7 +177,7 @@ def test_ltx_ends_our_job_only(
         _Comfy.running, _Comfy.waiting = ["theirs"], ["ours", "theirs2"]
     p = LTXAlphaRefinerPass({"comfy_url": comfy})
     monkeypatch.setattr(p, "_graph", lambda *a: {})
-    took = _stopped(lambda: p._run_ltx(tmp_path, 8, 8, 1), _polled, "skip_step")
+    took = _stopped(lambda: p._run_ltx(tmp_path, 8, 8, 1), _polled, stop)
     assert took < 2.0
     stops = [b for path, b in _Comfy.asked if path == "/interrupt"]
     assert stops == ([{"prompt_id": "ours"}] if ours == "running" else [])

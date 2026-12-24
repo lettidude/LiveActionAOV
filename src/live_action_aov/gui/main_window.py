@@ -17,6 +17,7 @@ to `LocalExecutor` lands in M2.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, QTimer
@@ -175,18 +176,14 @@ class MainWindow(QMainWindow):
         # starts. We deliberately keep it OUT of the layout slot the
         # Submit button occupies so the user can't accidentally click
         # the wrong action — Submit is "start", Cancel is "stop", and
-        # they're mutually exclusive. Cancel only signals at the
-        # executor's next checkpoint (between passes / before each
-        # sidecar write); a torch inference mid-call still has to
-        # complete. Tooltip spells that out so the user isn't
-        # confused by the lag between click and abort.
+        # they're mutually exclusive. A model that is computing still has
+        # to finish its frames first: the tooltip says so, so the user
+        # isn't confused by the lag between click and abort.
         self._cancel_btn = QPushButton("Cancel")
         self._cancel_btn.setVisible(False)
         self._cancel_btn.setToolTip(
-            "Stop the current run. Takes effect at the next safe "
-            "checkpoint (between passes / before each sidecar write). "
-            "Heavy passes already mid-inference must finish first; the camera "
-            "solve and SAM 3.1 end at once."
+            "Stop the whole batch. The files already written stay. The camera solve, "
+            "SAM 3.1 and LTX end at once, other steps after the frames they are on."
         )
         self._cancel_btn.clicked.connect(self._on_cancel_clicked)
         self._build_skip_button()
@@ -1054,7 +1051,7 @@ class MainWindow(QMainWindow):
         self._cancel_btn.setEnabled(False)
         self._cancel_btn.setText("Cancelling…")
         self._skip_btn.setEnabled(False)
-        self.statusBar().showMessage("Cancelling — finishing current step…", 0)
+        self.statusBar().showMessage("Cancelling…", 0)
         self._log_panel.append_lifecycle("===== User cancel requested =====")
 
     # --- Skip: this step, this shot, or later ---
@@ -1157,8 +1154,10 @@ class MainWindow(QMainWindow):
     def _on_submit_progress(self, fraction: float, label: str) -> None:
         self._progress.setValue(int(fraction * 1000))
         # Keep the percentage visible AND the stage label — compositors
-        # want to see "Pass 2/3: depth_anything_v2" not just 67%.
-        self._progress_text = f"{int(fraction * 100)}%  —  {label}"
+        # want to see "Pass 2/3: Depth Anything v2" not just 67%.
+        # In the words of the app, like the Skip menu ("Camera + point cloud").
+        plain = re.sub(r"\w+", lambda m: pass_label(m[0]), label)
+        self._progress_text = f"{int(fraction * 100)}%  —  {plain}"
         self._progress.setFormat(self._progress_text)
         # Mirror to the log panel so a hidden progress bar still leaves
         # a paper trail.

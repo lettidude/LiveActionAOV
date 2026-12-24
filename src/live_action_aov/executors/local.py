@@ -179,9 +179,9 @@ class LocalExecutor(Executor):
         Optional `cancel` is a `CancelToken` (see `core.cancel`). When
         set externally between checkpoints, the executor raises
         `CancelledError` at the next safe point and stamps the shot's
-        status as ``cancelled`` before re-raising. Mid-pass cancellation
-        is not supported — a torch inference call holds the GIL and we
-        only re-check the token after it returns."""
+        status as ``cancelled`` (or ``skipped``) before re-raising. Inside a
+        pass that is its next safe point, or at once for a child process; a
+        torch inference call holds the GIL and has to return first."""
         report = progress_callback or (lambda _f, _l: None)
         registry = get_registry()
         shot = job.shot

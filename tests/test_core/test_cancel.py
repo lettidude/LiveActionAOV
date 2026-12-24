@@ -97,18 +97,22 @@ def test_skip_shot_is_a_stop_of_its_own_kind() -> None:
     assert first.outcome == "cancelled"  # the first word counts
 
 
-def test_cancel_waits_for_the_pass_a_skip_does_not() -> None:
-    """Cancel keeps its old checkpoints; only Skip uses the ones in a pass."""
+@pytest.mark.parametrize("how", ["cancel", "skip_shot", "skip_step"])
+def test_every_stop_reaches_inside_a_pass(how: str) -> None:
     from live_action_aov.core import cancel
 
-    for how, stops in (("cancel", False), ("skip_shot", True), ("skip_step", True)):
-        t = CancelToken()
-        with cancel.running(t), t.step("depth"):
-            getattr(t, how)()
-            if stops:
-                with pytest.raises(cancel.StepStopped):
-                    cancel.stop_point()
-            else:
+    t = CancelToken()
+    with cancel.running(t), t.step("depth"):
+        cancel.stop_point()
+        getattr(t, how)()
+        with pytest.raises(cancel.StepStopped):
+            cancel.stop_point()
+    # A cancelled or skipped run stays stopped; a skipped step frees the next.
+    with cancel.running(t), t.step("normals"):
+        if how == "skip_step":
+            cancel.stop_point()
+        else:
+            with pytest.raises(cancel.StepStopped):
                 cancel.stop_point()
 
 

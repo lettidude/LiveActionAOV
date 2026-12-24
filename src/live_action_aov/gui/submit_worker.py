@@ -9,8 +9,8 @@ without freezing.
 Cancellation: each `submit()` call constructs a fresh `CancelToken`
 and stashes it on the worker. The main window's Cancel button calls
 `worker.cancel()`, which flips the token; the executor then raises
-`CancelledError` at its next safe checkpoint (between passes / before
-each sidecar write). The result comes back with `cancelled=True` so
+`CancelledError` at its next safe checkpoint (inside the running pass,
+between passes, before each sidecar write). The result comes back with `cancelled=True` so
 the UI can render "Cancelled" rather than a generic failure dialog.
 
 Skip: `skip_step()` drops the running step only, `skip_shot()` ends this
@@ -187,9 +187,9 @@ class SubmitWorker(QObject):
 
         Safe to call multiple times — `CancelToken.cancel()` is
         idempotent. Safe to call when nothing is running — no-op.
-        Cancellation takes effect at the executor's next safe
-        checkpoint (between passes, before each sidecar write); a
-        torch inference call that's mid-flight has to complete first.
+        The running pass stops at its next safe point, its child
+        processes and our own ComfyUI job end at once; a torch
+        inference call that's mid-flight has to complete first.
         """
         if self._cancel is not None:
             self._cancel.cancel("Cancelled by user")

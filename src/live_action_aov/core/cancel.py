@@ -7,8 +7,8 @@
 
 The token is a thin `threading.Event` wrapper. Producers (the GUI's
 Cancel button, the CLI's SIGINT handler) flip the event; consumers
-(the executor between passes, the sidecar-write loop, future per-pass
-inner loops) call `raise_if_cancelled()` at safe checkpoints.
+(the executor between passes, the sidecar-write loop) call
+`raise_if_cancelled()` at safe checkpoints.
 
 Why an explicit token instead of `KeyboardInterrupt` everywhere:
 
@@ -20,18 +20,14 @@ Why an explicit token instead of `KeyboardInterrupt` everywhere:
 - Tests can construct a token and trigger it deterministically
   without poking at signal handlers.
 
+Cancel, "Skip this shot" and "Skip this step" also reach inside a pass: it
+offers safe points in its own loops (`stop_point()`, `pause()`), and the
+child processes it starts through `core.child` end at once. Those calls find
+the run's token by themselves (`running()`); outside a run they do nothing.
+
 What this token cannot do: interrupt a torch inference call mid-step.
 A `DepthCrafter.infer()` that's halfway through a 50-frame window has
-the GIL in C++ land — the executor can only re-check the token *after*
-the call returns. That's why we check between passes and between
-sidecar writes.
-
-Skip (one step, or the whole shot) goes further: a pass offers safe points
-in its own loops (`stop_point()`, `pause()`), and the child processes it
-starts through `core.child` end at once. Those calls find the run's token
-by themselves (`running()`); outside a run they do nothing. A plain
-`cancel()` also ends a running child process, but does not use the safe
-points inside a pass.
+the GIL in C++ land — the token is only seen *after* the call returns.
 """
 
 from __future__ import annotations
@@ -107,7 +103,7 @@ class CancelToken:
         self._reason: str = _DEFAULT_REASON
         self._outcome = "cancelled"
         self._lock = threading.RLock()
-        # Set when a safe point INSIDE a pass has to stop (skip step / shot).
+        # Set when the running pass has to stop: cancel, skip shot, skip step.
         self._now = threading.Event()
         # The running step; `_open` until its results are taken.
         self._step = ""
@@ -122,6 +118,7 @@ class CancelToken:
             if not self._event.is_set():
                 self._reason = reason
                 self._event.set()
+                self._now.set()
 
     def skip_shot(self, reason: str = "skipped by you") -> None:
         """Stop this run and nothing else: the shot ends as "skipped"."""
@@ -129,7 +126,6 @@ class CancelToken:
             if not self._event.is_set():
                 self._outcome = "skipped"
                 self.cancel(reason)
-                self._now.set()
 
     def skip_step(self, step: str | None = None) -> bool:
         """Drop the running step only. `step`: the one the artist saw when they
@@ -168,22 +164,22 @@ class CancelToken:
 
     def close_step(self) -> None:
         """The step's work is done and its results are about to be taken: a
-        skip that came before drops them, a later one finds nothing to skip."""
+        stop that came before drops them, a later skip finds nothing to skip."""
         with self._lock:
             self.raise_if_stopped()
             self._open = False
 
-    def stops_child(self) -> bool:
-        """A child process of the running step has to end now."""
-        return self._event.is_set() or self._now.is_set()
+    def is_stopping(self) -> bool:
+        """The running step has to end now, its child process included."""
+        return self._now.is_set()
 
     def raise_if_stopped(self) -> None:
-        """`StepStopped` when the artist skipped this step or this shot."""
+        """`StepStopped` when the artist skipped this step, or ended the run."""
         if self._now.is_set():
             raise StepStopped(self._reason if self._event.is_set() else "skipped by you")
 
     def wait(self, seconds: float) -> None:
-        """`time.sleep` that ends with a skip."""
+        """`time.sleep` that ends with a skip or a cancel."""
         self._now.wait(seconds)
         self.raise_if_stopped()
 
@@ -254,7 +250,7 @@ def stops_in(module: Any) -> None:
 
 
 def pause(seconds: float) -> None:
-    """`time.sleep` for a pass that waits for something: ends with a skip."""
+    """`time.sleep` for a pass that waits for something: ends with a stop."""
     token = _current.get()
     if token is None:
         time.sleep(seconds)

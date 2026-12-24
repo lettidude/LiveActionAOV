@@ -1836,7 +1836,7 @@ def run_colmap(
 
 #: When the artist gets the hint that this camera is slow and can be skipped.
 #: Nothing stops by itself.
-_SLOW_BASE_S = 600.0
+_SLOW_BASE_S = 300.0
 _SLOW_PER_FRAME_S = 5.0
 
 
