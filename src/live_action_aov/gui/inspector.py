@@ -2090,8 +2090,14 @@ class InspectorPanel(QWidget):
         self._steady_normals_note = QLabel()
         self._steady_normals_note.setStyleSheet("color: #8f9196; font-size: 8pt;")
         self._steady_normals_note.setWordWrap(True)
-        layout.addWidget(_indented(self._steady_normals_check))
-        layout.addWidget(_indented(self._steady_normals_note))
+        # In line with the list, not under its last entry: it is for the block.
+        row = QWidget()
+        row_layout = QVBoxLayout(row)
+        row_layout.setContentsMargins(16, 8, 0, 0)
+        row_layout.setSpacing(4)
+        row_layout.addWidget(self._steady_normals_check)
+        row_layout.addWidget(self._steady_normals_note)
+        layout.addWidget(row)
         self._sync_steady_normals()
 
     def _sync_steady_normals(self) -> None:
