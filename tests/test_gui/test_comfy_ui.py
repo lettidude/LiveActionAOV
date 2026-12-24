@@ -209,7 +209,7 @@ def test_run_mark_and_row() -> None:
     assert run_mark((_FELL,)) == "fallback" and run_mark((_FELL, _FAILED)) == "failed"
     s = _shot()
     s.status = "done"
-    assert _format_item_label(s).endswith("✓ done")
+    assert _format_item_label(s) == f"✓ {s.name}   (10 fr)   done"
     s.last_run_mark, s.last_pass_issues = "fallback", [_FELL.line()]
     label = _format_item_label(s)
     assert label.startswith(f"⚠ {s.name}") and label.endswith("done, fallback used")

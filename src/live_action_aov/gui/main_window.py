@@ -182,8 +182,9 @@ class MainWindow(QMainWindow):
         self._cancel_btn = QPushButton("Cancel")
         self._cancel_btn.setVisible(False)
         self._cancel_btn.setToolTip(
-            "Stop the whole batch. The files already written stay. The camera solve, "
-            "SAM 3.1 and LTX end at once, other steps after the frames they are on."
+            "Stop the whole batch. Only files already written stay. To keep what is done "
+            "in this shot, skip the step instead. The camera solve, SAM 3.1 and LTX end "
+            "at once, other steps after the frames they are on."
         )
         self._cancel_btn.clicked.connect(self._on_cancel_clicked)
         self._build_skip_button()
@@ -1064,7 +1065,10 @@ class MainWindow(QMainWindow):
         menu.setToolTipsVisible(True)
         self._skip_step_act = menu.addAction("Skip this step")
         self._skip_shot_act = menu.addAction("Skip this shot")
-        self._skip_shot_act.setToolTip("Go on with the next shot. The files already written stay.")
+        self._skip_shot_act.setToolTip(
+            "Go on with the next shot. Only files already written stay. "
+            "To keep what is done, skip the step."
+        )
         self._later_act = menu.addAction("Do it later")
         self._skip_step_act.triggered.connect(self._on_skip_step)
         self._skip_shot_act.triggered.connect(lambda: self._on_skip_shot(later=False))
