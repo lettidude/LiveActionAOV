@@ -472,8 +472,8 @@ def render_comp_script(
                     s.push(rvar)
                 k += 1
                 expr = masks[0]
-                note = info.mask_note()
-                all_label = f"every mask (max)\n{note}" if note else "every mask (max)"
+                mask_label = info.mask_note()
+                all_label = f"every mask (max)\n{mask_label}" if mask_label else "every mask (max)"
                 for m in masks[1:]:
                     expr = f"max({expr}, {m})"
                 s.node(
