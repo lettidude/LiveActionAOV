@@ -27,7 +27,7 @@ from live_action_aov.gui.submit_worker import (
 )
 from live_action_aov.gui.theme import apply_theme
 from live_action_aov.io.oiio_io import HAS_OIIO
-from tests.fixtures.earlier_run import PASSES, H, N, W, first_run
+from tests.fixtures.earlier_run import PASSES, H, N, W, first_run, make_older
 
 pytestmark = pytest.mark.skipif(not HAS_OIIO, reason="OpenImageIO not installed")
 
@@ -133,14 +133,22 @@ def test_other_settings_and_the_button(window: main_window.MainWindow, shot: Sho
     shot.override = "lin_rec709"
     _pick(window, "v001")
     row = window._inspector._start_from
-    for words in ("frames 2-4", "48 px proxy", "colourspace acescg", "exposure +0.50"):
+    for words in ("frames 2-4", "48 px proxy", "colourspace acescg"):
         assert words in row.differs.text()
     assert add_problem(shot) == row.differs.text()
     row.use_btn.click()
     assert row.differs.isHidden() and row.use_btn.isHidden()
     assert shot.work_range == (2, N) and shot.proxy_long_edge == 48
-    assert shot.effective_colorspace() == "acescg" and shot.exposure_ev == 0.5
+    assert shot.effective_colorspace() == "acescg" and shot.exposure_ev == 2.0
     assert add_problem(shot) == ""
+
+
+def test_a_run_of_0_13_0_can_be_picked(window: main_window.MainWindow, shot: ShotState) -> None:
+    _earlier(shot)
+    make_older(_root(shot) / "v001")
+    _show(window, shot)
+    _pick(window, "v001")
+    assert shot.add_to == "v001" and add_problem(shot) == ""
 
 
 def test_run_stops_with_the_reason(

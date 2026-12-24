@@ -23,6 +23,10 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 
+class EarlierRunError(ValueError):
+    """A pass cannot be added to that run; the message says why."""
+
+
 class PlateFiles(BaseModel):
     """The plate's files for the run's frames, by name, size and date."""
 
@@ -43,7 +47,7 @@ class RunInput(BaseModel):
     #: The colourspace the plate was read in ("" = pixels used as they are).
     colorspace_used: str = ""
     exposure_ev: float | None = None
-    pixel_aspect: float = 1.0
+    pixel_aspect: float | None = None
     desqueezed: bool = False
     plate_files: PlateFiles | None = None
 
@@ -138,6 +142,7 @@ def record_input(shot: Any, reader: Any, desqueezed: bool) -> RunInput:
 
 
 __all__ = [
+    "EarlierRunError",
     "PassFiles",
     "PlateFiles",
     "RunFiles",

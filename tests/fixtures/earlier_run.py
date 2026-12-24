@@ -21,6 +21,7 @@ from live_action_aov.io.camera_schema import (
     Extrinsic,
     Intrinsics,
     Quality,
+    ShotRef,
 )
 from live_action_aov.io.channels import CRYPTOMATTE_TYPENAME
 from live_action_aov.io.cryptomatte import encode, header_metadata
@@ -123,6 +124,7 @@ class FakeCamera(CryptomattePass):
         out = sub_dir(shot, "camera")
         js, nk = out / file_name(shot, "camera", "json"), out / file_name(shot, "camera", "nk")
         obj = out / file_name(shot, "points", "obj")
+        self._solve.shot = ShotRef(name=shot.name, pixel_aspect=float(shot.pixel_aspect))
         js.write_text(self._solve.model_dump_json(indent=2), encoding="utf-8")
         nk.write_text("Camera2 {\n inputs 0\n name Camera_t\n}\n", encoding="utf-8")
         obj.write_text("v 0 0 0\n", encoding="utf-8")
@@ -166,7 +168,26 @@ class FakeSplat(GsplatSplatPass):
         return {}
 
 
+class FakeWindowed(FakeMatte):
+    """A pass that may run in windows, so a long clip does."""
+
+    name = "t_windowed"
+    provides_artifacts: list[str] = []
+    window_safe = True
+
+    def run_shot(self, reader: Any, frame_range: tuple[int, int]) -> dict[int, dict[str, Any]]:
+        h, w = reader.read_frame(frame_range[0])[0].shape[:2]
+        return {
+            f: {"Z": np.full((h, w), float(f), np.float32)}
+            for f in range(frame_range[0], frame_range[1] + 1)
+        }
+
+    def emit_artifacts(self) -> dict[str, dict[int, Any]]:
+        return {}
+
+
 PASSES: dict[str, type] = {
+    "t_windowed": FakeWindowed,
     "t_matte": FakeMatte,
     "t_camera": FakeCamera,
     "splat_gsplat": FakeSplat,
@@ -200,6 +221,18 @@ def first_run(
     configs = [PassConfig(name=p, params=dict((params or {}).get(p, {}))) for p in passes]
     live_action_aov.run(Job(shot=shot, passes=configs))
     return shot
+
+
+def make_older(version: Path) -> None:
+    """Turn a run into one of 0.13.0: the same files, a report without the
+    blocks that came later."""
+    import json
+
+    path = next((version / "logs").glob("*.run_report.json"))
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for key in ("input", "files", "adds_to"):
+        data.pop(key)
+    path.write_text(json.dumps(data), encoding="utf-8")
 
 
 def add_run(plate: Path, version: Path, to: Path, **over: Any) -> Shot:

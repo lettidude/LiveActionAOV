@@ -10,7 +10,7 @@ uses [semantic versioning](https://semver.org/).
 - **Add the 3D background to a run you already have.** In the Passes tab pick *Start from: v003*: the
   camera and the mattes of that version are used again, the new version only holds the background, and
   its comp script reads both. Keep the version folders next to each other. On the command line:
-  `--add-to v003` (or `latest`). Works on runs made from this version on.
+  `--add-to v003` (or `latest`). Runs made in the app with 0.13.0 work too.
 - The run report also says how the plate was read (colourspace, exposure, pixel aspect, the plate's
   files) and which files the run wrote.
 

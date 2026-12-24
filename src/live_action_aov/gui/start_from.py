@@ -67,11 +67,10 @@ def use_settings(shot: ShotState, run: EarlierRun) -> None:
     shot.work_range = None if frames == tuple(shot.frame_range) else frames
     shot.crop = was.crop
     shot.proxy_long_edge = was.proxy_long_edge or None
-    shot.pixel_aspect = inp.pixel_aspect
+    if inp.pixel_aspect is not None:
+        shot.pixel_aspect = inp.pixel_aspect
     if inp.colorspace_used and shot.effective_colorspace() != inp.colorspace_used:
         choose_colorspace(shot, inp.colorspace_used)
-    if inp.exposure_ev is not None:
-        shot.exposure_ev = inp.exposure_ev
 
 
 class StartFrom(QWidget):

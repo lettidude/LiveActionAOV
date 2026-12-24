@@ -14,8 +14,9 @@ A run made on top of another says so in its report (`adds_to`), so versions
 chain: v005 on v004 on v003. For every channel the newest version wins.
 
 Everything here refuses with an `EarlierRunError`, one or two sentences an
-artist can act on, before any model loads. Facts the earlier run did not
-write down are never guessed.
+artist can act on, before any model loads. An older run whose report lacks
+the `input` and `files` blocks gets them from its other files
+(`core.older_run`); a fact that is nowhere is named, never guessed.
 """
 
 from __future__ import annotations
@@ -26,8 +27,10 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import older_run
 from live_action_aov.core.output_layout import LOGS_DIR, version_dirs
 from live_action_aov.core.run_record import (
+    EarlierRunError,
     PassFiles,
     frame_file,
     plate_files,
@@ -39,12 +42,6 @@ from live_action_aov.core.run_report import REPORT_SUFFIX, RunReport, load_repor
 ADDABLE: dict[str, str] = {"splat_gsplat": "3D background"}
 
 _NEW_RUN = "Start a new run instead."
-#: Exposures closer than this (stops) are the same.
-_EV_TOLERANCE = 0.005
-
-
-class EarlierRunError(ValueError):
-    """This pass cannot be added to that run; the message says why."""
 
 
 @dataclass
@@ -106,11 +103,10 @@ def open_run(folder: Path, _seen: tuple[Path, ...] = ()) -> EarlierRun:
         raise EarlierRunError(f"The run report of {name} cannot be read. {_NEW_RUN}") from None
     if rep.status != "done":
         raise EarlierRunError(f"{name} did not finish. {_NEW_RUN}")
-    if rep.input is None or rep.input.plate_files is None or rep.files is None:
-        raise EarlierRunError(
-            f"{name} was made before passes could be added to a run: its report does not say "
-            f"how the plate was read. {_NEW_RUN}"
-        )
+    if rep.input is None:
+        rep.input = older_run.read_input(folder, rep)
+    if rep.files is None:
+        rep.files = older_run.find_files(folder, rep)
     base = open_run(folder.parent / rep.adds_to, (*_seen, folder)) if rep.adds_to else None
     return EarlierRun(folder, rep, base)
 
@@ -127,7 +123,8 @@ class RunChoice:
 
 def run_choices(shot_root: Path | None) -> list[RunChoice]:
     """The shot's finished runs, newest first. Runs that did not finish or
-    have no report are left out; older ones are listed with the reason."""
+    have no report are left out; one that cannot be added to is listed with
+    the reason."""
     out: list[RunChoice] = []
     for d in version_dirs(Path(shot_root)) if shot_root is not None else []:
         path = report_file(d)
@@ -189,8 +186,9 @@ def _transform(on: bool) -> str:
 
 def differences(run: EarlierRun, shot: Any) -> list[tuple[str, str]]:
     """[(what the run was made with, what the shot is set to)] for every
-    setting that differs. `auto` colourspace and exposure are not compared:
-    `take_settings` fills them in."""
+    setting that differs and that the 3D background depends on: exposure does
+    not reach it. An `auto` colourspace is not compared: `take_settings`
+    fills it in."""
     s, inp = run.report.shot, run.report.input
     assert inp is not None
     out: list[tuple[str, str]] = []
@@ -206,14 +204,7 @@ def differences(run: EarlierRun, shot: Any) -> list[tuple[str, str]]:
         cs = str(shot.colorspace or "auto")
         if cs != "auto" and cs != inp.colorspace_used:
             out.append((f"colourspace {inp.colorspace_used}", f"colourspace {cs}"))
-        ev = shot.transform.manual_exposure_ev
-        if (
-            ev is not None
-            and inp.exposure_ev is not None
-            and abs(float(ev) - inp.exposure_ev) > _EV_TOLERANCE
-        ):
-            out.append((f"exposure {inp.exposure_ev:+.2f}", f"exposure {float(ev):+.2f}"))
-    if abs(inp.pixel_aspect - float(shot.pixel_aspect)) > 1e-4:
+    if inp.pixel_aspect is not None and abs(inp.pixel_aspect - float(shot.pixel_aspect)) > 1e-4:
         out.append(
             (f"pixel aspect {inp.pixel_aspect:g}", f"pixel aspect {float(shot.pixel_aspect):g}")
         )
@@ -235,7 +226,7 @@ def difference_message(run: EarlierRun, shot: Any) -> str:
 def check_plate(run: EarlierRun, shot: Any) -> None:
     """The plate on disk is the one the earlier run read."""
     s, inp = run.report.shot, run.report.input
-    assert inp is not None and inp.plate_files is not None
+    assert inp is not None
     if s.pattern != shot.sequence_pattern or tuple(s.resolution) != tuple(shot.resolution):
         raise EarlierRunError(
             f"{run.label} was made from another plate ({s.pattern}, "
@@ -244,7 +235,9 @@ def check_plate(run: EarlierRun, shot: Any) -> None:
     now = plate_files(Path(shot.folder), shot.sequence_pattern, s.frame_range)
     if now is None:
         raise EarlierRunError(f"Some plate frames that {run.label} used are missing.")
-    if not same_plate_files(now, inp.plate_files):
+    if inp.plate_files is None:
+        older_run.check_plate_dates(run.folder, run.report, shot)
+    elif not same_plate_files(now, inp.plate_files):
         raise EarlierRunError(f"The plate files have changed since {run.label}. {_NEW_RUN}")
 
 

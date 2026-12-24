@@ -149,8 +149,9 @@ liveaov run-shot path/to/plate --passes splat_gsplat --add-to v003     # or: lat
 ```
 
 The frames, proxy and colour are those of the earlier run. If the shot is set to something else, or the
-plate files have changed, the app says what differs before it starts. Runs made with an older version of
-LiveActionAOV do not hold what is needed: start a new run for those.
+plate files have changed, the app says what differs before it starts. Runs made in the app with 0.13.0 work
+too. When an older run does not say something the background needs (for example a command-line run with the
+colourspace on auto), the app names it and asks for a new run.
 
 ### File naming
 

@@ -36,6 +36,7 @@ from tests.fixtures.earlier_run import (
     W,
     add_run,
     first_run,
+    make_older,
     make_shot,
 )
 
@@ -74,6 +75,12 @@ def _splat(version: Path, frame: int) -> list[np.ndarray]:
         except EarlierRunError:
             continue
     raise AssertionError(f"no splat in {version} at {frame}")
+
+
+def _linear(plate: Path, root: Path) -> list[np.ndarray]:
+    """The same background at the exposure of v001."""
+    add_run(plate, root / "v003", root / "v001")
+    return _splat(root / "v003", 1)
 
 
 def _hashes(folder: Path) -> dict[str, str]:
@@ -220,11 +227,11 @@ def test_the_whole_shot_folder_can_move(plate: Path, root: Path, tmp_path: Path)
 def test_run_choices(plate: Path, root: Path) -> None:
     first_run(plate, root / "v001")
     first_run(plate, root / "v002")
-    _edit_report(root / "v002", lambda d: d.pop("input"))
+    _edit_report(root / "v002", lambda d: d.update(adds_to="v000"))
     (root / "v003").mkdir()  # nothing in it
     choices = run_choices(root)
     assert [(c.label, bool(c.problem)) for c in choices] == [("v002", True), ("v001", False)]
-    assert "Start a new run" in choices[0].problem
+    assert "start a new run" in choices[0].problem
 
 
 # --- refusals ----------------------------------------------------------
@@ -264,14 +271,16 @@ def test_other_settings_are_refused(
     _refused(plate, root, match, **over)
 
 
-def test_other_exposure_is_refused(plate: Path, root: Path) -> None:
+def test_another_exposure_is_fine(plate: Path, root: Path) -> None:
     from live_action_aov.core.pass_base import DisplayTransformParams
 
     def t(ev: float) -> DisplayTransformParams:
         return DisplayTransformParams(input_colorspace="acescg", manual_exposure_ev=ev)
 
     first_run(plate, root / "v001", transform=t(1.0))
-    _refused(plate, root, r"exposure \+1.00.*exposure \+2.00", transform=t(2.0))
+    assert add_run(plate, root / "v002", root / "v001", transform=t(2.0)).status == "done"
+    for a, b in zip(_splat(root / "v002", 1), _linear(plate, root), strict=True):
+        np.testing.assert_array_equal(a, b)  # exposure does not reach the background
 
 
 def test_a_changed_or_missing_plate_is_refused(plate: Path, root: Path) -> None:
@@ -317,9 +326,6 @@ def test_reports_that_do_not_help_are_refused(plate: Path, root: Path) -> None:
         _edit_report(root / "v001", change)
         _refused(plate, root, match)
 
-    again(lambda d: d.pop("input"), "made before passes could be added")
-    again(lambda d: d.pop("files"), "made before passes could be added")
-    again(lambda d: d["input"].update(plate_files=None), "made before passes could be added")
     again(lambda d: d.update(status="failed"), "did not finish")
     again(lambda d: d.update(adds_to="v001"), "report is damaged")
     again(lambda d: d.update(adds_to="v000"), "v001 adds to v000, and v000 is not next to it")
@@ -354,6 +360,99 @@ def test_a_pass_that_is_not_installed_leaves_no_version(
     why = classmethod(lambda cls, params=None: "no gsplat")
     monkeypatch.setattr(FakeSplat, "missing_setup", why)
     _refused(plate, root, "no gsplat")
+
+
+# --- runs of 0.13.0: the facts come from their other files ---------------
+
+LAYOUTS = [
+    {},
+    {"delivery_layout": "per_pass"},
+    {"delivery_compression": "dwab:45", "delivery_dtype": "float16"},
+    {"proxy_long_edge": 48},
+    {"naming": "{shot}_{pass}_{version}.{frame}.{ext}"},
+    {"tracker_proxy": True},
+    {"pixel_aspect": 2.0},
+]
+
+
+@pytest.mark.parametrize("over", LAYOUTS, ids=[next(iter(o), "default") for o in LAYOUTS])
+@pytest.mark.parametrize("crypto", [True, False], ids=["crypto", "masks"])
+def test_older_run_gives_the_same(
+    plate: Path, root: Path, over: dict[str, Any], crypto: bool
+) -> None:
+    first_run(plate, root / "v001", params={"t_matte": {"crypto": crypto}}, **over)
+    add_run(plate, root / "v002", root / "v001", **over)
+    new = open_run(root / "v001").report
+    make_older(root / "v001")
+    old = open_run(root / "v001").report
+    assert old.input is not None and new.input is not None and old.files and new.files
+    assert old.input.colorspace_used == new.input.colorspace_used
+    assert old.input.display_transform is new.input.display_transform is True
+    assert old.input.pixel_aspect == new.input.pixel_aspect
+    key = [(p.label, p.pattern, sorted(p.channels)) for p in new.files.passes]
+    assert [(p.label, p.pattern, sorted(p.channels)) for p in old.files.passes] == sorted(key)
+    for name in ("cryptomatte", "camera", "camera_nuke", "points", "points_colours"):
+        assert getattr(old.files, name) == getattr(new.files, name), name
+    add_run(plate, root / "v003", root / "v001", **over)
+    for f in range(1, N + 1):
+        for a, b in zip(_splat(root / "v002", f), _splat(root / "v003", f), strict=True):
+            np.testing.assert_array_equal(a, b)
+
+
+def test_older_long_run_made_in_windows(plate: Path, root: Path) -> None:
+    """Its log reads differently from a run made in one go."""
+    passes = ("t_matte", "t_camera", "t_windowed")
+    first_run(plate, root / "v001", passes, window_frames=2, window_overlap=1)
+    log = next((root / "v001" / "logs").glob("*.log")).read_text(encoding="utf-8")
+    assert "windows of" in log and "Pass 1/" not in log
+    make_older(root / "v001")
+    assert add_run(plate, root / "v002", root / "v001").status == "done"
+
+
+def test_older_run_in_a_moved_folder(plate: Path, root: Path, tmp_path: Path) -> None:
+    first_run(plate, root / "v001")
+    make_older(root / "v001")
+    moved = tmp_path / "elsewhere" / "sh"
+    root_parent = root.rename(tmp_path / "gone")
+    shutil.copytree(root_parent, moved)
+    assert add_run(plate, moved / "v002", moved / "v001").status == "done"
+
+
+def test_older_runs_that_lack_a_fact(plate: Path, root: Path, tmp_path: Path) -> None:
+    """Each refusal names what is missing."""
+    first_run(plate, root / "v001")
+    make_older(root / "v001")
+    _edit_report(root / "v001", lambda d: d["shot"].update(colorspace="auto"))
+    _refused(plate, root, "colourspace on auto")
+    _edit_report(root / "v001", lambda d: d["shot"].update(colorspace="acescg"))
+
+    other = tmp_path / "plate_copy"
+    shutil.copytree(plate, other)
+    _refused(other, root, "made from the plate in .*plate, and this shot reads")
+
+    log = next((root / "v001" / "logs").glob("*.log"))
+    log.rename(log.with_suffix(".bak"))
+    _refused(plate, root, "log of v001 is missing.*display transform")
+    log.with_suffix(".bak").rename(log)
+
+    _touch_plate(plate)
+    _refused(plate, root, "files newer than v001")
+
+
+def test_older_run_with_masks_gone(plate: Path, root: Path) -> None:
+    """The last file missing must not read as "no objects"."""
+    first_run(plate, root / "v001")
+    make_older(root / "v001")
+    (root / "v001" / "passes" / "sh_v001.utility.0004.exr").rename(root / "kept.exr")
+    _refused(plate, root, "not complete")
+
+
+def test_older_run_without_the_transform(plate: Path, root: Path) -> None:
+    first_run(plate, root / "v001", apply_display_transform=False)
+    make_older(root / "v001")
+    _refused(plate, root, "without the display transform; this shot is now set to with")
+    shot = add_run(plate, root / "v002", root / "v001", apply_display_transform=False)
+    assert shot.status == "done"
 
 
 # --- every run's report -------------------------------------------------
