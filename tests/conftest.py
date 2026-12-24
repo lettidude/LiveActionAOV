@@ -71,3 +71,16 @@ def _no_ollama(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) 
     from live_action_aov.core.suggest_names import OllamaNamer
 
     monkeypatch.setattr(OllamaNamer, "problem", lambda self: "No Ollama in unit tests.")
+
+
+@pytest.fixture(autouse=True)
+def _own_central_logs(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The app keeps its newest run logs in one folder per user; test runs
+    must not push the artist's own out of it."""
+    from live_action_aov.core import logging_setup
+
+    logs = tmp_path_factory.getbasetemp() / "central_logs"
+    logs.mkdir(exist_ok=True)
+    monkeypatch.setattr(logging_setup, "get_log_dir", lambda: logs)

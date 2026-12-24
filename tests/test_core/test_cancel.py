@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -150,3 +151,16 @@ def test_step_info() -> None:
         info = t.step_info()
         assert info is not None and info.stage == "try 2 of 4" and info.slow
     assert t.step_info() is None
+
+
+def test_a_stopped_run_is_not_a_failure_in_the_log(caplog: pytest.LogCaptureFixture) -> None:
+    from live_action_aov.core.logging_setup import RunLoggingSession
+
+    log = RunLoggingSession("sh010", Path("unused"))
+    with caplog.at_level("INFO", logger="live_action_aov"):
+        for e in (CancelledError("skipped by you"), RuntimeError("broke")):
+            log.__exit__(type(e), e, None)
+    stopped, failed = caplog.records
+    assert stopped.levelname == "INFO"
+    assert stopped.getMessage() == "===== Submit stopped: sh010 (skipped by you) ====="
+    assert failed.levelname == "ERROR" and "Submit FAILED: sh010" in failed.getMessage()
