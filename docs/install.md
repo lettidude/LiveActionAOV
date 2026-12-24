@@ -41,6 +41,8 @@ uv run liveaov-gui          # three-panel prep GUI
 - **GPU**: NVIDIA with CUDA 12-capable driver. RTX 20-series and newer
   all work; RTX 30 / 40 / 50-series are covered by the `cu128` wheel.
   RTX 50-series (Blackwell) users: driver must be >= 560.x.
+  NormalCrafter wants a big card (32 GB class); it has not been tested on
+  smaller ones.
 - **macOS (Apple Silicon)**: experimental, not yet tested on a real
   Mac. See [Apple Silicon](#apple-silicon-m1-to-m4-experimental). CPU
   is not a supported configuration — fp16 kernels don't exist there.

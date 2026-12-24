@@ -311,6 +311,7 @@ MODELS: list[dict[str, Any]] = [
         "passes": ["normalcrafter"],
         "licence": "LicenseRef-Stability-AI-Community",
         "default_set": False,
+        "note": "Wants a big card (32 GB class); not tested on smaller ones.",
         "source": {"kind": "hf", "repo": "Yanrui95/NormalCrafter"},
         "files": None,
     },

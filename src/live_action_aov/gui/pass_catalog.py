@@ -147,6 +147,7 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
             "MIT+Apache-2.0+SVD-Community",
             True,
             ("normalcrafter",),
+            note="Wants a big card (32 GB class); not tested on smaller ones.",
             terms=STABILITY,
         ),
     ],

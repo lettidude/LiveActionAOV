@@ -36,7 +36,7 @@ Everything lands in one multi-layer EXR per frame (or one sequence per pass, you
 ## Requirements
 
 - **Windows 11** (main platform) or Linux. macOS on Apple Silicon is experimental and not yet tested on a real Mac, see [compatibility](#compatibility).
-- **NVIDIA GPU**, RTX 20-series or newer. **16 GB** of VRAM runs everything at proxy resolution; **24 GB** runs 4K; **8 GB** is not enough for the matte and flow models. Driver 570 or newer for the 50-series.
+- **NVIDIA GPU**, RTX 20-series or newer. **16 GB** of VRAM runs the default passes at proxy resolution; **24 GB** runs 4K; NormalCrafter (optional) wants a **32 GB** class card and has not been tested on smaller ones; **8 GB** is not enough for the matte and flow models. Driver 570 or newer for the 50-series.
 - **RAM**: 32 GB for short shots at 2K, 64 GB or more for 4K. A clip that does not fit is run in overlapping windows of frames by itself, so a long shot is slower, not a crash.
 - **Disk**: about 15 GB for the install, about 10 GB of model weights for the default set, up to 40 GB with every optional model.
 - **Nuke** 11 or newer to open the result (tested on Nuke 16).
