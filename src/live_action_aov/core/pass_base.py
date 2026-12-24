@@ -199,6 +199,12 @@ class UtilityPass(ABC):
     # to window (a generative matte levelled per call): its channels are
     # cross-faded over the first frames after each cut.
     window_crossfade: bool = False
+    # Set by the executor before `run_shot`. `run_notes`: one dict per pass
+    # and run, the same in every window, for what a later window should know
+    # of the earlier ones. `core_range`: the frames this window writes
+    # (without its frames of context); None = all it is given.
+    run_notes: dict[str, Any] | None = None
+    core_range: tuple[int, int] | None = None
 
     # --- Temporal behavior ---
     temporal_mode: TemporalMode = TemporalMode.PER_FRAME

@@ -347,6 +347,7 @@ class LocalExecutor(Executor):
         if borrowed is not None:
             artifacts.update(borrowed.artifacts)
         failed_passes: dict[str, str] = {}
+        run_notes: dict[str, dict[str, Any]] = {}
         total_passes = max(1, len(ordered))
         sidecar_template = layout_sidecar_template(shot)
         per_pass = getattr(shot, "delivery_layout", "multilayer") == "per_pass"
@@ -363,6 +364,7 @@ class LocalExecutor(Executor):
             arts: dict[str, dict[int, Any]],
             flows: FlowCache,
             extra_params: dict[str, Any],
+            core_range: tuple[int, int] | None = None,
         ) -> set[str]:
             """Run one pass on `frame_range`; returns the channels it wrote
             (empty when it failed on this footage or was skipped)."""
@@ -400,6 +402,8 @@ class LocalExecutor(Executor):
             pass_params.update(shot.pass_overrides.get(node.name, {}))
             pass_params.update(extra_params)
             instance = cls(pass_params)
+            instance.run_notes = run_notes.setdefault(node.name, {})
+            instance.core_range = core_range
             rr.pass_started(node.name)
             try:
                 wrote = self._run_pass(
@@ -998,6 +1002,7 @@ class LocalExecutor(Executor):
                                 arts_w,
                                 flows_w,
                                 pinned.get(node.name, {}),
+                                (core_a, core_b),
                             )
                             if getattr(resolved_by_name[node.name][1], "window_crossfade", False):
                                 fade_names |= names
