@@ -41,6 +41,7 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import cancel
 from live_action_aov.core.device import pick_device
 from live_action_aov.core.pass_base import (
     ChannelSpec,
@@ -331,6 +332,7 @@ class RAFTPass(UtilityPass):
         plate_h: int | None = None
         plate_w: int | None = None
         for f in range(first, last):
+            cancel.stop_point()
             frame_a, _ = reader.read_frame(f)
             frame_b, _ = reader.read_frame(f + 1)
             pair = np.stack([frame_a, frame_b], axis=0)

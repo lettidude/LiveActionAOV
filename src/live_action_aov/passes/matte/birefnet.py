@@ -38,6 +38,7 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import cancel
 from live_action_aov.core.device import pick_device
 from live_action_aov.core.pass_base import (
     DeviceSupport,
@@ -210,6 +211,7 @@ class BiRefNetRefinerPass(RVMRefinerPass):
         out = np.zeros((T, H, W), dtype=np.float32)
         fallbacks = 0
         for t in range(T):
+            cancel.stop_point()
             binm = (hard_stack[t] > 0.5).astype(np.uint8)
             if int(binm.sum()) == 0:
                 continue

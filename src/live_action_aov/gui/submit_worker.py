@@ -9,9 +9,13 @@ without freezing.
 Cancellation: each `submit()` call constructs a fresh `CancelToken`
 and stashes it on the worker. The main window's Cancel button calls
 `worker.cancel()`, which flips the token; the executor then raises
-`CancelledError` at its next safe checkpoint (between passes / before
-each sidecar write). The result comes back with `cancelled=True` so
+`CancelledError` at its next safe checkpoint (inside the running pass,
+between passes, before each sidecar write). The result comes back with `cancelled=True` so
 the UI can render "Cancelled" rather than a generic failure dialog.
+
+Skip: `skip_step()` drops the running step only, `skip_shot()` ends this
+run as "skipped" (or, with `later`, as "put off": the main window runs the
+shot again at the end of the batch).
 
 M2 progress is indeterminate (a busy spinner while `submit` runs).
 Per-frame progress wants the executor to gain a `progress_callback`
@@ -20,16 +24,17 @@ hook; that lands with M3's polish pass alongside the histogram.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 
-from live_action_aov.core.cancel import CancelledError, CancelToken
+from live_action_aov.core.cancel import CancelledError, CancelToken, StepInfo
 from live_action_aov.core.job import Job, PassConfig, Shot
 from live_action_aov.core.output_layout import next_version_dir, run_dir
 from live_action_aov.core.pass_base import DisplayTransformParams
+from live_action_aov.core.run_report import SKIPPED_BY_YOU, skipped_by_user
 from live_action_aov.executors.local import LocalExecutor
 from live_action_aov.gui.pass_catalog import STEADY_NORMALS, expand_models, pass_label
 from live_action_aov.gui.shot_state import ClickInstance, ShotState
@@ -46,6 +51,8 @@ class PassIssue:
     reason: str = ""
     #: A designed route (camera SfM -> rotation-only ...): said, not alarming.
     expected: bool = False
+    #: The artist skipped it, or a pass it needs: said, never an alarm.
+    by_user: bool = False
 
     @property
     def label(self) -> str:
@@ -66,6 +73,9 @@ class SubmitResult:
     # branch on cancellation vs a real failure — partial sidecars on
     # disk after a cancel are expected, not an error condition.
     cancelled: bool = False
+    #: It ended because the artist skipped this shot; `later`: "Do it later".
+    skipped: bool = False
+    later: bool = False
     # From the run's `logs/<shot>_v###.run_report.json` ("" when none).
     report_summary: str = ""
     needs_human: tuple[str, ...] = ()
@@ -94,9 +104,20 @@ def read_pass_issues(shot: Shot) -> tuple[PassIssue, ...]:
                         p.name, "fell_back", f"used {f.used}, not {f.wanted}", f.reason, f.expected
                     )
                 )
+        elif skipped_by_user(p):
+            # "skipped by you", or "skipped" with what it needed as the reason.
+            own = p.reason.startswith(SKIPPED_BY_YOU)
+            what, why = (p.reason, "") if own else (p.status, _needs_label(p.reason))
+            out.append(PassIssue(p.name, p.status, what, why, by_user=True))
         elif p.status in ("failed", "skipped"):
             out.append(PassIssue(p.name, p.status, p.status, p.reason))
     return tuple(out)
+
+
+def _needs_label(reason: str) -> str:
+    """ "needs camera_pycolmap, skipped by you" in the words of the app."""
+    names, sep, rest = reason.removeprefix("needs ").rpartition(", ")
+    return f"needs {', '.join(pass_label(n) for n in names.split(', '))}{sep}{rest}"
 
 
 def read_run_report(shot: Shot) -> tuple[str, tuple[str, ...]]:
@@ -137,6 +158,7 @@ class SubmitWorker(QObject):
         # at submit() entry, cleared by the task on finish so a stale
         # cancel() call after a clean finish is a harmless no-op.
         self._cancel: CancelToken | None = None
+        self._later = False
 
     def submit(self, shot_state: ShotState, skip: frozenset[str] = frozenset()) -> None:
         """`skip`: plugins to leave out (not installed on this machine)."""
@@ -149,6 +171,7 @@ class SubmitWorker(QObject):
         )
         cancel = CancelToken()
         self._cancel = cancel
+        self._later = False
         task = _SubmitTask(
             job=job,
             shot_state_id=id(shot_state),
@@ -164,14 +187,32 @@ class SubmitWorker(QObject):
 
         Safe to call multiple times — `CancelToken.cancel()` is
         idempotent. Safe to call when nothing is running — no-op.
-        Cancellation takes effect at the executor's next safe
-        checkpoint (between passes, before each sidecar write); a
-        torch inference call that's mid-flight has to complete first.
+        The running pass stops at its next safe point, its child
+        processes and our own ComfyUI job end at once; a torch
+        inference call that's mid-flight has to complete first.
         """
         if self._cancel is not None:
             self._cancel.cancel("Cancelled by user")
 
+    def step_info(self) -> StepInfo | None:
+        """The step that is running now, None between steps and when idle."""
+        return self._cancel.step_info() if self._cancel is not None else None
+
+    def skip_step(self, name: str) -> bool:
+        """Drop the running step `name`. False: it was over already."""
+        return self._cancel is not None and self._cancel.skip_step(name)
+
+    def skip_shot(self, later: bool = False) -> None:
+        """End this run and leave the rest of the batch alone."""
+        if self._cancel is not None and not self._cancel.is_cancelled():
+            self._later = later
+            self._cancel.skip_shot(
+                "put off until the end of the batch" if later else SKIPPED_BY_YOU
+            )
+
     def _emit_result(self, result: SubmitResult) -> None:
+        if result.skipped and self._later:
+            result = replace(result, later=True)
         self.finished.emit(result)
 
     def _emit_progress(self, fraction: float, label: str) -> None:
@@ -240,6 +281,7 @@ class _SubmitTask(QRunnable):
                     sidecar_dir=None,
                     error=str(e) or "Cancelled",
                     cancelled=True,
+                    skipped=self.job.shot.status == "skipped",
                     report_summary=summary,
                     needs_human=human,
                     issues=read_pass_issues(self.job.shot),

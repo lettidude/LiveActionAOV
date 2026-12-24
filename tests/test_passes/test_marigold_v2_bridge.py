@@ -143,7 +143,7 @@ def test_failed_subprocess_surfaces_tail(tmp_path: Path, monkeypatch: pytest.Mon
         stdout = ""
         stderr = "boom\nCUDA out of memory"
 
-    monkeypatch.setattr(mod.subprocess, "run", lambda *a, **k: _Proc())
+    monkeypatch.setattr(mod.child.subprocess, "run", lambda *a, **k: _Proc())
     with pytest.raises(RuntimeError, match="CUDA out of memory"):
         p._run_infer(tmp_path / "in", tmp_path / "out")
 

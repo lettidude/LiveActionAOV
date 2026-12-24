@@ -51,6 +51,8 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import cancel
+
 _log = logging.getLogger(__name__)
 
 
@@ -174,6 +176,7 @@ def track_klt(
         prev = uv.copy()
         t = anchor + step
         while 0 <= t < T and alive.any():
+            cancel.stop_point()
             idx = np.nonzero(alive)[0]
             p0 = prev[idx].reshape(-1, 1, 2)
             g1 = guide(t - step, t, prev[idx]) if guide is not None else None
@@ -255,6 +258,7 @@ def solve_poses(
     n = len(sol.points)
     held = np.zeros(n, bool) if held is None else held
     for t in range(tracks.shape[0]):
+        cancel.stop_point()
         vis = np.isfinite(tracks[t, :, 0])
         if t == sol.anchor:
             sol.poses[t] = (np.eye(3), np.zeros(3))

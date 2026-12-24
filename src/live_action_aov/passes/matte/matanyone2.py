@@ -36,6 +36,7 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import cancel
 from live_action_aov.core.device import pick_device
 from live_action_aov.core.pass_base import (
     ChannelSpec,
@@ -235,6 +236,7 @@ class MatAnyone2RefinerPass(UtilityPass):
         frame_to_local = {f: i for i, f in enumerate(range(first, last + 1))}
 
         for hero in self._heroes:
+            cancel.stop_point()
             slot = str(hero.get("slot", ""))
             channel = _SLOT_TO_CHANNEL.get(slot)
             if channel is None:

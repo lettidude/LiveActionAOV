@@ -81,6 +81,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from live_action_aov.core import cancel
 from live_action_aov.core.pass_base import (
     DeviceSupport,
     License,
@@ -1028,18 +1029,11 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
             raise RuntimeError(
                 f"LTX alpha: ComfyUI refused the graph: {e.read().decode()[:1500]}"
             ) from e
-        deadline = time.time() + float(self.params["timeout_s"])
-        while True:
-            hist = json.load(urllib.request.urlopen(self._url(f"/history/{pid}"), timeout=60))
-            if pid in hist:
-                st = hist[pid].get("status", {})
-                if st.get("status_str") == "error":
-                    raise RuntimeError(f"LTX alpha: ComfyUI error: {json.dumps(st)[:1500]}")
-                if st.get("completed"):
-                    break
-            if time.time() > deadline:
-                raise RuntimeError(f"LTX alpha: ComfyUI took over {self.params['timeout_s']} s")
-            time.sleep(1.0)
+        try:
+            hist = self._wait_for(pid)
+        except cancel.StepStopped:
+            self._stop_prompt(pid)
+            raise
         out = []
         for im in hist[pid]["outputs"]["21"]["images"]:
             q = urllib.parse.urlencode(
@@ -1049,6 +1043,44 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
             img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
             out.append(img.astype(np.float32).mean(axis=2) / 255.0)
         return np.stack(out)[:nf]
+
+    def _wait_for(self, pid: str) -> dict[str, Any]:
+        """ComfyUI's history once our prompt is done."""
+        deadline = time.time() + float(self.params["timeout_s"])
+        while True:
+            hist = json.load(urllib.request.urlopen(self._url(f"/history/{pid}"), timeout=60))
+            if pid in hist:
+                st = hist[pid].get("status", {})
+                if st.get("status_str") == "error":
+                    raise RuntimeError(f"LTX alpha: ComfyUI error: {json.dumps(st)[:1500]}")
+                if st.get("completed"):
+                    return dict(hist)
+            if time.time() > deadline:
+                raise RuntimeError(f"LTX alpha: ComfyUI took over {self.params['timeout_s']} s")
+            cancel.pause(1.0)
+
+    def _stop_prompt(self, pid: str) -> None:
+        """End OUR prompt only: out of the waiting list, or interrupted when
+        it is the one running. Anything else in that ComfyUI goes on."""
+        try:
+            self._post("/queue", {"delete": [pid]})
+            with urllib.request.urlopen(self._url("/queue"), timeout=5) as r:
+                running = json.load(r).get("queue_running", [])
+            if any(len(job) > 1 and job[1] == pid for job in running):
+                # A recent ComfyUI checks the id itself; an older one ignores it.
+                self._post("/interrupt", {"prompt_id": pid})
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            _log.warning(
+                "LTX alpha: could not stop our job in ComfyUI (%s); it runs to its end.", e
+            )
+
+    def _post(self, path: str, body: dict[str, Any]) -> None:
+        req = urllib.request.Request(
+            self._url(path),
+            data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        urllib.request.urlopen(req, timeout=5).close()
 
     def _free(self) -> None:
         """Unload LTX from ComfyUI's VRAM (the server keeps running)."""

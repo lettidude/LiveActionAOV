@@ -24,6 +24,8 @@ from typing import Any, Literal
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
+from live_action_aov.core import cancel
+
 LicenceLevel = Literal["free", "conditions", "research"]
 
 
@@ -302,6 +304,7 @@ class UtilityPass(ABC):
         """
         out: dict[int, dict[str, np.ndarray]] = {}
         for f in range(frame_range[0], frame_range[1] + 1):
+            cancel.stop_point()
             frame, _ = reader.read_frame(f)
             model_in = self.preprocess(frame[None, ...])
             model_out = self.infer(model_in)

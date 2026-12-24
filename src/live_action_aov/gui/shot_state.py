@@ -264,7 +264,7 @@ class ShotState:
     queued: bool = True
 
     # Submit status lifecycle: "new" → "queued" → "running" → "done" /
-    # "failed". The shot list renders this as an icon + colour; the
+    # "failed" / "cancelled" / "skipped". The shot list renders this as an icon + colour; the
     # Submit button disables while running.
     status: str = "new"
     last_error: str = ""
@@ -274,9 +274,13 @@ class ShotState:
     last_report_summary: str = ""
     last_needs_human: list[str] = field(default_factory=list)
     # Passes of the last run that did not run as asked: "" | "fallback" |
-    # "failed" for the mark on the row, one line each for the tooltip.
+    # "failed" | "skipped" (by the artist) for the mark on the row, one line
+    # each for the tooltip.
     last_run_mark: str = ""
     last_pass_issues: list[str] = field(default_factory=list)
+    last_skipped: list[str] = field(default_factory=list)
+    # "Do it later": waiting at the end of the batch, to start again.
+    put_off: bool = False
 
     def resolve_output_dir(self) -> Path | None:
         """The shot's folder (its versions live inside it): next to the
