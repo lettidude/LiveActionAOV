@@ -366,12 +366,14 @@ class NormalCrafterPass(UtilityPass):
         assert self._pipeline is not None
 
         generator = torch.Generator(device=self._device).manual_seed(int(self.params["seed"]))
+        # A clip shorter than the window is one window (the pipeline finds none).
+        window = min(int(self.params["window_size"]), len(frames_pil))
         with torch.inference_mode():
             result = self._pipeline(
                 frames_pil,
                 decode_chunk_size=int(self.params["decode_chunk_size"]),
-                time_step_size=int(self.params["time_step_size"]),
-                window_size=int(self.params["window_size"]),
+                time_step_size=min(int(self.params["time_step_size"]), window),
+                window_size=window,
                 generator=generator,
             )
         frames = result.frames[0]  # (N, H, W, 3), range (-1, 1)

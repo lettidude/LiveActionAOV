@@ -133,3 +133,55 @@ def test_axis_conversion_flips_y_and_z_when_explicitly_requested() -> None:
 
 def test_smoothable_channels_is_empty_for_video_clip() -> None:
     assert NormalCrafterPass.smoothable_channels == []
+
+
+@pytest.mark.parametrize(
+    ("frames", "windows"), [(1, 1), (5, 1), (13, 1), (14, 1), (15, 2), (48, 5)]
+)
+def test_every_clip_length_gets_its_windows(frames: int, windows: int) -> None:
+    """The vendored pipeline's own windowing, with fake networks: a clip shorter
+    than the window is one window, a longer one is covered to its last frame."""
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("diffusers")
+    from types import SimpleNamespace as Ns
+
+    from PIL import Image
+
+    from live_action_aov.vendored.normalcrafter.normal_crafter_ppl import NormalCrafterPipeline
+
+    seen: list[int] = []
+
+    class _Networks(NormalCrafterPipeline):
+        _execution_device = torch.device("cpu")
+        unet = Ns(config=Ns(in_channels=8))
+        vae = Ns(dtype=torch.float32, config=Ns(force_upcast=False))
+        video_processor = Ns(postprocess_video=lambda video, output_type: video)
+
+        def __init__(self) -> None: ...
+
+        def check_inputs(self, *_a: object, **_k: object) -> None: ...
+
+        def maybe_free_model_hooks(self) -> None: ...
+
+        def _get_add_time_ids(self, *_a: object, **_k: object) -> object:
+            return torch.zeros(1, 3)
+
+        def _encode_image(self, images: list, *_a: object, **_k: object) -> object:
+            return torch.zeros(len(images), 1, 4)
+
+        def ecnode_video_vae(self, images: list, chunk_size: int) -> object:
+            return torch.zeros(len(images), 4, 2, 2)
+
+        def generate(self, *a: object, **_k: object) -> object:
+            embeddings = a[7]
+            seen.append(len(embeddings))  # type: ignore[arg-type]
+            return torch.zeros(1, len(embeddings), 4, 2, 2)  # type: ignore[arg-type]
+
+        def decode_latents(self, latents: object, *_a: object) -> object:
+            return np.zeros((1, latents.shape[1], 64, 64, 3), np.float32)  # type: ignore[attr-defined]
+
+    pass_ = NormalCrafterPass()
+    pass_._pipeline, pass_._device = _Networks(), "cpu"
+    out = pass_._infer_clip([Image.new("RGB", (64, 64))] * frames)
+    assert out.shape[0] == frames
+    assert len(seen) == windows and set(seen) == {min(frames, 14)}
