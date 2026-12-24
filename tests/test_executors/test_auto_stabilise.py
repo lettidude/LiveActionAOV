@@ -241,3 +241,12 @@ def test_steady_normals_leave_the_depth_of_the_same_pass_alone(
     assert not np.array_equal(on[CH_N_X], off[CH_N_X])
     assert attrs[f"liveaov/smooth/temporal_stabilise::{zn}/applied_to"] == "N.x,N.y,N.z"
     assert attrs[f"liveaov/smooth/temporal_smooth::{zn}/applied_to"] == CH_Z
+    # The option's soft edges: asked for by name, written in the header.
+    key = f"liveaov/smooth/temporal_stabilise::{zn}/soft_edges"
+    soft_sets = (*sets, "stabilise_soft_edges=true")
+    soft, soft_attrs = run(
+        tmp_path / "soft", *(a for s in soft_sets for a in ("--set", f"{zn}.{s}"))
+    )
+    assert key not in attrs and soft_attrs[key] == 1
+    assert np.array_equal(soft[CH_Z], off[CH_Z])
+    assert not np.array_equal(soft[CH_N_X], on[CH_N_X])
