@@ -838,6 +838,50 @@ def inspect_cmd(
         typer.echo(_inspect.format_text(report))
 
 
+@app.command("suggest-names")
+def suggest_names_cmd(
+    folder: Annotated[
+        Path,
+        typer.Argument(exists=True, file_okay=False, help="A plate folder (EXR, PNG, JPG, TIFF)."),
+    ],
+    colorspace: Annotated[
+        str | None,
+        typer.Option("--colorspace", help="The plate's colourspace. Default: detected."),
+    ] = None,
+) -> None:
+    """Print what is on screen, as names for the matte pass. Runs nothing else."""
+    import threading
+
+    from live_action_aov.core import suggest_names as sn
+    from live_action_aov.io.colorspace_detect import detect_colorspace
+    from live_action_aov.io.readers.oiio_sequence import reader_for
+    from live_action_aov.passes.matte.sam31_names import check_names
+
+    pattern, frames, _size, aspect = _sniff_sequence(folder)
+    if colorspace is None:
+        px, attrs = reader_for(folder, pattern).read_frame(frames[0])
+        ext = Path(pattern).suffix.lower().lstrip(".")
+        found = detect_colorspace(
+            attrs, px, image_format=None if ext == "exr" else ext, names=(pattern, folder.name)
+        )
+        colorspace = found.detected
+        typer.echo(f"Colourspace: {colorspace} ({found.reason})", err=True)
+    plate = sn.Plate(folder.name, folder, pattern, frames, colorspace, pixel_aspect=aspect)
+    try:
+        (got,) = sn.suggest(
+            [plate], sn.OllamaNamer(), check_names, threading.Event(), lambda *_: None
+        )
+    except sn.CannotNameError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(code=1) from e
+    if got.note:
+        typer.echo(got.note, err=True)
+    for s in got.names:
+        typer.echo(f"{s.name}\tfound on {s.found} of {s.seen} frames" if s.seen else s.name)
+    if got.state == "failed":
+        raise typer.Exit(code=1)
+
+
 # ---------------------------------------------------------------------------
 # doctor - what this machine can run, and the settings to use
 # ---------------------------------------------------------------------------

@@ -81,6 +81,7 @@ from live_action_aov.gui.shot_list import (
     remember_output_root,
 )
 from live_action_aov.gui.shot_state import ClickInstance, ShotRegistry, ShotState
+from live_action_aov.gui.suggest_names import SuggestNames
 from live_action_aov.io.colorspace_detect import SUPPORTED_COLORSPACES
 
 #: Categories where ANY COMBINATION of entries may be enabled together
@@ -1050,6 +1051,9 @@ class InspectorPanel(QWidget):
         masks_layout.addWidget(found_hint)
         masks_layout.addWidget(self._sam3_concepts_edit)
         masks_layout.addLayout(preset_row)
+        # A click proposes names for the field above; a run only reads the field.
+        self.suggest_names = SuggestNames(self._registry)
+        masks_layout.addWidget(self.suggest_names)
         masks_layout.addSpacing(14)
         masks_layout.addWidget(_section_label("Your own objects"))
         masks_layout.addWidget(masks_hint)
@@ -1139,6 +1143,7 @@ class InspectorPanel(QWidget):
         self._building = True
         try:
             shot = self._current
+            self.suggest_names.show_shot(shot)
             if shot is None:
                 self._name_label.setText("—")
                 self._frames_label.setText("—")

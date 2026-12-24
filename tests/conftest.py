@@ -52,3 +52,14 @@ def _no_depth_order(monkeypatch: pytest.MonkeyPatch) -> None:
     from live_action_aov.passes.matte.sam3 import SAM3MattePass
 
     monkeypatch.setattr(SAM3MattePass, "_depth_nearness", lambda self, frames, first: {})
+
+
+@pytest.fixture(autouse=True)
+def _no_ollama(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test talks to the Ollama of the machine it runs on (the ones about
+    HTTP bring their own server)."""
+    if request.module.__name__.endswith("test_suggest_names"):
+        return
+    from live_action_aov.core.suggest_names import OllamaNamer
+
+    monkeypatch.setattr(OllamaNamer, "problem", lambda self: "No Ollama in unit tests.")
