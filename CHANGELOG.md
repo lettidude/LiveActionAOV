@@ -18,8 +18,8 @@ uses [semantic versioning](https://semver.org/).
   changes a little (vectors, confidence, occlusion), and so does whatever follows the motion, such as
   the smoothed passes. The user guide says how to go back to the previous size, to match older renders.
   MegaFlow is unchanged.
-- **Small plates and small proxies are no longer enlarged for RAFT**: it works on them at their own size.
-  Their motion changes too, and going back to the previous size does not bring the old result back.
+- **RAFT never enlarges a plate any more**: a small plate or proxy is used at its own size. Only the very
+  small ones were enlarged before; for those, the previous setting does not bring the old motion back.
 
 ### Added
 - **Steady normals** (Passes tab > *Normals*, off by default): blends each frame with its neighbours,
