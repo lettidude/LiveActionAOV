@@ -333,6 +333,10 @@ class RunReportBuilder:
                 license=str(lic.spdx),
                 commercial=bool(lic.commercial_use),
             )
+            if lic.conditions:
+                self.passes[name].extra.update(
+                    license_conditions=lic.conditions, license_terms_url=lic.terms_url
+                )
         except Exception:
             _log.debug("run report: declare %s failed", name, exc_info=True)
             self.passes[name] = PassReport(name=name)

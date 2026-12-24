@@ -91,7 +91,7 @@ def test_a_row_shows_its_licence_or_what_is_missing_never_both(
     assert shown("flow") == (True, False)
     tip = panel._setup_markers["flow"].toolTip()
     assert "why" in tip and "commercial use OK" in tip
-    assert shown("depthcrafter") == (True, True)  # the NC warning never hides
+    assert shown("depthcrafter") == (True, True)  # "research only" never hides
     monkeypatch.setattr(readiness, "pass_readiness", lambda *_a, **_k: Readiness())
     panel.refresh_pass_setup()
     assert shown("flow") == (False, True)

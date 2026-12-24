@@ -43,7 +43,7 @@ from PySide6.QtWidgets import (
 from live_action_aov.core import device
 from live_action_aov.core.output_layout import latest_version_dir
 from live_action_aov.core.work_dir import set_work_root, work_root
-from live_action_aov.gui import comfy_dialog, comfy_status
+from live_action_aov.gui import comfy_dialog, comfy_status, terms_note
 from live_action_aov.gui.comfy_status import ComfyMonitor, ltx_is_the_choice, wants_ltx
 from live_action_aov.gui.cuda_check import CudaState, cuda_state
 from live_action_aov.gui.inspector import InspectorPanel
@@ -332,7 +332,7 @@ class MainWindow(QMainWindow):
         models_menu.addAction(manage_action)
         prefetch_action = QAction("&Download all models (prefetch)", self)
         prefetch_action.setToolTip(
-            "Warm the model cache while online (background, CPU only). Non-commercial "
+            "Warm the model cache while online (background, CPU only). Research-only "
             "and GPL models are skipped: get them from Models... after reading their "
             "licence. Afterwards the tool can run fully offline."
         )
@@ -596,6 +596,7 @@ class MainWindow(QMainWindow):
         import subprocess
         import sys
 
+        terms_note.show_once(self, terms_note.all_entries_with_terms())
         try:
             proc = subprocess.Popen(
                 [
@@ -732,13 +733,18 @@ class MainWindow(QMainWindow):
         LicenceDialog(self).exec()
 
     def _show_about(self) -> None:
+        powered = "\n".join(
+            f"{e.label.split(' - ')[0]}: {e.terms.attribution}"
+            for e in terms_note.all_entries_with_terms()
+            if e.terms is not None
+        )
         QMessageBox.about(
             self,
             "About Live Action AOV",
             "Live Action AOV — Shot Prep GUI.\n\n"
             "Submit runs the pipeline locally via LocalExecutor.\n"
             "Sessions autosave continuously; File → Save/Open session for "
-            "explicit files. Deadline submit lands in a later milestone.",
+            "explicit files. Deadline submit lands in a later milestone.\n\n" + powered,
         )
 
     # --- Submit lifecycle ---
@@ -818,14 +824,17 @@ class MainWindow(QMainWindow):
         if not self._check_ltx([s for s in queue if "sam3_matte" not in skip]):
             return
 
-        # Non-commercial consent — one dialog for the whole batch,
-        # listing every NC model the user has enabled across all
-        # queued shots. We can't enforce the license; we confirm the
-        # user knows what they've selected and takes responsibility.
+        # Research-only models: one question for the whole batch, listing
+        # every one enabled across the queued shots. We can't enforce the
+        # license; we confirm the user knows what they've selected.
         nc_summary = _collect_nc_entries(queue)
         if nc_summary:
             if not _confirm_nc_consent(self, nc_summary):
                 return
+        # Models with conditions for paid work: a note the first time only.
+        terms_note.show_once(
+            self, terms_note.entries_with_terms(k for s in queue for k in s.enabled_models)
+        )
         # Passed validation — mark queued shots as 'queued' state, then
         # kick the first one.
         for shot in queue:
@@ -951,10 +960,15 @@ class MainWindow(QMainWindow):
                 continue
             if _collect_nc_entries([shot]):
                 self._log_panel.append_error(
-                    f"'{shot.name}' was ticked during the batch and uses non-commercial models - "
-                    "skipped; press Submit to confirm them."
+                    f"'{shot.name}' was ticked during the batch and uses models for "
+                    "research only - skipped; press Run to confirm them."
                 )
                 continue
+            for entry in terms_note.entries_with_terms(shot.enabled_models):
+                if entry.terms is not None and not terms_note.is_seen(entry.terms):
+                    self._log_panel.append_lifecycle(
+                        f"{entry.label.split(' - ')[0]} - {entry.terms.line} ({entry.terms.url})"
+                    )
             shot.status = "queued"
             shot.last_error = ""
             self._registry.notify_updated(shot)
@@ -1205,7 +1219,7 @@ def _build_cuda_banner(
 
 def _collect_nc_entries(shots: list[ShotState]) -> list[tuple[str, str, str]]:
     """Return `(shot_name, model_label, license_tag)` tuples for every
-    enabled non-commercial model across the batch. Stable order so the
+    enabled research-only model across the batch. Stable order so the
     confirmation dialog reads deterministically."""
     entries: list[tuple[str, str, str]] = []
     for shot in shots:
@@ -1215,25 +1229,21 @@ def _collect_nc_entries(shots: list[ShotState]) -> list[tuple[str, str, str]]:
 
 
 def _confirm_nc_consent(parent: QMainWindow, entries: list[tuple[str, str, str]]) -> bool:
-    """Single per-submit confirmation dialog for non-commercial use.
+    """The question before a run that uses research-only models.
 
-    We can't enforce the non-commercial terms technically — they govern
-    the *outputs* of the model. The dialog makes the legal implication
-    visible so the user explicitly takes responsibility before the
-    pipeline starts producing deliverables.
+    We can't enforce those terms technically — they govern the *outputs* of
+    the model. The user says what the run is for before it starts.
     """
     lines = [f"  • {shot} — {label}  ({tag})" for shot, label, tag in entries]
     msg = (
-        "The following model(s) you've enabled are distributed under "
-        "non-commercial licences (licence next to each name). Outputs from "
-        "these models cannot be used for commercial work regardless "
-        "of what licence this tool itself ships under.\n\n"
+        "These models are for research only (licence in brackets):\n\n"
         + "\n".join(lines)
-        + "\n\nProceed with non-commercial use only?"
+        + "\n\nTheir results are not for paid work. For a paid job, press Cancel and "
+        "pick another model.\n\nRun them for research?"
     )
     reply = QMessageBox.question(
         parent,
-        "Non-commercial models — confirm",
+        "Research only",
         msg,
         QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
         QMessageBox.StandardButton.Cancel,

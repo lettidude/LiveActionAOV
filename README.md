@@ -77,7 +77,7 @@ Updating later: `.\update.bat` or `./update.sh`. Studio machines with no interne
 ## First shot, in the app
 
 1. Drop a plate folder (or a movie) on the shot list, or press **Add shot...** and pick a frame, a movie or a folder. When a folder holds several sequences or movies, a short list asks which ones to import. The viewport shows what the models will see.
-2. Press **Use the recommended set**, or tick the passes yourself. The defaults are the commercial-safe ones; anything non-commercial is marked **NC** and asks before it runs.
+2. Press **Use the recommended set**, or tick the passes yourself. The defaults are fine for paid work. NormalCrafter asks for a free registration first (a note tells you once). Models for research only are hidden until you turn them on, and ask before each run.
 3. In the **Masks** tab, say what to find by name (People, People + vehicles, or the default list) and add your own objects: a box or 2-6 clicks, preview the mask before you commit. Each object can have its own soft-edge engine and its own `matte.rgba` slot.
 4. **Run**. Watch the log, or go for a coffee. The Output tab is one setting for every shot of the session; a single shot's frame range and crop live in **This shot**.
 5. Right-click the shot, **Preview output**, and scrub every layer over the plate. Or open the `.comp.nk` in Nuke.
@@ -220,6 +220,7 @@ LiveActionAOV is glue and comp sense on top of research that other people publis
 | [BiRefNet](https://github.com/ZhengPeng7/BiRefNet) | guide for ViTMatte, portrait mattes | Peng Zheng and co-authors | MIT | yes |
 | [MoGe-3](https://github.com/microsoft/MoGe) | depth in metres, normals, position | Microsoft Research | MIT | yes |
 | [DINOv2](https://github.com/facebookresearch/dinov2) | backbone of MoGe-3 and MegaFlow | Meta AI | Apache-2.0 | yes |
+| [NormalCrafter](https://github.com/Binyr/NormalCrafter) | alternative normals, over the whole clip | Yanrui Bin and co-authors | labelled Apache-2.0 (weights), MIT (code); its base model, Stable Video Diffusion, follows the [Stability AI Community License](https://stability.ai/community-license) | yes under USD 1M of yearly revenue, after a free registration with Stability AI; a Stability AI licence above |
 | [RAFT](https://github.com/princeton-vl/RAFT) | motion vectors | Princeton Vision & Learning Lab | BSD-3-Clause | yes |
 | [MegaFlow](https://github.com/cvg/megaflow) | motion on fast action | ETH Zurich, Computer Vision and Geometry Lab | Apache-2.0 | yes |
 | [COLMAP](https://github.com/colmap/colmap) / pycolmap | camera track | Johannes Schönberger and contributors, ETH Zurich and UNC Chapel Hill | BSD-3-Clause | yes |
@@ -228,11 +229,13 @@ LiveActionAOV is glue and comp sense on top of research that other people publis
 | [Cryptomatte](https://github.com/Psyop/Cryptomatte) | the ID matte format | Psyop | BSD-3-Clause | yes |
 | [Robust Video Matting](https://github.com/PeterL1n/RobustVideoMatting) | alternative matte engine | Shanchuan Lin and co-authors, ByteDance | GPL-3.0 | the mattes yes; the model is fetched from its repository and must not be shipped inside a closed bundle |
 
-Marked **NC** in the app and refused on the command line without `--allow-noncommercial`, because their licences do not allow paid work: [DSINE](https://github.com/baegwangbin/DSINE) (Imperial College London), [DepthCrafter](https://github.com/Tencent/DepthCrafter) (Tencent, research only), [NormalCrafter](https://github.com/Binyr/NormalCrafter) (built on Stable Video Diffusion; kept NC until its terms for paid work are cleared), [Depth Pro](https://github.com/apple/ml-depth-pro) (Apple ML Research licence for the weights), [MatAnyone](https://github.com/pq-yang/MatAnyone) (NTU S-Lab).
+Powered by Stability AI (NormalCrafter). A copy of the Stability AI Community License and its notice ship with the app, in [`src/live_action_aov/licences/stability_ai_community/`](src/live_action_aov/licences/stability_ai_community/).
+
+For research only, not for paid work: [DSINE](https://github.com/baegwangbin/DSINE) (Imperial College London), [DepthCrafter](https://github.com/Tencent/DepthCrafter) (Tencent), [Depth Pro](https://github.com/apple/ml-depth-pro) (Apple ML Research licence for the weights), [MatAnyone](https://github.com/pq-yang/MatAnyone) (NTU S-Lab). The app hides them until you turn on *Show research-only models* in the Models window; on the command line add `--allow-noncommercial`.
 
 Under the hood: [OpenImageIO](https://github.com/AcademySoftwareFoundation/OpenImageIO), [OpenColorIO](https://github.com/AcademySoftwareFoundation/OpenColorIO) and OpenEXR from the Academy Software Foundation, PyTorch, Hugging Face `transformers`, Qt for Python, `uv`, [OpenCV](https://github.com/opencv/opencv-python) (its FFmpeg build, LGPL-2.1, decodes movie plates), and [ComfyUI](https://github.com/comfyanonymous/ComfyUI), which runs LTX as your own separate server.
 
-Licences change. This table was checked against each repository on 12 November 2026; the terms in the model's own repository are the ones that count, and every sidecar EXR records which model and licence made each layer.
+Licences change. This table was checked against each repository on 12 November 2026 (Stability AI's terms on 24 December 2026); the terms in the model's own repository are the ones that count, and every sidecar EXR records which model and licence made each layer.
 
 ## License
 
@@ -243,7 +246,7 @@ LiveActionAOV is released under the [Business Source License 1.1](LICENSE):
 - Each version becomes **Apache-2.0** four years after its release. Code published before 30 October 2026 stays MIT.
 - Not covered: reselling it, or offering it as a hosted service.
 
-The AI models it downloads keep their own licences, listed in [Models, licences and thanks](#models-licences-and-thanks): the defaults allow paid work, LTX-2.5 is free for organisations under USD 10M of revenue, and the models marked NC are not for client work. Every sidecar EXR carries a `liveActionAOV/<pass>/license` stamp and a `liveActionAOV/matte/commercial` flag so downstream QC can audit what is shippable.
+The AI models it downloads keep their own licences, listed in [Models, licences and thanks](#models-licences-and-thanks): the defaults allow paid work, LTX-2.5 is free for organisations under USD 10M of revenue, NormalCrafter for those under USD 1M after a free registration, and the research-only models are not for client work. Every sidecar EXR carries a `liveActionAOV/<pass>/license` stamp and a `liveActionAOV/matte/commercial` flag so downstream QC can audit what is shippable.
 
 ## Author
 

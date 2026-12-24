@@ -16,7 +16,7 @@ and the shot's tooltip (the row gets a flag with the count of items that need a 
 |---|---|
 | `schema_version` | `1.0`. Fields are only added within a major version; a reader checks the major number. |
 | `status`, `error` | `done` / `failed` / `cancelled`, and the error of a failed run. |
-| `passes[]` | One entry per pass: `status` (`ran`, `fell_back`, `skipped`, `failed`, `not_run`), `reason`, `engine` (what actually ran: `sam3.1`, `sam3`, `ltx`, `vitmatte`, `pycolmap/depth_pnp` ...), `fallbacks[]` (wanted, used, why, which objects), `seconds`, `peak_vram_gb`, `peak_ram_gb`, `frames`, `channels`, `objects[]`, `metrics`, `checks[]`, `verdict` (GOOD / WEAK / FAILED), `warnings`, `license` / `commercial`. |
+| `passes[]` | One entry per pass: `status` (`ran`, `fell_back`, `skipped`, `failed`, `not_run`), `reason`, `engine` (what actually ran: `sam3.1`, `sam3`, `ltx`, `vitmatte`, `pycolmap/depth_pnp` ...), `fallbacks[]` (wanted, used, why, which objects), `seconds`, `peak_vram_gb`, `peak_ram_gb`, `frames`, `channels`, `objects[]`, `metrics`, `checks[]`, `verdict` (GOOD / WEAK / FAILED), `warnings`, `license` / `commercial`. When paid work has conditions, `extra` holds `license_conditions` and `license_terms_url`. |
 | `objects[]` | Per object a pass found: `id`, `name`, first / last frame, frames present, `area` (share of the frame, one value per frame). |
 | `summaries` | Blocks a pass puts at the top: `camera` (solver, verdict, held-out / reprojection error and the resolution they are measured at, frames without a pose), `splat` (held-out PSNR, worst frame, masked share). |
 | `needs_human[]` | `source`, `kind`, `reason`, `frames`: what a person should look at before using the run. |

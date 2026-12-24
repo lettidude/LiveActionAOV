@@ -43,6 +43,7 @@ PACK_MANIFEST = "MANIFEST.json"
 PACK_FORMAT = "laov.models_pack/1"
 PACK_PREFIX = "laov"  # app files live under <pack>/laov/; the suite's folders sit beside it
 LICENCES_DIR = "LICENSES"
+_LICENCE_TEXTS = "live_action_aov.licences"
 
 Progress = Callable[[str], None]
 
@@ -64,18 +65,24 @@ class Licence:
     commercial: bool
     copyleft: bool
     note: str = ""
+    conditions: str = ""  # paid work is fine once these are met (one line)
+    terms_url: str = ""  # where to register for them
+    attribution: str = ""  # shown where the model is listed
+    folder: str = ""  # its LICENSE + NOTICE, in live_action_aov/licences/
 
     @property
     def restricted(self) -> bool:
-        """Non-commercial or copyleft: needs an explicit yes before it is fetched."""
+        """Research-only or copyleft: needs an explicit yes before it is fetched."""
         return (not self.commercial) or self.copyleft
 
     @property
     def short(self) -> str:
         if not self.commercial:
-            return "non-commercial"
+            return "research only"
         if self.copyleft:
             return "GPL (outputs OK)"
+        if self.conditions:
+            return "commercial OK, terms"
         return "commercial OK"
 
 
@@ -163,6 +170,10 @@ def parse_manifest(data: dict[str, Any]) -> Manifest:
             commercial=bool(v.get("commercial")),
             copyleft=bool(v.get("copyleft")),
             note=str(v.get("note", "")),
+            conditions=str(v.get("conditions", "")),
+            terms_url=str(v.get("terms_url", "")),
+            attribution=str(v.get("attribution", "")),
+            folder=str(v.get("folder", "")),
         )
         for k, v in (data.get("licences") or {}).items()
     }
@@ -437,7 +448,7 @@ def human_bytes(n: int | None) -> str:
 
 
 class LicenceNotAcceptedError(RuntimeError):
-    """A non-commercial or GPL model was asked for without an explicit yes."""
+    """A research-only or GPL model was asked for without an explicit yes."""
 
 
 def licence_lines(spec: ModelSpec) -> list[str]:
@@ -450,8 +461,12 @@ def licence_lines(spec: ModelSpec) -> list[str]:
     ]
     if lic.note:
         lines.append(f"  {lic.note}")
+    if lic.conditions:
+        lines.append(f"  {lic.conditions} ({lic.terms_url})")
+    if lic.attribution:
+        lines.append(f"  {lic.attribution}")
     if not lic.commercial:
-        lines.append("  NOT for paid work: research and personal use only.")
+        lines.append("  For research only, not for paid work.")
     if spec.gated:
         lines.append(
             f"  The page asks for a login: log in and agree on {spec.page} yourself, "
@@ -476,8 +491,9 @@ def check_accepted(specs: Iterable[ModelSpec], accepted: Iterable[str]) -> None:
     if refused:
         names = ", ".join(f"{s.id} ({s.licence.id})" for s in refused)
         raise LicenceNotAcceptedError(
-            f"These models are non-commercial or GPL and need an explicit yes: {names}. "
-            "Read their licences, then pass --accept-licence <model or licence id>."
+            f"Please read and accept the licence of these models first: {names}. They are "
+            "for research only, or GPL. Then add --accept-licence <model or "
+            "licence id>."
         )
 
 
@@ -556,7 +572,7 @@ def download(
 ) -> ModelStatus:
     """Fetch one model at its pinned revision into the cache, then check every hash.
 
-    Refuses (LicenceNotAcceptedError) a non-commercial / GPL model without an explicit
+    Refuses (LicenceNotAcceptedError) a research-only / GPL model without an explicit
     yes, and refuses in offline mode. Files already there with the right hash are
     not fetched again."""
     dirs = dirs or CacheDirs.default()
@@ -637,12 +653,18 @@ def _copy_checked(src: Path, dest: Path, expect_sha: str | None) -> str:
     return digest
 
 
+def _paid_work(lic: Licence) -> str:
+    if not lic.commercial:
+        return "no, research only"
+    return f"yes, with conditions. {lic.conditions} ({lic.terms_url})" if lic.conditions else "yes"
+
+
 def _licence_file_text(lic: Licence, specs: list[ModelSpec]) -> str:
     lines = [
         lic.name,
         f"Id: {lic.id}",
         f"Full text: {lic.url}",
-        f"Use in paid work: {'yes' if lic.commercial else 'NO (non-commercial)'}",
+        f"Use in paid work: {_paid_work(lic)}",
     ]
     if lic.copyleft:
         lines.append("Copyleft: yes (GPL terms apply to the code and weights)")
@@ -772,6 +794,12 @@ def export_pack(
             "copyleft": lic.copyleft,
             "file": f"{LICENCES_DIR}/laov_{lid}.txt",
         }
+        if lic.conditions:
+            licences[lid]["conditions"] = f"{lic.conditions} ({lic.terms_url})"
+        if lic.folder:  # the pack hands the model on: its licence and notice go along
+            for name in ("LICENSE.txt", "NOTICE.txt"):
+                text = resources.files(_LICENCE_TEXTS).joinpath(lic.folder, name)
+                (lic_dir / f"laov_{lid}_{name}").write_bytes(text.read_bytes())
     data["format"] = PACK_FORMAT
     data["updated"] = _dt.datetime.now().isoformat(timespec="seconds")
     data["licences"] = licences

@@ -67,9 +67,8 @@ class DepthProPass(UtilityPass):
         commercial_tool_resale=False,
         notes=(
             "Apple Depth Pro is released under the Apple ML Research "
-            "License (non-commercial research use only). Gated behind "
-            "--allow-noncommercial. Consult the upstream LICENSE before "
-            "any commercial deployment."
+            "License (non-commercial research use only). Runs with "
+            "--allow-noncommercial. The terms are in Apple's LICENSE."
         ),
     )
     device_support = DeviceSupport(

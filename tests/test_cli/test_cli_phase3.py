@@ -106,6 +106,10 @@ def test_matte_alias_with_matanyone2_refiner_respected() -> None:
     assert out == ["sam3_matte", "matanyone2"]
 
 
+def _no_model(_self: object) -> None:
+    raise RuntimeError("no model in unit tests")
+
+
 def test_matanyone2_license_gate_blocks_without_opt_in(test_plate_1080p) -> None:
     """Phase 3 round 2 exit criterion: NC refiner must not run without
     --allow-noncommercial, even when the detector is commercial-safe."""
@@ -127,9 +131,10 @@ def test_matanyone2_license_gate_blocks_without_opt_in(test_plate_1080p) -> None
     assert "matanyone2" in combined.lower()
 
 
-def test_matanyone2_gate_clears_with_opt_in(test_plate_1080p) -> None:
-    """With --allow-noncommercial the gate opens; runtime error comes from
-    the stub NotImplementedError (exit 1), NOT the gate (exit 2)."""
+def test_matanyone2_gate_clears_with_opt_in(test_plate_1080p, monkeypatch) -> None:
+    """With --allow-noncommercial the gate opens: the run fails later (exit 1),
+    NOT at the gate (exit 2). SAM 3 never loads, even when it is in the cache."""
+    monkeypatch.setattr("live_action_aov.passes.matte.sam3.SAM3MattePass._load_model", _no_model)
     result = runner.invoke(
         app,
         [

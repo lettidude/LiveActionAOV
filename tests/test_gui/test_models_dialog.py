@@ -35,7 +35,8 @@ def test_noncommercial_hidden_by_default(
     dlg = md.ModelsDialog(dirs=mm.CacheDirs.from_root(tmp_path))
     ids = _ids_in_table(dlg)
     assert "sam3" in ids and "rvm_mobilenetv3" in ids  # GPL is shown (outputs OK)
-    assert "dsine" not in ids and "normalcrafter" not in ids
+    assert "normalcrafter" in ids  # paid work is fine on conditions
+    assert not {"dsine", "depthcrafter", "svd_xt", "depthpro"} & set(ids)
     dlg._select_default()
     assert set(dlg.selected_ids()) == {m.id for m in mm.load_manifest().default_set()}
 

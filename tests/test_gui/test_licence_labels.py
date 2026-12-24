@@ -48,6 +48,13 @@ def test_catalog_commercial_flag_matches_passes(entry: ModelEntry) -> None:
     assert entry.commercial == commercial, entry.key
 
 
+@pytest.mark.parametrize("entry", _ALL_ENTRIES, ids=lambda e: e.key)
+def test_catalog_terms_match_passes(entry: ModelEntry) -> None:
+    registry = get_registry()
+    conditions = [registry.get_pass(p).license.conditions for p in entry.expansion]
+    assert (entry.terms.line if entry.terms else "") == next(filter(None, conditions), "")
+
+
 _CLI_BACKEND_OPTIONS = ("--depth-backend", "--normals-backend", "--matte-detector", "--refiner")
 # "name (LICENCE, ..." / "`name` (LICENCE) ..." in a help string.
 _NAMED_LICENCE = re.compile(r"`?([a-z0-9_]+)`?\s+\(([^,;)]+)[,;)]")

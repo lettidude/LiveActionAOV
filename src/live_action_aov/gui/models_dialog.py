@@ -10,8 +10,8 @@ Built on `live_action_aov.models.manager`, the same code as `liveaov models`.
 Long work (hashing, downloads, copies) runs in a worker thread; the window
 shows its progress lines.
 
-Setting "Show non-commercial models" (off by default, QSettings
-`models/show_noncommercial`): when off, non-commercial models are hidden here
+Setting "Show research-only models" (off by default, QSettings
+`models/show_noncommercial`): when off, research-only models are hidden here
 and in the Passes list. Turning it on shows what that means and needs a tick.
 """
 
@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from live_action_aov.gui import terms_note
 from live_action_aov.models import manager as mm
 
 _SETTINGS = ("LiveActionAOV", "LiveActionAOV")
@@ -48,7 +49,7 @@ _KEY_SHOW_NC = "models/show_noncommercial"
 
 
 def show_noncommercial() -> bool:
-    """The "Show non-commercial models" setting (default off)."""
+    """The "Show research-only models" setting (default off)."""
     v = QSettings(*_SETTINGS).value(_KEY_SHOW_NC, False)
     return v is True or str(v).lower() in ("true", "1")
 
@@ -120,7 +121,7 @@ class LicenceDialog(QDialog):
 
 
 class ModelsDialog(QDialog):
-    #: Emitted when "Show non-commercial models" changes (the Passes list follows).
+    #: Emitted when "Show research-only models" changes (the Passes list follows).
     noncommercial_toggled = Signal(bool)
 
     COLS = ("", "Model", "Passes", "Size", "Licence", "Use", "Default", "Here")
@@ -144,11 +145,10 @@ class ModelsDialog(QDialog):
         where.setStyleSheet("color: #aaa;")
         lay.addWidget(where)
 
-        self._show_nc = QCheckBox("Show non-commercial models")
+        self._show_nc = QCheckBox("Show research-only models")
         self._show_nc.setChecked(show_noncommercial())
         self._show_nc.setToolTip(
-            "Off: non-commercial models are hidden here and in the Passes list, and never "
-            "downloaded by 'Download default models'."
+            "Models for research only. Off: they are hidden here and in the Passes list."
         )
         self._show_nc.toggled.connect(self._on_show_nc)
         lay.addWidget(self._show_nc)
@@ -202,11 +202,21 @@ class ModelsDialog(QDialog):
         self._log.setMaximumBlockCount(2000)
         lay.addWidget(self._log, 1)
         hint = QLabel(
-            "Double-click a model to open its page. Non-commercial and GPL models need a "
-            "licence tick before they are downloaded, exported or imported."
+            "Double-click a model to open its page. Research-only and GPL models ask you to "
+            "tick their licence before they are downloaded, exported or imported."
         )
         hint.setStyleSheet("color: #888;")
         lay.addWidget(hint)
+        for m in self._manifest.models:
+            if m.licence.conditions:
+                terms = QLabel(
+                    f"{m.label.split(' - ')[0]} - {m.licence.conditions} "
+                    f"({terms_note.link(m.licence.terms_url, 'terms')}). {m.licence.attribution}."
+                )
+                terms.setOpenExternalLinks(True)
+                terms.setWordWrap(True)
+                terms.setStyleSheet("color: #aaa;")
+                lay.addWidget(terms)
 
         self._fill(mm.statuses(self._manifest.models, self._dirs))
 
@@ -282,15 +292,15 @@ class ModelsDialog(QDialog):
     def _on_show_nc(self, on: bool) -> None:
         if on:
             box = QMessageBox(self)
-            box.setIcon(QMessageBox.Icon.Warning)
-            box.setWindowTitle("Show non-commercial models")
+            box.setIcon(QMessageBox.Icon.Information)
+            box.setWindowTitle("Show research-only models")
             box.setText(
-                "Non-commercial models may only be used for research and personal work. "
-                "Their outputs must NOT go into paid work.\n\n"
-                "Each one still shows its licence, and needs your tick, before it is "
-                "downloaded. Runs that use them still ask for your consent."
+                "These models are for research only. Their results are not "
+                "for paid work.\n\n"
+                "Each one shows its licence and asks for your tick before it is downloaded. "
+                "A run that uses one asks you to confirm."
             )
-            tick = QCheckBox("I understand: non-commercial models are not for paid work.")
+            tick = QCheckBox("I understand: these models are not for paid work.")
             box.setCheckBox(tick)
             box.setStandardButtons(
                 QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel
@@ -369,6 +379,10 @@ class ModelsDialog(QDialog):
         dlg = LicenceDialog(specs, f"Licences: {what}", self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return None
+        if what == "download":
+            terms_note.show_once(
+                self, terms_note.entries_with_terms(p for s in specs for p in s.passes)
+            )
         return dlg.accepted_ids()
 
     def _on_download(self) -> None:

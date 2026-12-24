@@ -80,11 +80,9 @@ class MatAnyone2RefinerPass(UtilityPass):
         notes=(
             "MatAnyone (pq-yang/MatAnyone) is released under NTU S-Lab's "
             "non-commercial research license. Inference, weights, and any "
-            "derivative product of the alpha mattes are NC-only. The CLI "
-            "license gate blocks this pass unless --allow-noncommercial is "
-            "set, and sidecars written by this refiner stamp "
-            "`liveaov/matte/commercial = false` so downstream QC can "
-            "catch NC deliverables before they reach a commercial client."
+            "derivative product of the alpha mattes are non-commercial too. Runs "
+            "with --allow-noncommercial; its sidecars say "
+            "`liveaov/matte/commercial = false`, so QC can tell them apart."
         ),
     )
     device_support = DeviceSupport(
