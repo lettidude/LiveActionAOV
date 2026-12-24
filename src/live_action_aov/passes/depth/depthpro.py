@@ -44,6 +44,7 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import cancel
 from live_action_aov.core.device import pick_device
 from live_action_aov.core.pass_base import (
     ChannelSpec,
@@ -234,6 +235,7 @@ class DepthProPass(UtilityPass):
         first, last = frame_range
         out: dict[int, dict[str, np.ndarray]] = {}
         for f in range(first, last + 1):
+            cancel.stop_point()
             frame, _ = reader.read_frame(f)
             model_in = self.preprocess(frame[None, ...])
             model_out = self.infer(model_in)

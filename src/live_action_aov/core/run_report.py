@@ -53,7 +53,12 @@ REPORT_KIND = "liveaov.run_report"
 REPORT_SUFFIX = ".run_report.json"
 
 PassStatus = Literal["ran", "fell_back", "skipped", "failed", "not_run"]
-RunStatus = Literal["done", "failed", "cancelled", "running"]
+RunStatus = Literal["done", "failed", "cancelled", "skipped", "running"]
+
+#: `PassReport.reason` of a pass the artist skipped, and the key in its
+#: `extra` that says so (only there when it happened).
+SKIPPED_BY_YOU = "skipped by you"
+BY_USER = "skipped_by_user"
 
 NOTES = [
     "seconds: wall clock of the pass, model load included.",
@@ -142,6 +147,10 @@ class PassReport(BaseModel):
     verdict_reason: str = ""
     warnings: list[str] = Field(default_factory=list)
     extra: dict[str, Any] = Field(default_factory=dict)
+
+
+def skipped_by_user(p: PassReport) -> bool:
+    return p.status == "skipped" and bool(p.extra.get(BY_USER))
 
 
 class ShotInfo(BaseModel):
@@ -433,6 +442,15 @@ class RunReportBuilder:
         pr = self.passes.setdefault(name, PassReport(name=name))
         pr.status, pr.reason = "skipped", _short(reason)
 
+    def pass_skipped_by_user(self, name: str, reason: str = SKIPPED_BY_YOU) -> None:
+        """The artist skipped it, or a pass it needs. Nobody has to look at it."""
+        try:
+            pr = self._end(name, None, None, None)
+            pr.status, pr.reason = "skipped", _short(reason)
+            pr.extra[BY_USER] = True
+        except Exception:
+            _log.warning("run report: could not record %s", name, exc_info=True)
+
     def _contribute(self, pr: PassReport, instance: Any) -> None:
         hook = getattr(instance, "report_fields", None)
         if instance is None or not callable(hook):
@@ -498,7 +516,11 @@ class RunReportBuilder:
             full = [f for f in pr.fallbacks if not f.partial]
             if pr.status == "ran" and full:
                 pr.status = "fell_back"
-            if pr.status in ("failed", "skipped") and pol.get("failed_needs_human", True):
+            if (
+                pr.status in ("failed", "skipped")
+                and not skipped_by_user(pr)
+                and pol.get("failed_needs_human", True)
+            ):
                 human.append(
                     NeedsHuman(
                         source=pr.name,
@@ -551,7 +573,8 @@ class RunReportBuilder:
         rep = RunReport(
             job_id=str(getattr(self.job, "job_id", "")),
             status=cast(
-                RunStatus, status if status in ("done", "failed", "cancelled") else "running"
+                RunStatus,
+                status if status in ("done", "failed", "cancelled", "skipped") else "running",
             ),
             error=_short(error),
             started=self.started,
@@ -687,7 +710,10 @@ def one_line(rep: RunReport) -> str:
             for p in counts["fell_back"]
         )
         bits.append(f"{len(counts['fell_back'])} fell back ({fb})")
-    for st in ("failed", "skipped", "not_run"):
+    by_user = [p for p in counts.get("skipped", []) if skipped_by_user(p)]
+    counts["skipped"] = [p for p in counts.get("skipped", []) if not skipped_by_user(p)]
+    counts["skipped by you"] = by_user
+    for st in ("failed", "skipped", "skipped by you", "not_run"):
         if counts.get(st):
             names = ", ".join(p.name for p in counts[st])
             bits.append(f"{len(counts[st])} {st.replace('_', ' ')} ({names})")

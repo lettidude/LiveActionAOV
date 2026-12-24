@@ -40,6 +40,7 @@ ShotStatus = Literal[
     "done",
     "failed",
     "cancelled",
+    "skipped",
 ]
 
 

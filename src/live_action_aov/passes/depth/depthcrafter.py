@@ -33,6 +33,7 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import cancel
 from live_action_aov.core.device import pick_device
 from live_action_aov.core.pass_base import (
     ChannelSpec,
@@ -194,6 +195,7 @@ class DepthCrafterPass(UtilityPass):
             # xFormers optional — attention runs in PyTorch native if absent.
             pass
         self._pipeline = pipe
+        cancel.stops_in(pipe.unet)
 
     # ------------------------------------------------------------------
     # Per-window lifecycle. `preprocess`/`infer`/`postprocess` operate on a
@@ -349,6 +351,7 @@ class DepthCrafterPass(UtilityPass):
         starts = plan_window_starts(n_frames, window, overlap)
         predictions: list[np.ndarray] = []
         for s in starts:
+            cancel.stop_point()
             clip = frames[s : s + window]
             model_in = self.preprocess(clip)
             model_out = self.infer(model_in)

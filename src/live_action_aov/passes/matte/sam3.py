@@ -53,6 +53,7 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import cancel
 from live_action_aov.core.device import cuda_index, forced_device, pick_device
 from live_action_aov.core.pass_base import (
     DeviceSupport,
@@ -1103,6 +1104,7 @@ class SAM3MattePass(UtilityPass):
             present — defensive against minor API drift between versions.
             """
             for step in step_iter:
+                cancel.stop_point()
                 frame_idx = getattr(step, "frame_idx", None)
                 if frame_idx is None:
                     frame_idx = getattr(step, "frame_index", None)
@@ -1740,6 +1742,7 @@ class SAM3MattePass(UtilityPass):
 
         def _consume(step_iter: Any) -> None:
             for step in step_iter:
+                cancel.stop_point()
                 fi = getattr(step, "frame_idx", None)
                 if fi is None:
                     fi = getattr(step, "frame_index", None)

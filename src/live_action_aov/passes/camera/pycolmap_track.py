@@ -55,6 +55,7 @@ from typing import Any, NoReturn
 
 import numpy as np
 
+from live_action_aov.core import cancel, child
 from live_action_aov.core.output_layout import CAMERA_DIR, file_name, run_stem, sub_dir
 from live_action_aov.core.pass_base import (
     DeviceSupport,
@@ -360,6 +361,8 @@ class PyColmapCameraPass(UtilityPass):
         if model not in _SUPPORTED_MODELS:
             raise ValueError(f"camera_model must be one of {_SUPPORTED_MODELS}, got {model!r}")
 
+        n = int(frame_range[1]) - int(frame_range[0]) + 1
+        cancel.tell("reading the frames", _SLOW_BASE_S + _SLOW_PER_FRAME_S * n)
         self._workdir = make_work_dir("laaov_colmap_")
         image_dir = self._workdir / "images"
         image_dir.mkdir(parents=True)
@@ -434,6 +437,7 @@ class PyColmapCameraPass(UtilityPass):
                 f"{self._solve.quality.total_frame_count} frames"
             )
         if (self._solve is None or short) and self.params.get("nodal_fallback", True):
+            cancel.tell("next try: a camera that only turns")
             nodal = self._solve_nodal(
                 self._workdir / "database.db", frame_list, plate_wh, solve_wh, image_dir, mask_dir
             )
@@ -453,6 +457,7 @@ class PyColmapCameraPass(UtilityPass):
                     "Camera solve: the partial solve's focal is not handed to PnP; "
                     "PnP uses MoGe-3's FOV estimate."
                 )
+            cancel.tell("next try: from the depth")
             pnp_solve = self._solve_pnp(reader, frame_list, plate_wh, solve_wh, image_dir, mask_dir)
             if pnp_solve is not None:
                 self._solve, self._sparse_dir = pnp_solve, None
@@ -1829,6 +1834,29 @@ def run_colmap(
     return best
 
 
+#: When the artist gets the hint that this camera is slow and can be skipped.
+#: Nothing stops by itself.
+_SLOW_BASE_S = 600.0
+_SLOW_PER_FRAME_S = 5.0
+
+
+def colmap_stage(line: str, params: dict[str, Any]) -> str:
+    """What a log line of the COLMAP child means for the artist ("" = nothing
+    new): the step it is on, and which try."""
+    tries = max(1, int(params.get("mapping_attempts", 1)))
+    locked = ", lens locked" if params.get("focal_fixed") else ""
+    if "extracting features" in line:
+        return "finding points" + locked
+    if "matching (" in line:
+        return "matching frames" + locked
+    if "mapping seed" in line:
+        seed = int(line.split("mapping seed", 1)[1].split()[0])
+        return f"solving, try {seed + 2} of {tries}{locked}"
+    if "Camera solve: mapping" in line:
+        return f"solving, try 1 of {tries}{locked}"
+    return ""
+
+
 def run_colmap_subprocess(
     workdir: Path,
     image_dir: Path,
@@ -1872,7 +1900,7 @@ def run_colmap_subprocess(
 
     def _kill() -> None:
         killed.set()
-        proc.kill()
+        child.end_tree(proc)
 
     timer = threading.Timer(timeout_s, _kill) if timeout_s else None
     if timer is not None:
@@ -1880,13 +1908,16 @@ def run_colmap_subprocess(
     tail: list[str] = []
     try:
         assert proc.stdout is not None
-        for raw in proc.stdout:
-            line = raw.rstrip()
-            if line.startswith("Camera solve:"):
-                _log.info("%s", line)
-            elif line:
-                tail = [*tail[-2:], line]
-        code = proc.wait()
+        with child.guarded(proc):
+            for raw in proc.stdout:
+                line = raw.rstrip()
+                if line.startswith("Camera solve:"):
+                    _log.info("%s", line)
+                    if stage := colmap_stage(line, params):
+                        cancel.tell(stage)
+                elif line:
+                    tail = [*tail[-2:], line]
+            code = proc.wait()
     finally:
         if timer is not None:
             timer.cancel()
@@ -1947,7 +1978,7 @@ def read_verified_pairs_subprocess(
     )
     cmd = [sys.executable, "-m", "live_action_aov.passes.camera.colmap_worker", str(job)]
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
-    proc = subprocess.run(
+    proc = child.run(
         cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,

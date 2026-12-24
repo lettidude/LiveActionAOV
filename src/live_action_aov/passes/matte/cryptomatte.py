@@ -30,6 +30,7 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import cancel
 from live_action_aov.core.pass_base import (
     ChannelSpec,
     DeviceSupport,
@@ -155,6 +156,7 @@ class CryptomattePass(UtilityPass):
 
         out: dict[int, dict[str, np.ndarray]] = {}
         for f in range(first, last + 1):
+            cancel.stop_point()
             instances: list[tuple[str, int, int, np.ndarray]] = []
             for tid in self._hard_masks:
                 bm = _hard(tid, f)

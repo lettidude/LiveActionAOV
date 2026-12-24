@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from live_action_aov.core import earlier_run, hardware
-from live_action_aov.core.cancel import CancelledError, CancelToken
+from live_action_aov.core.cancel import CancelledError, CancelToken, StepStopped, running
 from live_action_aov.core.dag import PassNode, topological_sort
 from live_action_aov.core.job import Job, PassConfig, PostConfig, Shot
 from live_action_aov.core.logging_setup import RunLoggingSession
@@ -37,7 +37,12 @@ from live_action_aov.core.output_layout import sidecar_template as layout_sideca
 from live_action_aov.core.pass_base import TemporalMode, UtilityPass
 from live_action_aov.core.registry import get_registry
 from live_action_aov.core.run_record import PassFiles, RunFiles, record_input
-from live_action_aov.core.run_report import RunReportBuilder, report_path, write_report
+from live_action_aov.core.run_report import (
+    SKIPPED_BY_YOU,
+    RunReportBuilder,
+    report_path,
+    write_report,
+)
 from live_action_aov.core.work_dir import make_work_dir
 from live_action_aov.executors.base import Executor
 from live_action_aov.io.channels import (
@@ -225,8 +230,9 @@ class LocalExecutor(Executor):
             error = f"{type(e).__name__}: {e}"
             raise
         finally:
-            status = "failed" if error else ("cancelled" if shot.status == "cancelled" else "done")
-            if not error and shot.status not in ("done", "cancelled"):
+            stopped = shot.status in ("cancelled", "skipped")
+            status = "failed" if error else (shot.status if stopped else "done")
+            if not error and shot.status != "done" and not stopped:
                 status = "failed"
             _write_run_report(rr, shot, status, error)
 
@@ -347,6 +353,19 @@ class LocalExecutor(Executor):
         if borrowed is not None:
             artifacts.update(borrowed.artifacts)
         failed_passes: dict[str, str] = {}
+        # The ones in there because the artist skipped them (or what they need).
+        by_user: set[str] = set()
+        token = cancel if cancel is not None else CancelToken()
+
+        def user_skipped(name: str) -> None:
+            why = SKIPPED_BY_YOU
+            if (pr := rr.passes.get(name)) is not None and pr.channels:
+                why += "; only the first frames have it"  # a long clip, in windows
+            _log.info("%s: %s, the rest of the run is kept.", name, why)
+            failed_passes[name] = why
+            by_user.add(name)
+            rr.pass_skipped_by_user(name, why)
+
         total_passes = max(1, len(ordered))
         sidecar_template = layout_sidecar_template(shot)
         per_pass = getattr(shot, "delivery_layout", "multilayer") == "per_pass"
@@ -383,6 +402,13 @@ class LocalExecutor(Executor):
                     for n in failed_passes
                     if set(resolved_by_name[n][1].provides_artifacts) & set(missing)
                 ]
+            if missing and culprits and by_user.issuperset(culprits):
+                why = f"needs {', '.join(culprits)}, {SKIPPED_BY_YOU}"
+                _log.info("%s skipped: %s", node.name, why)
+                failed_passes[node.name] = why
+                by_user.add(node.name)
+                rr.pass_skipped_by_user(node.name, why)
+                return set()
             if missing and culprits:
                 # Its input came from a pass that failed on this footage.
                 _log.warning(
@@ -402,9 +428,19 @@ class LocalExecutor(Executor):
             instance = cls(pass_params)
             rr.pass_started(node.name)
             try:
-                wrote = self._run_pass(
-                    instance, cls, node.name, reader, shot, arts, channels_out, flows, frame_range
-                )
+                with running(cancel), token.step(node.name):
+                    wrote = self._run_pass(
+                        instance,
+                        cls,
+                        node.name,
+                        reader,
+                        shot,
+                        arts,
+                        channels_out,
+                        flows,
+                        frame_range,
+                        token,
+                    )
                 # Before `unload`: the pass's own report fields read its state.
                 rr.pass_done(
                     node.name,
@@ -414,6 +450,11 @@ class LocalExecutor(Executor):
                     instance=instance,
                 )
                 return wrote
+            except StepStopped as e:
+                if token.is_cancelled():
+                    raise CancelledError(token.reason()) from e
+                user_skipped(node.name)
+                return set()
             except CancelledError:
                 raise
             except Exception as e:
@@ -480,7 +521,15 @@ class LocalExecutor(Executor):
 
         def probe_or_fail(node: PassNode) -> dict[str, Any]:
             try:
-                return probe_node(node)
+                with running(cancel), token.step(node.name):
+                    pinned = probe_node(node)
+                    token.close_step()
+                return pinned
+            except StepStopped as e:
+                if token.is_cancelled():
+                    raise CancelledError(token.reason()) from e
+                user_skipped(node.name)
+                return {}
             except CancelledError:
                 raise
             except Exception as e:
@@ -1019,7 +1068,16 @@ class LocalExecutor(Executor):
                 finally:
                     shutil.rmtree(spill, ignore_errors=True)
 
-            if job.keep_going and ordered and len(failed_passes) == len(ordered):
+            all_by_user = bool(by_user) and len(by_user) == len(ordered)
+            if all_by_user and first_written is None:
+                token.skip_shot()  # nothing left of this shot
+                token.raise_if_cancelled()
+            if (
+                job.keep_going
+                and ordered
+                and len(failed_passes) == len(ordered)
+                and not all_by_user
+            ):
                 raise RuntimeError("no pass worked. " + _failure_lines(failed_passes))
             shot.sidecars["utility"] = first_written or sidecar_dir
             try:
@@ -1039,7 +1097,11 @@ class LocalExecutor(Executor):
                 )
                 rr.files = files
                 comp = _write_comp_script(
-                    shot, sidecar_dir, files, borrowed.run if borrowed is not None else None
+                    shot,
+                    sidecar_dir,
+                    files,
+                    borrowed.run if borrowed is not None else None,
+                    [n.name for n in ordered if n.name in by_user],
                 )
                 if comp is not None:
                     shot.sidecars["comp"] = comp
@@ -1063,8 +1125,12 @@ class LocalExecutor(Executor):
             # Partial sidecars on disk are accepted as the price of
             # cancelling — cleaning them up automatically would surprise
             # users who wanted to inspect what got written.
-            shot.status = "cancelled"
-            _log.info("Cancelled by user (token raised at safe checkpoint).")
+            shot.status = "skipped" if token.outcome == "skipped" else "cancelled"
+            _log.info(
+                "Shot skipped by you."
+                if shot.status == "skipped"
+                else "Cancelled by user (token raised at safe checkpoint)."
+            )
             raise
         except Exception:
             shot.status = "failed"
@@ -1082,6 +1148,7 @@ class LocalExecutor(Executor):
         per_frame_channels: dict[int, dict[str, Any]],
         flow_cache: FlowCache,
         frame_range: tuple[int, int] | None = None,
+        token: CancelToken | None = None,
     ) -> set[str]:
         """One pass: feed artifacts in, run it on `frame_range` (default:
         the shot's), collect its channels, artifacts and sidecars. Returns
@@ -1103,6 +1170,8 @@ class LocalExecutor(Executor):
             pass_reader = LinearizedReader(reader)
         _reset_vram_peak()
         frame_outputs = instance.run_shot(pass_reader, frame_range or shot.frame_range)
+        if token is not None:
+            token.close_step()  # skipped until now: nothing of it is kept
         peak = _vram_peak_gib()
         if peak is not None:
             # Which pass decides the GPU a job needs (small cards).
@@ -1517,7 +1586,11 @@ def _run_files(
 
 
 def _write_comp_script(
-    shot: Shot, sidecar_dir: Path, files: RunFiles, earlier: earlier_run.EarlierRun | None = None
+    shot: Shot,
+    sidecar_dir: Path,
+    files: RunFiles,
+    earlier: earlier_run.EarlierRun | None = None,
+    skipped: list[str] | None = None,
 ) -> Path | None:
     """`<shot>.comp.nk`: every output of the run wired up in Nuke, with the
     passes of the run it was added to (`earlier`)."""
@@ -1546,6 +1619,8 @@ def _write_comp_script(
         info = MatteInfo(parts.matte_engine, parts.mask_detector, parts.soft_masks)
         bases = " and ".join(r.label for r in earlier.chain())
         note = f"{label} adds to {bases}.\nKeep these folders next to each other."
+    if skipped:
+        note = "\n".join(filter(None, [note, f"Skipped by you: {', '.join(skipped)}"]))
     out = Path(sidecar_dir) / file_name(shot, "comp", "nk")
     return write_comp_script(
         out,

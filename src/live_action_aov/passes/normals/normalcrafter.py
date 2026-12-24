@@ -73,6 +73,7 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import cancel
 from live_action_aov.core.device import pick_device
 from live_action_aov.core.pass_base import (
     ChannelSpec,
@@ -231,6 +232,7 @@ class NormalCrafterPass(UtilityPass):
             pass
 
         self._pipeline = pipe
+        cancel.stops_in(pipe.unet)
 
     # ------------------------------------------------------------------
     # Stubs — the UtilityPass base still expects these; VIDEO_CLIP drives
@@ -260,6 +262,7 @@ class NormalCrafterPass(UtilityPass):
         # 1. Read plate frames into a (N, H, W, 3) float32 [0, 1] stack.
         frames_float: list[np.ndarray] = []
         for f in range(first, last + 1):
+            cancel.stop_point()
             arr, _ = reader.read_frame(f)
             frames_float.append(np.clip(arr, 0.0, 1.0).astype(np.float32, copy=False))
         stack_f = np.stack(frames_float, axis=0)

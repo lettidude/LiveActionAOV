@@ -562,6 +562,7 @@ _STATUS_MARKER = {
     "running": "⟳ running",
     "done": "✓ done",
     "failed": "✗ failed",
+    "skipped": "skipped by you",
 }
 
 # Foreground colours per status — keeps the default row background so
@@ -571,6 +572,7 @@ _STATUS_COLOURS: dict[str, QColor] = {
     "running": QColor("#4aa8ff"),
     "done": QColor("#5ec864"),
     "failed": QColor("#e65c5c"),
+    "skipped": QColor("#8f9196"),
 }
 
 
@@ -581,7 +583,7 @@ _RUN_MARK_COLOUR = QColor("#e0a040")
 
 def _apply_status_colour(item: QListWidgetItem, shot: ShotState) -> None:
     colour = _STATUS_COLOURS.get(shot.status)
-    if shot.status == "done" and shot.last_run_mark:
+    if shot.status == "done" and shot.last_run_mark in _RUN_MARK:
         colour = _RUN_MARK_COLOUR
     brush = QBrush(colour) if colour is not None else QBrush()
     item.setForeground(brush)
@@ -652,7 +654,12 @@ def _format_item_label(shot: ShotState) -> str:
     n = end - start + 1
     marker = _STATUS_MARKER.get(shot.status, "")
     front = ""
-    if shot.status == "done" and shot.last_run_mark:
+    if shot.status == "queued" and shot.put_off:
+        marker = "• later, starts again"
+    if shot.status == "done" and shot.last_run_mark == "skipped":
+        # Short: the panel is narrow. The tooltip says which, and "by you".
+        marker = f"✓ done, {len(shot.last_skipped)} skipped"
+    elif shot.status == "done" and shot.last_run_mark:
         front = "⚠ "  # before the name: a long one pushes the rest out of view
         marker = f"done, {_RUN_MARK.get(shot.last_run_mark, shot.last_run_mark)}"
     suffix = f"   {marker}" if marker else ""
@@ -676,6 +683,7 @@ def _format_item_tooltip(shot: ShotState) -> str:
     if shot.detected is not None:
         lines.append(f"Colorspace: {shot.colorspace_label()}")
     lines.extend(f"⚠ {html.escape(i)}" for i in shot.last_pass_issues)
+    lines.extend(html.escape(i) for i in shot.last_skipped)
     if shot.last_report_summary:
         lines.append(f"Last run: {html.escape(shot.last_report_summary)}")
         lines.extend(f"⚑ {html.escape(r)}" for r in shot.last_needs_human)

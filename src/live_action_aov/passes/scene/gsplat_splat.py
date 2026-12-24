@@ -46,6 +46,7 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import cancel
 from live_action_aov.core.output_layout import SPLAT_DIR, file_name, sub_dir
 from live_action_aov.core.pass_base import (
     ChannelSpec,
@@ -223,6 +224,7 @@ class GsplatSplatPass(UtilityPass):
         imgs, masks = [], []
         mask_stack = _object_masks(self._hard_masks, self.params)
         for f in frames:
+            cancel.stop_point()
             arr, _ = reader.read_frame(f)
             arr = np.nan_to_num(
                 np.asarray(arr, np.float32)[..., :3], nan=0.0, posinf=0.0, neginf=0.0
@@ -309,6 +311,7 @@ class GsplatSplatPass(UtilityPass):
         ]
 
         def train_step(i: int, step: int, densify: bool) -> float:
+            cancel.stop_point()
             sh_use = min(step // 1000, sh_deg)
             img, _alpha, info = rasterization(
                 means=params["means"],
@@ -438,6 +441,7 @@ class GsplatSplatPass(UtilityPass):
             Kp = torch.from_numpy(K_plate).to(dev)
             out: dict[int, dict[str, np.ndarray]] = {}
             for i, f in enumerate(frames):
+                cancel.stop_point()
                 rgbd, alpha = render(i, Kp, pw, ph)
                 rgb = decode(rgbd[..., :3].clamp_min(0).cpu().numpy())
                 a = alpha.cpu().numpy().astype(np.float32)

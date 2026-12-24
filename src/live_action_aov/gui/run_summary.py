@@ -35,12 +35,12 @@ class ShotOutcome:
 
     @property
     def needs_a_look(self) -> bool:
-        return bool(self.error) or any(not i.expected for i in self.issues)
+        return bool(self.error) or any(not (i.expected or i.by_user) for i in self.issues)
 
 
 def headline(outcomes: list[ShotOutcome]) -> str:
     """ "2 passes used another engine, 1 failed" over the whole batch."""
-    issues = [i for o in outcomes for i in o.issues if not i.expected]
+    issues = [i for o in outcomes for i in o.issues if not (i.expected or i.by_user)]
     runs = sum(1 for o in outcomes if o.error)
     fell = sum(1 for i in issues if i.status == "fell_back")
     failed = sum(1 for i in issues if i.status == "failed")
@@ -69,7 +69,7 @@ def summary_html(outcomes: list[ShotOutcome]) -> str:
                 f"<p style='margin:0 0 6px 24px'>{html.escape(o.error)}</p>"
             )
         for i in o.issues:
-            colour = "#8f9196" if i.expected else _COLOUR.get(i.status, "#e0a040")
+            colour = "#8f9196" if i.expected or i.by_user else _COLOUR.get(i.status, "#e0a040")
             rows.append(
                 f"<p style='margin:0 0 2px 12px'>{html.escape(i.label)}: "
                 f"<span style='color:{colour}'>{html.escape(i.what)}</span></p>"
