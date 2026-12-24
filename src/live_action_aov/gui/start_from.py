@@ -105,6 +105,8 @@ class StartFrom(QWidget):
         self.already.setStyleSheet("color: #a8abb0;")
         self.rest = QLabel("Anything else needs a new run.")
         self.rest.setStyleSheet("color: #8f9196; font-size: 8pt;")
+        self.older = QLabel("")
+        self.older.setStyleSheet("color: #8f9196; font-size: 8pt;")
         self.differs = QLabel("")
         self.differs.setStyleSheet("color: #e0a040;")
         self.use_btn = QPushButton("")
@@ -113,7 +115,7 @@ class StartFrom(QWidget):
         box = QVBoxLayout(self.panel)
         box.setContentsMargins(0, 8, 0, 0)
         box.setSpacing(8)
-        for w in (self.adds, self.already, self.differs, self.use_btn, self.rest):
+        for w in (self.adds, self.already, self.differs, self.use_btn, self.rest, self.older):
             if isinstance(w, QLabel):
                 w.setWordWrap(True)
             box.addWidget(w)
@@ -179,6 +181,9 @@ class StartFrom(QWidget):
         self.already.setText(
             f"Already in {run.label}: " + ", ".join(pass_label(p) for p in done) + "."
         )
+        older = earlier_run.weaker_plate_check(run)
+        self.older.setText(older)
+        self.older.setVisible(bool(older))
         problem = settings_problem(self._shot, run)
         self.differs.setText(problem)
         self.differs.setVisible(bool(problem))

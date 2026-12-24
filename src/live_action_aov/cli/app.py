@@ -636,8 +636,12 @@ def run_shot(
         was = earlier.report.shot
         first = was.frame_range[0] if first is None else first
         last = was.frame_range[1] if last is None else last
-        if display_transform is None and earlier.report.input is not None:
-            display_transform = earlier.report.input.display_transform
+        inp = earlier.report.input
+        if display_transform is None and inp is not None:
+            display_transform = inp.display_transform
+        # The aspect may have been typed in the app over a file that says 1.0.
+        if inp is not None and inp.pixel_aspect is not None:
+            pixel_aspect = inp.pixel_aspect
     plate_first, plate_last = frame_range
     work_first = plate_first if first is None else int(first)
     work_last = plate_last if last is None else int(last)

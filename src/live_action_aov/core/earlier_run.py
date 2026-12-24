@@ -241,6 +241,14 @@ def check_plate(run: EarlierRun, shot: Any) -> None:
         raise EarlierRunError(f"The plate files have changed since {run.label}. {_NEW_RUN}")
 
 
+def weaker_plate_check(run: EarlierRun) -> str:
+    """One line for the artist when the plate can only be checked by date."""
+    assert run.report.input is not None
+    if run.report.input.plate_files is not None:
+        return ""
+    return f"{run.label} is an older run: its plate files are checked by date only."
+
+
 def take_settings(run: EarlierRun, shot: Any) -> None:
     """Fill what the shot leaves on auto with what the earlier run used."""
     inp = run.report.input
@@ -435,6 +443,13 @@ def prepare(shot: Any, passes: list[Any]) -> Borrowed:
     notes: list[str] = []
     solve = load_camera(run)
     _check_camera(run, solve, notes)
+    assert run.report.input is not None
+    if run.report.input.pixel_aspect is None:
+        raise EarlierRunError(
+            f"The camera file of {run.label} does not say the pixel aspect of the plate. {_NEW_RUN}"
+        )
+    if weaker_plate_check(run):
+        notes.append(weaker_plate_check(run))
     masks, note = load_masks(run)
     if note:
         notes.append(note)
@@ -534,4 +549,5 @@ __all__ = [
     "prepare",
     "run_choices",
     "take_settings",
+    "weaker_plate_check",
 ]

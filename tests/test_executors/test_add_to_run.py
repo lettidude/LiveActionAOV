@@ -430,6 +430,14 @@ def test_older_runs_that_lack_a_fact(plate: Path, root: Path, tmp_path: Path) ->
     shutil.copytree(plate, other)
     _refused(other, root, "made from the plate in .*plate, and this shot reads")
 
+    cam = next((root / "v001" / "camera").glob("*.json"))
+    whole = cam.read_text(encoding="utf-8")
+    data = json.loads(whole)
+    data["shot"].pop("pixel_aspect")
+    cam.write_text(json.dumps(data), encoding="utf-8")
+    _refused(plate, root, "does not say the pixel aspect")
+    cam.write_text(whole, encoding="utf-8")
+
     log = next((root / "v001" / "logs").glob("*.log"))
     log.rename(log.with_suffix(".bak"))
     _refused(plate, root, "log of v001 is missing.*display transform")

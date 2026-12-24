@@ -149,6 +149,28 @@ def test_a_run_of_0_13_0_can_be_picked(window: main_window.MainWindow, shot: Sho
     _show(window, shot)
     _pick(window, "v001")
     assert shot.add_to == "v001" and add_problem(shot) == ""
+    row = window._inspector._start_from
+    assert "checked by date only" in row.older.text() and not row.older.isHidden()
+
+
+@pytest.mark.parametrize("older", [False, True], ids=["new report", "0.13.0"])
+def test_a_typed_pixel_aspect_is_carried_over(
+    window: main_window.MainWindow, shot: ShotState, older: bool
+) -> None:
+    """The file says square pixels; the artist typed 1.33 for the first run."""
+    _earlier(shot, pixel_aspect=1.33)
+    if older:
+        make_older(_root(shot) / "v001")
+    _show(window, shot)
+    assert shot.pixel_aspect == 1.0  # the shot loaded again, from the file
+    _pick(window, "v001")
+    row = window._inspector._start_from
+    assert "pixel aspect 1.33; this shot is now set to pixel aspect 1." in row.differs.text()
+    assert row.older.isHidden() is not older
+    row.use_btn.click()
+    assert shot.pixel_aspect == 1.33 and add_problem(shot) == ""
+    assert _shot_state_to_core_shot(shot).pixel_aspect == 1.33
+    assert window._inspector._pixel_aspect_spin.value() == 1.33
 
 
 def test_run_stops_with_the_reason(

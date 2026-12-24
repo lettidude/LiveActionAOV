@@ -3,6 +3,7 @@ contradicts it is refused with exit code 2."""
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -11,9 +12,10 @@ from typer.testing import CliRunner
 from live_action_aov.cli.app import app
 from live_action_aov.core.earlier_run import report_file
 from live_action_aov.core.registry import get_registry
+from live_action_aov.core.run_record import RunInput
 from live_action_aov.core.run_report import load_report
 from live_action_aov.io.oiio_io import HAS_OIIO
-from tests.fixtures.earlier_run import PASSES, H, N, W
+from tests.fixtures.earlier_run import PASSES, H, N, W, first_run, make_older
 
 pytestmark = pytest.mark.skipif(not HAS_OIIO, reason="OpenImageIO not installed")
 runner = CliRunner()
@@ -25,6 +27,14 @@ def _passes(monkeypatch: pytest.MonkeyPatch) -> None:
     reg.list_passes()
     for name, cls in PASSES.items():
         monkeypatch.setitem(reg._passes, name, cls)
+
+
+def report_input(version: Path) -> RunInput:
+    path = report_file(version)
+    assert path is not None
+    found = load_report(path).input
+    assert found is not None
+    return found
 
 
 def _run(plate: Path, out: Path, *more: str) -> tuple[int, str]:
@@ -52,6 +62,20 @@ def test_add_to(tmp_path: Path) -> None:
         assert rep.shot.proxy_long_edge == 64
         assert rep.input is not None and rep.input.display_transform
         assert rep.adds_to == ("v002" if to == "latest" else "v001")
+
+    # An aspect typed in the app over a file that says 1.0 is carried over.
+    for older in (False, True):
+        shot = first_run(plate, root / "v010", pixel_aspect=1.33)
+        assert shot.status == "done"
+        if older:
+            make_older(root / "v010")
+        code, text = _run(plate, out, "--passes", "splat_gsplat", "--add-to", "v010")
+        assert code == 0, text
+        comp = next((root / "v011").glob("*.comp.nk")).read_text(encoding="utf-8")
+        assert " 1.33 LiveActionAOV_" in comp
+        assert report_input(root / "v011").pixel_aspect == 1.33
+        for v in ("v010", "v011"):
+            shutil.rmtree(root / v)
 
     add = ("--passes", "splat_gsplat", "--add-to", "v001")
     for more, words in (
