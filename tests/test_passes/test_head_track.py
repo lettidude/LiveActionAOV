@@ -372,6 +372,22 @@ def test_not_installed_says_what_to_do(tmp_path: Path, monkeypatch: pytest.Monke
     assert "small or large" in HeadTrackPass.missing_setup({**p, "landmark_model": "huge"})
 
 
+def test_the_command_line_stops_before_any_work_when_not_installed(
+    test_plate_1080p: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from typer.testing import CliRunner
+
+    from live_action_aov.cli.app import app
+
+    monkeypatch.delenv("LAOV_HEAD_PYTHON", raising=False)
+    monkeypatch.setattr(gnm_bridge, "default_dir", lambda: tmp_path / "nothing")
+    out = tmp_path / "out"
+    args = ["run-shot", str(test_plate_1080p), "--passes", "head_track", "--out", str(out)]
+    res = CliRunner().invoke(app, args)
+    assert res.exit_code == 2 and "setup-head" in res.output
+    assert not list(out.rglob("*.exr"))
+
+
 def test_ready_with_small_even_when_large_is_not_there(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

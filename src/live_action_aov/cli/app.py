@@ -722,6 +722,16 @@ def run_shot(
         if pc.name in overrides:
             pc.params = {**pc.params, **overrides[pc.name]}
 
+    # Asked for by name and not set up here: say so now, not after the mattes.
+    for pc in job.passes:
+        if pc.name == "head_track":
+            from live_action_aov.passes.head.head_track import HeadTrackPass
+
+            why = HeadTrackPass.missing_setup(pc.params)
+            if why:
+                console.print(f"[red]{why}[/red]", highlight=False)
+                raise typer.Exit(code=2)
+
     console.print(
         f"[cyan]Running[/cyan] {shot.name} frames {frame_range[0]}..{frame_range[1]} "
         f"with passes: {pass_names}"
@@ -910,7 +920,7 @@ def doctor(
     from live_action_aov.passes.head.head_track import HeadTrackPass
 
     head_why = HeadTrackPass.missing_setup()
-    line(not head_why or None, "Head track", head_why or "ready (CPU)")
+    line(not head_why or None, "Head track", head_why.removeprefix("Head track: ") or "ready (CPU)")
     ltx_ok, ltx_msg = comfy_check({"comfy_url": comfy_url})
     line(
         ltx_ok or None,

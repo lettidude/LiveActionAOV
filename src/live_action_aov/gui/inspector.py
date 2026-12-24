@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -342,9 +343,11 @@ class InspectorPanel(QWidget):
         # Row widget per catalog entry: non-commercial rows hide while the
         # Models > "Show non-commercial models" setting is off.
         self._model_rows: dict[str, QWidget] = {}
+        self._model_notes: dict[str, QWidget] = {}  # the line under a row
         # "not installed" / "not downloaded" next to a pass that cannot run
         # here yet; filled by refresh_pass_setup().
         self._setup_markers: dict[str, QLabel] = {}
+        self._license_markers: dict[str, QLabel] = {}
         # The tick box under an entry ("Real metres"), by the entry's key.
         self._option_checks: dict[str, QCheckBox] = {}
         self._off_radios: dict[str, QRadioButton] = {}
@@ -450,6 +453,7 @@ class InspectorPanel(QWidget):
                 license_marker.setStyleSheet(
                     f"color: {colour}; font-size: 8pt; padding-right: 2px;"
                 )
+                self._license_markers[entry.key] = license_marker
                 setup_marker = QLabel("")
                 setup_marker.setVisible(False)
                 self._setup_markers[entry.key] = setup_marker
@@ -470,7 +474,8 @@ class InspectorPanel(QWidget):
                     note = QLabel(entry.note)
                     note.setStyleSheet("color: #8f9196; font-size: 8pt;")
                     note.setWordWrap(True)
-                    section_layout.addWidget(_indented(note))
+                    self._model_notes[entry.key] = _indented(note)
+                    section_layout.addWidget(self._model_notes[entry.key])
 
             passes_block.addWidget(section)
             # Wire the header click — late so the closure captures the
@@ -1008,9 +1013,11 @@ class InspectorPanel(QWidget):
         preview_row.addWidget(self._mask_preview_btn)
         preview_row.addWidget(self._mask_auto_preview_btn)
         preview_row.addSpacing(12)
-        preview_with_label = QLabel("with")
+        preview_with_label = QLabel("made with:")
         preview_with_label.setStyleSheet("color: #999;")
         preview_row.addWidget(preview_with_label)
+        preview_row.addStretch(1)
+        preview_with_row = QHBoxLayout()  # its own line: one row is wider than the panel
         for label, key, tip in (
             (
                 "Run engine",
@@ -1026,16 +1033,16 @@ class InspectorPanel(QWidget):
             b.setCheckable(True)
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False, k=key: self._on_preview_with(k))
-            preview_row.addWidget(b)
+            preview_with_row.addWidget(b)
             self._preview_with_btns[key] = b
         self._preview_with_btns["auto"].setChecked(True)
-        preview_row.addStretch(1)
+        preview_with_row.addStretch(1)
 
-        mask_btn_row = QHBoxLayout()
-        mask_btn_row.addWidget(self._mask_new_btn)
-        mask_btn_row.addWidget(self._mask_del_btn)
-        mask_btn_row.addWidget(self._mask_undo_btn)
-        mask_btn_row.addWidget(self._mask_clear_btn)
+        mask_btn_row = QGridLayout()  # two by two, for the same reason
+        mask_btn_row.addWidget(self._mask_new_btn, 0, 0)
+        mask_btn_row.addWidget(self._mask_del_btn, 0, 1)
+        mask_btn_row.addWidget(self._mask_undo_btn, 1, 0)
+        mask_btn_row.addWidget(self._mask_clear_btn, 1, 1)
 
         masks_layout = QVBoxLayout()
         masks_layout.setContentsMargins(8, 8, 8, 8)
@@ -1049,6 +1056,7 @@ class InspectorPanel(QWidget):
         masks_layout.addSpacing(6)
         masks_layout.addLayout(mask_btn_row)
         masks_layout.addLayout(preview_row)
+        masks_layout.addLayout(preview_with_row)
         # Too-many-points guardrail. Empirically verified on real plates:
         # 3+2 points → full-object mask (34.8% of frame); 50+ points → the
         # mask collapses to nearly nothing (1.6%). SAM's interactive
@@ -1738,7 +1746,10 @@ class InspectorPanel(QWidget):
         enabled = set(self._current.enabled_models) if self._current is not None else set()
         for key, row in self._model_rows.items():
             entry = find_entry(key)
-            row.setVisible(entry is None or entry.commercial or show or key in enabled)
+            visible = entry is None or entry.commercial or show or key in enabled
+            row.setVisible(visible)
+            if key in self._model_notes:
+                self._model_notes[key].setVisible(visible)
 
     def refresh_pass_setup(self) -> None:
         """Mark the passes this machine cannot run (yet). Read again after the
@@ -1757,7 +1768,14 @@ class InspectorPanel(QWidget):
             bad = [r for r in found if r.state == "missing"]
             late = [r for r in found if r.state == "download"]
             marker.setText("not installed" if bad else "not downloaded" if late else "")
-            marker.setToolTip("\n".join(r.reason for r in bad + late))
+            # One mark per row, or the tab gets wider than the panel: while a
+            # pass is not ready its "licence OK" moves to the tooltip. "NC" stays.
+            tips = [r.reason for r in bad + late]
+            licence = self._license_markers[key]
+            if entry is not None and entry.commercial:
+                licence.setVisible(not tips)
+                tips.append(licence.toolTip())
+            marker.setToolTip("\n".join(tips))
             marker.setStyleSheet(
                 f"color: {'#e0a040' if bad else '#8f9196'}; font-size: 8pt; padding-right: 4px;"
             )
