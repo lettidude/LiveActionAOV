@@ -260,21 +260,21 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
     "Head": [
         ModelEntry(
             "head_track",
-            "Head track - matte, 3D mesh, normals, UVs",
+            "Head track",
             "Apache-2.0",
             True,
             ("head_track",),
             params=(("landmark_model", "small"),),
-            note="A 3D head that follows the actor. Slow: it runs on the CPU, the graphics card stays free.",
+            note="Matte, 3D mesh, normals and UVs of the head. Slow: it runs on the CPU, the graphics card stays free.",
         ),
         ModelEntry(
             "head_track_large",
-            "Head track, hard shot - follows better through motion blur",
+            "Head track, hard shots",
             "Apache-2.0",
             True,
             ("head_track",),
             params=(("landmark_model", "large"),),
-            note="The same passes with a bigger landmark model. Much slower.",
+            note="The same passes, follows better through motion blur. Much slower.",
         ),
     ],
     "Cryptomatte": [
