@@ -6,23 +6,6 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Fixed
-- **Movies import with the right levels and colours.** The range (full or video) and the colour matrix
-  now follow the movie's own tags. Before, full-range movies (common for camera log footage) came in
-  with shifted exposure and contrast, and saturated colours were slightly off in most HD movies.
-  Without tags, a movie is read as video range, BT.709 for HD and larger, BT.601 below.
-- **10-bit and deeper movies keep their bit depth.** They used to come in at 8 bits.
-- **If you already imported a movie with an earlier build, import it again.** The new frames go to a
-  new folder (`source_v002`) and the old ones are left alone; the app tells you when it happens, and
-  also when you open a session that still uses old frames.
-
-### Added
-- The import log and `<name>.movie.json` say which range and matrix the movie is tagged with and which
-  ones were used.
-- **Sony clips: the camera's XML file gives the colourspace guess.** When the movie has no colour tags
-  and its `...M01.XML` sits next to it, the Colour tab suggests S-Log3 from there. It is a guess with a
-  question mark, like every movie colourspace, and you can override it.
-
 ## [0.13.0] — 2026-12-23
 
 Mattes that keep the small and late people, depth in metres that holds still, part of a shot
@@ -70,8 +53,14 @@ first list: those are the defaults that changed.
 ### Plates and shots
 - **PNG, JPG, TIFF and movie plates**, next to EXR. A movie (`.mov`, `.mp4`, `.mxf` and other common
   containers) is converted once to a 16-bit PNG sequence inside its shot folder; its timecode and
-  frame rate are kept. `liveaov run-shot` takes a movie file too. Movies are read at 8 bit and
-  without alpha for now. Colour is never changed on import: check the guess in the Colour tab.
+  frame rate are kept. `liveaov run-shot` takes a movie file too. Alpha is not read. Colour is never
+  changed on import: check the guess in the Colour tab.
+- **Movies keep their own levels, colours and bit depth.** Full or video range and the colour matrix
+  follow the movie's tags, and 10-bit stays 10-bit. Without tags a movie is read as video range,
+  BT.709 for HD and larger, BT.601 below. The log says what was found and what was used.
+- **Sony clips: the colourspace guess comes from the camera's own file.** When a movie has no colour
+  tags and its `...M01.XML` sits next to it, the Colour tab suggests the log curve written there, with
+  a question mark: check it, or override it.
 - **Choose what to import from a folder.** Drop a folder, or use *Add shot...*: every sequence and
   movie in it is listed with frame range, size and format. Tick what you want, each becomes a shot.
   A movie that looks like a preview of a sequence starts unticked.
