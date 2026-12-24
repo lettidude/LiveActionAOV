@@ -211,7 +211,8 @@ class ModelsDialog(QDialog):
             if m.licence.conditions:
                 terms = QLabel(
                     f"{m.label.split(' - ')[0]} - {m.licence.conditions} "
-                    f"({terms_note.link(m.licence.terms_url, 'terms')}). {m.licence.attribution}."
+                    f"({terms_note.link(m.licence.terms_url, 'terms')}). {m.licence.attribution}. "
+                    f"{m.note}".rstrip()
                 )
                 terms.setOpenExternalLinks(True)
                 terms.setWordWrap(True)

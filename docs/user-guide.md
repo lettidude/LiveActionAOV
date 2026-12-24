@@ -96,7 +96,7 @@ liveaov-gui
    - **Green / blue screen** (Chroma key) is the second entry; the other engines (BiRefNet Portrait / Matting / General, RVM) are under **Advanced** in the same menu.
    - **Depth:** *Video Depth Anything* is the steady one, with **Real metres** under it (on by default; off gives near / far only, with no unit). *MoGe-3* is sharper and works frame by frame.
    - **Camera:** *Camera + point cloud* gives the solved camera and a point cloud for Nuke; *Camera + point cloud + 3D background* gives the same plus the Gaussian splat of the set.
-   - **Normals:** *MoGe-3* is the default. *NormalCrafter* works on the whole clip; for paid work it asks for a free registration with Stability AI, and a note explains it the first time.
+   - **Normals:** *MoGe-3* is the default. *NormalCrafter* works on the whole clip and wants a big card (32 GB class; it has not been tested on smaller ones). For paid work it asks for a free registration with Stability AI, and a note explains it the first time.
    - **licence OK** beside a pass is about commercial use only, not about being installed. **terms** means paid work is fine on the conditions written under the pass. **research only** (hidden until you turn it on in the Models window) means research, not paid work. While a pass is not installed or not downloaded that mark shows instead, with the licence in its tooltip.
    - A pass marked **not installed** needs something this machine does not have; hover for what to do. Run asks whether to go on without it.
    - SAM finds only the names you list (Masks tab, *Found by name*); an empty field means the default list shown there. The field takes comma-separated concepts (e.g. `person, red car`) driving both the matte and the Cryptomatte.

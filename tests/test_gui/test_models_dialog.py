@@ -8,9 +8,10 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 
 from live_action_aov.gui import models_dialog as md
+from live_action_aov.gui.pass_catalog import PASS_CATALOG
 from live_action_aov.models import manager as mm
 
 
@@ -79,3 +80,13 @@ def test_inspector_hides_noncommercial_passes(
     monkeypatch.setattr(md, "show_noncommercial", lambda: True)
     panel.apply_noncommercial_visibility()
     assert not panel._model_rows["dsine"].isHidden()
+
+
+def test_normalcrafter_says_it_wants_a_big_card(qapp: QApplication, tmp_path: Path) -> None:
+    """The same words in the Passes tab, the Models window and before a download."""
+    entry = next(e for e in PASS_CATALOG["Normals"] if e.key == "normalcrafter")
+    spec = mm.load_manifest().get("normalcrafter")
+    assert "big card" in entry.note and entry.note == spec.note
+    dlg = md.ModelsDialog(dirs=mm.CacheDirs.from_root(tmp_path))
+    assert any(spec.note in label.text() for label in dlg.findChildren(QLabel))
+    assert any(spec.note in line for line in mm.licence_lines(spec))

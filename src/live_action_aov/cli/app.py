@@ -415,7 +415,8 @@ def run_shot(
             "--normals-backend",
             help="Backend for the semantic `normals` pass. Default: moge3 (MIT, "
             "sharp, per frame). `normalcrafter` (MIT+Apache-2.0+SVD-Community) works on the "
-            "whole clip; paid work has conditions, printed when it runs. `dsine` is lighter, "
+            "whole clip and wants a big card (32 GB class); paid work has conditions, printed "
+            "when it runs. `dsine` is lighter, "
             "for research only.",
         ),
     ] = "moge3",

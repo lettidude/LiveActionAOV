@@ -14,6 +14,7 @@ uses [semantic versioning](https://semver.org/).
   first, and where the terms are. *Show non-commercial models* is now *Show research-only models*; which
   models it hides (DSINE, DepthCrafter, DepthPro) and how they ask before a run have not changed.
 - The run report and the EXR header keep NormalCrafter's conditions for paid work.
+- The app and the docs say that NormalCrafter wants a big card.
 
 ### Fixed
 - NormalCrafter runs on clips shorter than 14 frames.

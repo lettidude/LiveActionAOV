@@ -69,6 +69,7 @@ def test_new_install_shows_normalcrafter_and_its_line(
     line = panel._model_notes["normalcrafter"].findChild(QLabel)
     assert STABILITY.line in line.text() and STABILITY.url in line.text()
     assert STABILITY.attribution in line.text()
+    assert "big card" in line.text()
     for key in ("dsine", "depthcrafter", "depthpro"):
         assert panel._model_rows[key].isHidden(), key
 
