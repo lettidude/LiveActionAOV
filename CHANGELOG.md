@@ -7,15 +7,18 @@ uses [semantic versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
-- **Full-range movies import with the right levels.** Movies recorded in full range (common for camera
-  log footage) came in with shifted exposure and contrast. They now keep their levels and their full
-  bit depth (10-bit stays 10-bit). Other movies import exactly as before.
-- **If 0.13.0 already converted such a movie, import it again.** The new frames go to a new folder
-  (`source_v002`) and the old ones are left alone; the app tells you when it happens. Saved sessions
-  keep using the old frames until you import the movie again.
+- **Movies import with the right levels and colours.** The range (full or video) and the colour matrix
+  now follow the movie's own tags. Before, full-range movies (common for camera log footage) came in
+  with shifted exposure and contrast, and saturated colours were slightly off in most HD movies.
+  Without tags, a movie is read as video range, BT.709 for HD and larger, BT.601 below.
+- **10-bit and deeper movies keep their bit depth.** They used to come in at 8 bits.
+- **If you already imported a movie with an earlier build, import it again.** The new frames go to a
+  new folder (`source_v002`) and the old ones are left alone; the app tells you when it happens, and
+  also when you open a session that still uses old frames.
 
 ### Added
-- The import log and `<name>.movie.json` say which range the movie is tagged with and which one was used.
+- The import log and `<name>.movie.json` say which range and matrix the movie is tagged with and which
+  ones were used.
 - **Sony clips: the camera's XML file gives the colourspace guess.** When the movie has no colour tags
   and its `...M01.XML` sits next to it, the Colour tab suggests S-Log3 from there. It is a guess with a
   question mark, like every movie colourspace, and you can override it.

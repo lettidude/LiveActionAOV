@@ -135,7 +135,7 @@ def test_add_shot_browser_shows_files_and_takes_a_folder(
     assert dlg.chosen_path() == tmp_path
 
 
-def test_full_range_movie_uses_new_frames_and_tells_once(
+def test_movie_with_old_frames_uses_new_ones_and_tells_once(
     qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from live_action_aov.gui import shot_list
@@ -154,7 +154,7 @@ def test_full_range_movie_uses_new_frames_and_tells_once(
     head = b"YUV4MPEG2 W64 H32 F24:1 Ip A1:1 C422p10 XCOLORRANGE=FULL\n"
     movie.write_bytes(head + (b"FRAME\n" + luma + chroma) * 2)
     source = tmp_path / "log_utility" / "source"
-    convert_movie(movie, source, full_range=False)  # what 0.13.0 left there
+    convert_movie(movie, source, legacy=True)  # what the first build left there
 
     reg = ShotRegistry()
     (shot,) = ShotListPanel(reg).import_path(movie)
@@ -162,3 +162,12 @@ def test_full_range_movie_uses_new_frames_and_tells_once(
     assert len(said) == 1 and str(source) in said[0]
     (again,) = ShotListPanel(ShotRegistry()).import_path(movie)
     assert again.folder == shot.folder and len(said) == 1
+    # A session saved with the old frames says so when it is opened.
+    from live_action_aov.gui.session_io import load_session, save_session
+
+    save_session(tmp_path / "new.json", [shot])
+    assert load_session(tmp_path / "new.json")[1] == []
+    shot.folder = source
+    save_session(tmp_path / "old.json", [shot])
+    shots, warnings = load_session(tmp_path / "old.json")
+    assert len(shots) == 1 and len(warnings) == 1 and "import the movie again" in warnings[0]

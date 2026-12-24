@@ -605,10 +605,10 @@ def run_shot(
             console.print("  frames already converted, reusing them")
         console.print(f"  frames in {converted.folder}")
         console.print(f"  levels: {converted.levels}")
-        if converted.wrong_levels_folder is not None:
+        if converted.outdated_folder is not None:
             console.print(
-                "[yellow]  An earlier version converted this movie with wrong levels. Those "
-                f"frames are kept in {converted.wrong_levels_folder}; this run does not use "
+                "[yellow]  An earlier version converted this movie with wrong levels or colours. Those "
+                f"frames are kept in {converted.outdated_folder}; this run does not use "
                 "them.[/yellow]"
             )
         folder = converted.folder

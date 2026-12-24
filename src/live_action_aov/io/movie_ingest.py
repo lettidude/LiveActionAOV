@@ -10,19 +10,24 @@ it is imported and the run then reads those frames like any other plate. The
 frames live inside the shot's output folder (`<shot folder>/source/`), so a
 movie plate never writes next to the movie or into another plate's folder.
 
-Decoder: the FFmpeg build that ships inside `opencv-python-headless` (already
-a LiveActionAOV dependency). That build is LGPL-2.1 and contains no GPL
-components; nothing else is bundled. It hands frames over as 8-bit RGB.
+Decoder: the FFmpeg build that ships with PySide6 (`io.movie_libav`), or the
+one inside `opencv-python-headless` for the few formats that need no colour
+matrix (8-bit RGB, palette, grey) and as the fallback. Both are LGPL-2.1
+builds of packages LiveActionAOV already depends on, without GPL components;
+nothing else is bundled.
 
-Levels: that decoder reads most full-range movies (many cameras record log
-this way) as if they were video range. Those, and only those, are decoded by
-`io.movie_libav` instead: right levels, and the movie's full bit depth. A
-movie without a range tag is taken as video range, the usual convention. The
-range found and the range used are logged and kept in `<name>.movie.json`.
+Levels and colour matrix: used as the movie is tagged. Without a tag: video
+range, BT.709 for HD and larger, BT.601 below, the usual conventions. What was
+found and what was used is logged and kept in `<name>.movie.json`. 8-bit
+movies give 8-bit frames, deeper ones keep their full bit depth.
+
+Fallback: without a known PySide6 FFmpeg the movie is decoded by OpenCV, at 8
+bits and with its fixed BT.601 matrix, which is corrected afterwards. The range
+cannot be read there; the log warns.
 
 Intermediate: 16-bit PNG.
 - lossless for what the decoder delivers (8-bit codes x 257, read back exactly;
-  10 and 12-bit codes spread over 0..65535);
+  deeper ones spread over 0..65535);
 - an integer, display-referred container for display-referred video: an EXR
   would claim scene-linear (OpenImageIO stamps every untagged EXR as linear),
   the exact "lying tag" we warn artists about;
@@ -58,10 +63,13 @@ MOVIE_FIRST_FRAME = 1001
 SOURCE_DIR = "source"
 SIDECAR_SUFFIX = ".movie.json"
 DECODER_NAME = "FFmpeg (LGPL-2.1 build bundled with opencv-python-headless)"
-_SIDECAR_VERSION = 1
-#: Full-range movies decoded with the right levels. A version 1 folder of such
-#: a movie has wrong levels and is never reused.
-_SIDECAR_VERSION_FULL_RANGE = 2
+#: 1 = everything through OpenCV: range and matrix tags ignored.
+_SIDECAR_VERSION_LEGACY = 1
+#: 2 = range and matrix as tagged. Version 1 frames are never reused for it.
+_SIDECAR_VERSION = 2
+
+#: Small files and quick to write, for photographic frames.
+_PNG_FILTER_UP = 32
 
 _log = logging.getLogger(__name__)
 
@@ -104,25 +112,29 @@ class ConvertedMovie:
     info: MovieInfo
     reused: bool = False
     extra: dict[str, Any] = field(default_factory=dict)
-    #: One line for the log: the range found in the movie and the range used.
+    #: One line for the log: range and matrix, as found and as used.
     levels: str = ""
-    #: Folder of an earlier conversion with wrong levels, left untouched.
-    wrong_levels_folder: Path | None = None
+    #: Folder of an earlier conversion with wrong levels or colours, untouched.
+    outdated_folder: Path | None = None
 
 
 @dataclass(frozen=True)
-class _Levels:
-    """Which decoder a movie needs, and what the artist is told about it."""
+class _Recipe:
+    """How a movie is decoded, and what the artist is told about it."""
 
+    route: str  # "libav", "opencv" (no matrix needed), "fallback", "legacy"
     range_found: str  # "full", "video", "none" (no tag), "unknown" (not readable)
     range_used: str  # "full", "video"
-    accurate: bool  # decoded by `io.movie_libav`
-    bit_depth: int  # of the converted frames
+    matrix_found: str  # "BT.709", ..., "none", "unknown", "code 10"
+    matrix_used: str  # "BT.709", "BT.601", "BT.2020", "" (RGB: none needed)
+    matrix_code: int = 1
+    bit_depth: int = 8  # of the converted frames
     note: str = ""
+    chroma_place: int = 0
 
     @property
     def version(self) -> int:
-        return _SIDECAR_VERSION_FULL_RANGE if self.accurate else _SIDECAR_VERSION
+        return _SIDECAR_VERSION_LEGACY if self.route == "legacy" else _SIDECAR_VERSION
 
     @property
     def label(self) -> str:
@@ -132,14 +144,26 @@ class _Levels:
             "none": "no range tag",
             "unknown": "range could not be read",
         }[self.range_found]
-        text = f"{found}, read as {self.range_used} range, {self.bit_depth} bits per channel"
-        return f"{text} ({self.note})" if self.note else text
+        parts = [f"{found}, read as {self.range_used} range"]
+        if self.matrix_used:
+            matrix = {
+                "none": "no matrix tag",
+                "unknown": "matrix could not be read",
+            }.get(self.matrix_found, f"matrix tagged {self.matrix_found}")
+            parts.append(f"{matrix}, {self.matrix_used} used")
+        parts.append(f"{self.bit_depth} bits per channel")
+        if self.note:
+            parts.append(self.note)
+        return "; ".join(parts)
 
     def as_json(self) -> dict[str, Any]:
         return {
             "range_found": self.range_found,
             "range_used": self.range_used,
+            "matrix_found": self.matrix_found,
+            "matrix_used": self.matrix_used,
             "decoded_bit_depth": self.bit_depth,
+            "fallback": self.route == "fallback",
             "note": self.note,
         }
 
@@ -454,21 +478,75 @@ def read_sidecar(folder: Path) -> dict[str, Any] | None:
     return None
 
 
-def _probe_levels(movie: Path, full_range: bool) -> _Levels:
-    if not full_range:
-        return _Levels("unknown", "video", False, 8, "range check turned off")
+def _pick_matrix(tag: int | None, width: int, height: int) -> tuple[str, str, int]:
+    """(found, used, code) for a matrix tag; without a usable one the picture
+    size decides, like video players do."""
+    from live_action_aov.io.movie_libav import MATRICES
+
+    if tag in MATRICES:
+        name = MATRICES[tag][0]
+        return name, name, tag
+    code = 1 if width >= 1280 or height > 576 else 6
+    # 0 = "RGB" and 2 = "unspecified": no information for a YUV picture.
+    found = "none" if tag in (None, 0, 2) else f"code {tag}"
+    return found, MATRICES[code][0], code
+
+
+def _recipe_for(movie: Path, info: MovieInfo, legacy: bool) -> _Recipe:
+    if legacy:
+        return _Recipe("legacy", "unknown", "video", "unknown", "BT.601", 6, 8, "tags ignored")
     from live_action_aov.io import movie_libav
 
     try:
-        found = movie_libav.probe_levels(movie)
+        fmt = movie_libav.probe_format(movie)
     except (movie_libav.LibavError, movie_libav.LibavUnavailableError) as e:
-        return _Levels("unknown", "video", False, 8, str(e))
-    tag = found.range_tag or "none"
-    if found.opencv_misses_full_range:
-        return _Levels(tag, "full", True, found.bit_depth)
-    # What the OpenCV decoder does with it: `yuvj` and RGB are full range.
-    video = found.pix_fmt.startswith("yuv") and not found.pix_fmt.startswith("yuvj")
-    return _Levels(tag, "video" if video else "full", False, 8)
+        return _fallback_recipe(movie, info, str(e))
+    if fmt.kind == "other" or (fmt.kind == "rgb" and fmt.bit_depth <= 8):
+        return _Recipe("opencv", fmt.range_tag or "none", "full", "none", "")
+    if fmt.kind == "rgb":
+        return _Recipe(
+            "libav", fmt.range_tag or "none", "full", "none", "", bit_depth=fmt.bit_depth
+        )
+    found, used, code = _pick_matrix(
+        fmt.matrix_tag if fmt.matrix_tag is not None else info.colour_matrix,
+        info.width,
+        info.height,
+    )
+    return _Recipe(
+        "libav",
+        fmt.range_tag or "none",
+        "full" if fmt.range_tag == "full" else "video",
+        found,
+        used,
+        code,
+        fmt.bit_depth,
+        chroma_place=fmt.chroma_place,
+    )
+
+
+#: OpenCV's pixel format tags that are YUV (first bytes).
+_OPENCV_YUV_TAGS = (b"I420", b"YV12", b"Y42B", b"444P", b"YUY2", b"UYVY", b"Y41B", b"Y3", b"Y4")
+
+
+def _fallback_recipe(movie: Path, info: MovieInfo, reason: str) -> _Recipe:
+    import cv2
+
+    cap = _open_capture(movie)
+    try:
+        tag = int(cap.get(cv2.CAP_PROP_CODEC_PIXEL_FORMAT)).to_bytes(4, "little", signed=False)
+        jpeg = _fourcc_str(cap.get(cv2.CAP_PROP_FOURCC)).lower() in ("mjpg", "jpeg")
+    except (OverflowError, ValueError):
+        tag, jpeg = b"", False
+    finally:
+        cap.release()
+    if not tag.startswith(_OPENCV_YUV_TAGS):
+        return _Recipe("fallback", "unknown", "video", "unknown", "", note=reason)
+    if jpeg and info.colour_matrix is None:  # the JPEG format itself says BT.601
+        found, used, code = "BT.601", "BT.601", 6
+    else:
+        found, used, code = _pick_matrix(info.colour_matrix, info.width, info.height)
+        found = "unknown" if found == "none" else found
+    return _Recipe("fallback", "unknown", "video", found, used, code, note=reason)
 
 
 def _load_sidecar(folder: Path, stem: str) -> dict[str, Any] | None:
@@ -479,15 +557,23 @@ def _load_sidecar(folder: Path, stem: str) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
-def _folder_for(movie: Path, dest: Path, stem: str, version: int) -> tuple[Path, Path | None]:
+def _usable_for(data: dict[str, Any], recipe: _Recipe) -> bool:
+    """Were these frames made the way `recipe` would make them (or better)?"""
+    if data.get("version") != recipe.version:
+        return False
+    was_fallback = bool((data.get("levels") or {}).get("fallback"))
+    return recipe.route == "fallback" or not was_fallback
+
+
+def _folder_for(movie: Path, dest: Path, stem: str, recipe: _Recipe) -> tuple[Path, Path | None]:
     """Where a conversion of this kind goes, and the older folder of this very
     movie it replaces.
 
-    `dest`, unless that holds frames of the same movie name made with other
-    levels: those stay as they are and the new ones go to `<dest>_v002`, ...
+    `dest`, unless that holds frames of the same movie name made in another
+    way: those stay as they are and the new ones go to `<dest>_v002`, ...
     """
     folder, older, n = dest, None, 1
-    while (data := _load_sidecar(folder, stem)) is not None and data.get("version") != version:
+    while (data := _load_sidecar(folder, stem)) is not None and not _usable_for(data, recipe):
         if data.get("source") == _source_stamp(movie):
             older = older or folder
         n += 1
@@ -495,11 +581,20 @@ def _folder_for(movie: Path, dest: Path, stem: str, version: int) -> tuple[Path,
     return folder, older
 
 
-def _existing_conversion(movie: Path, dest: Path, stem: str, version: int) -> ConvertedMovie | None:
+def frames_are_outdated(folder: Path) -> bool:
+    """True for the frames of a movie that were converted with wrong levels or
+    colours by an earlier version."""
+    data = read_sidecar(folder)
+    return data is not None and data.get("version") == _SIDECAR_VERSION_LEGACY
+
+
+def _existing_conversion(
+    movie: Path, dest: Path, stem: str, recipe: _Recipe
+) -> ConvertedMovie | None:
     data = _load_sidecar(dest, stem)
     if data is None:
         return None
-    if data.get("version") != version or data.get("source") != _source_stamp(movie):
+    if not _usable_for(data, recipe) or data.get("source") != _source_stamp(movie):
         return None
     first, last = data["frame_range"]
     pattern = data["pattern"]
@@ -530,13 +625,46 @@ def _frames_opencv(movie: Path) -> Generator[np.ndarray, None, None]:
         cap.release()
 
 
-def _frames_full_range(movie: Path, info: MovieInfo) -> Generator[np.ndarray, None, None]:
-    """Every frame as uint16 RGB with full-range levels, the same way up as
-    the OpenCV decoder gives it."""
+def _matrix_correction(code: int) -> np.ndarray:
+    """RGB made with BT.601 -> RGB made with matrix `code` (3 x 3)."""
+    import numpy as np
+
+    def to_ycc(kr: float, kb: float) -> np.ndarray:
+        luma = np.array([kr, 1.0 - kr - kb, kb])
+        return np.stack(
+            [
+                luma,
+                (np.array([0.0, 0.0, 1.0]) - luma) / (2.0 * (1.0 - kb)),
+                (np.array([1.0, 0.0, 0.0]) - luma) / (2.0 * (1.0 - kr)),
+            ]
+        )
+
+    weights = {1: (0.2126, 0.0722), 9: (0.2627, 0.0593)}.get(code, (0.299, 0.114))
+    return np.asarray(np.linalg.inv(to_ycc(*weights)) @ to_ycc(0.299, 0.114))
+
+
+def _frames_fallback(movie: Path, recipe: _Recipe) -> Generator[np.ndarray, None, None]:
+    """OpenCV's frames with its fixed BT.601 matrix replaced by the right one."""
+    import numpy as np
+
+    if recipe.matrix_used in ("", "BT.601"):
+        yield from _frames_opencv(movie)
+        return
+    m = _matrix_correction(recipe.matrix_code).astype(np.float32)
+    for px in _frames_opencv(movie):
+        rgb = (px // 257).astype(np.float32) @ m.T
+        yield np.clip(np.rint(rgb), 0, 255).astype(np.uint16) * 257
+
+
+def _frames_libav(
+    movie: Path, info: MovieInfo, recipe: _Recipe
+) -> Generator[np.ndarray, None, None]:
+    """Every frame as uint16 RGB, range and matrix as in `recipe`, the same
+    way up as the OpenCV decoder gives it."""
     import cv2
     import numpy as np
 
-    from live_action_aov.io.movie_libav import LibavError, decode_full_range
+    from live_action_aov.io.movie_libav import LibavError, decode_rgb
 
     cap = _open_capture(movie)
     try:
@@ -547,8 +675,15 @@ def _frames_full_range(movie: Path, info: MovieInfo) -> Generator[np.ndarray, No
         cap.release()
     quarter_turns = {90: 3, 180: 2, 270: 1}.get(turn, 0)  # np.rot90 turns left
     try:
-        for rgb in decode_full_range(movie):
-            px = np.ascontiguousarray(np.rot90(rgb, quarter_turns)) if quarter_turns else rgb
+        for rgb in decode_rgb(
+            movie,
+            matrix=recipe.matrix_code,
+            full_range=recipe.range_used == "full",
+            chroma_place=recipe.chroma_place,
+        ):
+            px = rgb.astype(np.uint16) * 257 if rgb.dtype == np.uint8 else rgb
+            if quarter_turns:
+                px = np.ascontiguousarray(np.rot90(px, quarter_turns))
             if px.shape[:2] != (info.height, info.width):
                 raise MovieError(f"{movie.name}: the picture size changes inside the movie")
             yield px
@@ -564,7 +699,7 @@ def convert_movie(
     progress: Callable[[int, int], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
     compression_level: int = 1,
-    full_range: bool = True,
+    legacy: bool = False,
 ) -> ConvertedMovie:
     """Decode `movie` into `dest/<name>.####.png` (16-bit), once.
 
@@ -573,48 +708,43 @@ def convert_movie(
     is called per frame; `cancelled()` returning True stops the conversion
     and removes nothing already written (a later call starts over).
 
-    Full-range movies come out with the right levels and their full bit depth;
-    `full_range=False` ignores the range tag, as 0.13.0 did. When `dest` holds
-    frames that 0.13.0 made of such a movie, they are not touched: the new
-    frames go to `<dest>_v002` (see the returned `folder` and
-    `wrong_levels_folder`).
+    Range and colour matrix follow the movie's tags; `legacy=True` ignores them
+    and decodes everything through OpenCV, as the first builds did. When `dest`
+    holds frames of this movie made in another way, they are not touched: the
+    new ones go to `<dest>_v002` (see the returned `folder` and
+    `outdated_folder`).
     """
     import OpenImageIO as oiio
 
     movie = Path(movie)
     dest = Path(dest)
     stem = movie.stem
-    levels = _probe_levels(movie, full_range)
-    if full_range and levels.range_found == "unknown":
-        # Converted on a machine that could read the range: nothing to redo.
-        done = _existing_conversion(movie, dest, stem, _SIDECAR_VERSION_FULL_RANGE)
-        if done is not None:
-            done.levels = "full range, converted before"
-            return done
-    dest, older = _folder_for(movie, dest, stem, levels.version)
-    if not levels.accurate:
-        older = None  # nothing wrong with full-range frames of another run
+    info = probe_movie(movie)
+    recipe = _recipe_for(movie, info, legacy)
+    dest, older = _folder_for(movie, dest, stem, recipe)
+    if legacy:
+        older = None  # the frames elsewhere are the better ones
     _log.log(
-        logging.WARNING if levels.range_found == "unknown" and full_range else logging.INFO,
+        logging.WARNING if recipe.route == "fallback" else logging.INFO,
         "Movie levels of %s: %s",
         movie.name,
-        levels.label,
+        recipe.label,
     )
     if older is not None:
         _log.warning(
-            "%s was converted before with wrong levels. Those frames are kept in %s; use %s.",
+            "%s was converted before with wrong levels or colours. "
+            "Those frames are kept in %s; use %s.",
             movie.name,
             older,
             dest,
         )
-    reuse = _existing_conversion(movie, dest, stem, levels.version)
+    reuse = _existing_conversion(movie, dest, stem, recipe)
     if reuse is not None:
-        reuse.levels, reuse.wrong_levels_folder = levels.label, older
+        reuse.levels, reuse.outdated_folder = recipe.label, older
         return reuse
 
-    info = probe_movie(movie)
     decoder = DECODER_NAME
-    if levels.accurate:
+    if recipe.route == "libav":
         from live_action_aov.io import movie_libav
 
         decoder = movie_libav.DECODER_NAME
@@ -632,7 +762,12 @@ def convert_movie(
 
     n_expected = max(info.frames, 1)
     written = 0
-    frames = _frames_full_range(movie, info) if levels.accurate else _frames_opencv(movie)
+    if recipe.route == "libav":
+        frames = _frames_libav(movie, info, recipe)
+    elif recipe.route == "fallback":
+        frames = _frames_fallback(movie, recipe)
+    else:
+        frames = _frames_opencv(movie)
     try:
         while True:
             if cancelled is not None and cancelled():
@@ -645,6 +780,7 @@ def convert_movie(
             ch = 1 if px.ndim == 2 else px.shape[2]
             spec = oiio.ImageSpec(w, h, ch, oiio.UINT16)
             spec.attribute("png:compressionLevel", int(compression_level))
+            spec.attribute("png:filter", _PNG_FILTER_UP)
             spec.attribute("Software", "LiveActionAOV movie import")
             spec.attribute("laov:source_movie", str(movie))
             spec.attribute("laov:movie_colour_tags", colour_tags_label(info))
@@ -652,8 +788,7 @@ def convert_movie(
             if camera:
                 spec.attribute("laov:movie_colorspace_from", "camera file")
             spec.attribute("laov:decoder", decoder)
-            if levels.accurate:
-                spec.attribute("laov:movie_levels", levels.label)
+            spec.attribute("laov:movie_levels", recipe.label)
             spec.attribute("FramesPerSecond", fps_attr)
             if tc_start is not None and info.tc_rate:
                 spec.attribute("timecode", frames_to_timecode(tc_start + written, info.tc_rate))
@@ -677,13 +812,13 @@ def convert_movie(
     frame_range = (first_frame, first_frame + written - 1)
     data = {
         "kind": "laov-movie-frames",
-        "version": levels.version,
+        "version": recipe.version,
         "source": _source_stamp(movie),
         "pattern": pattern,
         "frame_range": list(frame_range),
         "intermediate": "PNG 16-bit, pixels as decoded (no colour change)",
         "decoder": decoder,
-        "levels": levels.as_json(),
+        "levels": recipe.as_json(),
         "colorspace_from_tags": colour,
         "colorspace_from_camera_file": camera,
         "colour_tags": colour_tags_label(info),
@@ -691,7 +826,7 @@ def convert_movie(
     }
     sidecar_path(dest, stem).write_text(json.dumps(data, indent=2), encoding="utf-8")
     return ConvertedMovie(
-        dest, pattern, frame_range, info, levels=levels.label, wrong_levels_folder=older
+        dest, pattern, frame_range, info, levels=recipe.label, outdated_folder=older
     )
 
 
@@ -715,6 +850,7 @@ __all__ = [
     "colourspace_from_tags",
     "convert_movie",
     "frame_pattern",
+    "frames_are_outdated",
     "frames_to_timecode",
     "movie_shot_root",
     "probe_movie",
