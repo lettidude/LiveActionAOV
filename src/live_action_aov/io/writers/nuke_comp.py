@@ -255,6 +255,7 @@ class HeadGeo:
     #: The OBJ sequence (`...head.####.obj`). Not the USD: a ReadGeo2 that
     #: comes from a script opens a USD with none of its objects selected.
     rel_path: str
+    made_by: str = ""  # "large model", for the label
 
 
 def _q(s: str) -> str:
@@ -657,6 +658,7 @@ def render_comp_script(
     # --- head track: the fitted head through its own camera, over the plate ---
     if head_geo is not None:
         hx = x
+        made_by = f"\\n{_q(head_geo.made_by)}" if head_geo.made_by else ""
         s.lines.append(head_geo.camera.rstrip())
         s.lines[-1] = re.sub(
             r"\n xpos [^\n]*\n ypos [^\n]*", f"\n xpos {hx + 220}\n ypos -250", s.lines[-1]
@@ -671,7 +673,7 @@ def render_comp_script(
                 "display wireframe",
                 "render_mode wireframe",
                 "name Head_mesh",
-                'label "the tracked head\\n(camera space, metres)"',
+                f'label "the tracked head{made_by}\\n(camera space, metres)"',
                 f"xpos {hx}",
                 "ypos -400",
             ],

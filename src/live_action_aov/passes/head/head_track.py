@@ -65,8 +65,8 @@ from live_action_aov.post.head_matte import is_person_label
 _log = logging.getLogger(__name__)
 
 #: A time code is a frame number. A whole number of codes per second, as in
-#: the camera track's USD: with 23.976 Nuke's GeoImport reads the mesh one
-#: frame early.
+#: the camera track's USD: Nuke's GeoImport reads the time code at
+#: `frame * codes per second / 24`, so only 24 lands on the frame.
 USD_FPS = 24
 _GL = np.array([1.0, -1.0, -1.0])  # OpenCV camera axes -> Y up, -Z forward
 
@@ -90,6 +90,9 @@ class HeadTrackPass(UtilityPass):
     # Runs after SAM when it is in the job: it knows then whether a person
     # matte will hold the head matte in.
     optional_artifacts = ["sam3_hard_masks"]
+    # Which landmark model was asked for and which one made the head: goes
+    # into the header of every EXR.
+    provides_artifacts = ["head_track_info"]
     device_support = DeviceSupport(devices=("cpu",), mac=MacSupport.CPU)
 
     produces_channels = [
@@ -229,7 +232,11 @@ class HeadTrackPass(UtilityPass):
                 if i == len(tries) - 1:
                     raise
                 _log.warning("Head track: the large landmark model failed (%s); using small.", e)
-                self._fallback = {"wanted": wanted, "used": tries[i + 1], "reason": str(e)[:300]}
+                self._fallback = {
+                    "wanted": wanted,
+                    "used": tries[i + 1],
+                    "reason": _short_reason(e),
+                }
                 continue
             self._used = choice
             return fit
@@ -368,6 +375,12 @@ class HeadTrackPass(UtilityPass):
         )
         self._worker.run(gnm_bridge.find_python(self.params), "usd", job, 600.0)
 
+    def emit_artifacts(self) -> dict[str, dict[int, Any]]:
+        if not self._frames:
+            return {}
+        info = {"used": self._used, "asked": gnm_bridge.landmark_choice(self.params)}
+        return {"head_track_info": dict.fromkeys(self._frames, info)}
+
     # --- report ---
     def _details(self, cam: head_geo.PlateCamera) -> dict[str, Any]:
         s = self._state
@@ -376,6 +389,8 @@ class HeadTrackPass(UtilityPass):
             "format": "laov.head_track/1",
             "space": "camera space, metres, Y up, the camera looks down -Z",
             "landmark_model": self._used,
+            "landmark_model_asked": gnm_bridge.landmark_choice(self.params),
+            "fallback_reason": self._fallback["reason"] if self._fallback else "",
             "camera": {
                 "focal_mm": round(cam.focal_mm, 6),
                 "haperture_mm": round(cam.haperture_mm, 6),
@@ -447,6 +462,13 @@ class HeadTrackPass(UtilityPass):
 
 def _any(a: np.ndarray) -> bool:
     return bool(np.isfinite(a).any())
+
+
+def _short_reason(e: BaseException) -> str:
+    """The line that says what went wrong, not the whole traceback."""
+    lines = [x.strip() for x in str(e).splitlines() if x.strip()]
+    said = [x for x in lines if "Error" in x or "error" in x.split(":")[0]]
+    return (said or lines or [type(e).__name__])[-1][:300]
 
 
 def _num(v: Any) -> float | None:

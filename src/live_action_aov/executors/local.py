@@ -19,6 +19,7 @@ Responsibilities:
 from __future__ import annotations
 
 import datetime as _dt
+import json
 import logging
 import shutil
 import time
@@ -1454,6 +1455,7 @@ def _write_comp_script(
         head = HeadGeo(
             camera=Path(head_cam).read_text(encoding="utf-8"),
             rel_path=seq.relative_to(sidecar_dir).as_posix(),
+            made_by=_head_made_by(shot.sidecars.get("head_json")),
         )
     out = Path(sidecar_dir) / file_name(shot, "comp", "nk")
     return write_comp_script(
@@ -1507,6 +1509,16 @@ def _matte_info(
         if "sam3_hard_masks" in provides:
             info.detector = engine_name(pr.engine or cls.name)
     return info
+
+
+def _head_made_by(info: Any) -> str:
+    """The comp's words for the landmark model behind the head."""
+    try:
+        d = json.loads(Path(info).read_text(encoding="utf-8"))
+        used, asked = str(d["landmark_model"]), str(d["landmark_model_asked"])
+    except (OSError, TypeError, KeyError, ValueError):
+        return ""
+    return f"{used} model" + (f", NOT the {asked} one asked for" if used != asked else "")
 
 
 def _base_attrs(
@@ -1574,6 +1586,12 @@ def _base_attrs(
     elif artifacts.get("depth_norm_min") and artifacts.get("depth_norm_max"):
         base[f"{METADATA_NAMESPACE}/depth/space"] = "relative"
         base[f"{METADATA_NAMESPACE}/depth/unit"] = "normalized_per_clip"
+    # The head track: the landmark model that made the head, and the one asked
+    # for (they differ when the pass had to use the smaller one).
+    head = next(iter((artifacts.get("head_track_info") or {}).values()), None)
+    if head:
+        base[f"{METADATA_NAMESPACE}/head_track/landmark_model"] = str(head["used"])
+        base[f"{METADATA_NAMESPACE}/head_track/landmark_model_asked"] = str(head["asked"])
     # Matte-pass metadata (Phase 3). Detector + refiner identities are
     # stamped from the per-pass loop later; this block adds the richer
     # matte-specific attrs: the concept list from SAM 3, the per-slot hero

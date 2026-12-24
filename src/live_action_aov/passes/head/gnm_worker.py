@@ -21,6 +21,7 @@ error here, never a download. The GNM calls are at the pinned commit of
 
 from __future__ import annotations
 
+import gc
 import json
 import sys
 import time
@@ -28,6 +29,8 @@ from pathlib import Path
 from typing import Any
 
 NO_FACE = 3  # exit code: the footage has no face the landmark model can find
+NO_MEMORY = 4  # exit code: the machine ran out of memory (RAM), also after waiting
+MEMORY_WAITS = (30, 90)  # seconds before each new try
 
 
 def _say(msg: str) -> None:
@@ -39,6 +42,25 @@ def _need(path: str) -> Path:
     if not p.exists():
         raise FileNotFoundError(f"model file not found: {p}")
     return p
+
+
+def _is_out_of_memory(e: BaseException) -> bool:
+    return isinstance(e, MemoryError) or "RESOURCE_EXHAUSTED" in str(e)
+
+
+def _patient(step: Any, name: str, waits: tuple[int, ...] = MEMORY_WAITS) -> Any:
+    """Run a step; when the machine is out of memory, wait and try it again,
+    so a passing shortage does not throw away the steps already done."""
+    for wait in waits:
+        try:
+            return step()
+        except Exception as e:
+            if not _is_out_of_memory(e):
+                raise
+        gc.collect()
+        _say(f"{name}: not enough memory, trying again in {wait} s")
+        time.sleep(wait)
+    return step()
 
 
 def fit(job: dict[str, Any]) -> int:
@@ -123,10 +145,21 @@ def fit(job: dict[str, Any]) -> int:
         ("first pose", pnp_initializer.GNMPnPInitializer(gnm_np=gnm_np)),
         ("fit", fitter),
     ]
+    # Each step's model goes as soon as the step is done: the fit needs none.
+    del landmark_model, gmr_model, detector, tracker, fitter
     col, params = collection_module.Collection(), parameters_module.FittingParameters()
-    for name, stage in stages:
+    while stages:
+        name, stage = stages.pop(0)
         t = time.time()
-        col, params = stage.process(col, params)
+        try:
+            col, params = _patient(lambda s=stage, c=col, p=params: s.process(c, p), name)
+        except Exception as e:
+            if not _is_out_of_memory(e):
+                raise
+            print(f"not enough memory in step: {name}", file=sys.stderr, flush=True)
+            return NO_MEMORY
+        del stage
+        gc.collect()
         timings[name] = time.time() - t
         _say(f"{name}: {timings[name]:.1f} s")
         if name == "landmarks" and not np.any(np.asarray(col.landmarks.weights) > 0):

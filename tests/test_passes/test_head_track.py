@@ -176,6 +176,44 @@ def test_large_falls_back_to_small_and_says_so(fake: _Fake) -> None:
     assert rep["fallbacks"][0]["wanted"] == "large" and rep["fallbacks"][0]["used"] == "small"
     assert "out of memory" in rep["fallbacks"][0]["reason"]
     assert rep["summary"]["landmark_model"] == "small"
+    info = next(iter(p.emit_artifacts()["head_track_info"].values()))
+    assert info == {"used": "small", "asked": "large"}
+
+
+@pytest.mark.skipif(not HAS_OIIO, reason="OpenImageIO not installed")
+def test_a_fallback_is_never_quiet(fake: _Fake, test_plate_1080p: Path, tmp_path: Path) -> None:
+    """Asked for large, got small: the report, the EXR, the head's own file
+    and the comp script all say so."""
+    import OpenImageIO as oiio
+
+    fake.fail_large = True
+    job = _job(test_plate_1080p, tmp_path, ["head_track"])
+    job.passes[0].params["landmark_model"] = "large"
+    live_action_aov.run(job)
+    run = Path(job.shot.output_dir or "")
+    rep = json.loads(next((run / "logs").glob("*report*.json")).read_text(encoding="utf-8"))
+    entry = next(p for p in rep["passes"] if p["name"] == "head_track")
+    assert entry["status"] == "fell_back" and "small" in entry["engine"]
+    note = next(h for h in rep["needs_human"] if h["kind"] == "fallback")
+    assert "small" in note["reason"] and "out of memory" in note["reason"]
+    assert "head_track -> small" in rep["summary"]
+    spec = oiio.ImageInput.open(str(run / "passes" / "head_v001.utility.0002.exr")).spec()
+    assert spec.getattribute("liveaov/head_track/landmark_model") == "small"
+    assert spec.getattribute("liveaov/head_track/landmark_model_asked") == "large"
+    info = json.loads((run / "head" / "head_v001.head.json").read_text(encoding="utf-8"))
+    assert info["landmark_model"] == "small" and info["landmark_model_asked"] == "large"
+    assert "out of memory" in info["fallback_reason"]
+    comp = (run / "head_v001.comp.nk").read_text(encoding="utf-8")
+    assert "small model, NOT the large one asked for" in comp
+
+
+def test_the_reason_is_the_error_not_the_traceback() -> None:
+    from live_action_aov.passes.head.head_track import _short_reason
+
+    e = RuntimeError(
+        "Head track worker failed (exit 1): x\n  File a.py, line 3\nValueError: bad K\nINFO: bye"
+    )
+    assert _short_reason(e) == "ValueError: bad K"
 
 
 def test_the_plate_frames_do_not_outlive_a_failure(
@@ -368,6 +406,42 @@ def test_the_models_are_opt_in_downloads_with_size_and_licence() -> None:
     for s in specs:
         assert s.downloadable and not s.default_set and s.licence.id == "Apache-2.0"
         assert s.total_bytes > 0 and all(f.sha256 for f in s.files)
+
+
+def test_a_passing_memory_shortage_does_not_lose_the_steps_done(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from live_action_aov.passes.head import gnm_worker
+
+    waited: list[int] = []
+    monkeypatch.setattr(gnm_worker.time, "sleep", waited.append)
+    tries = iter([RuntimeError("RESOURCE_EXHAUSTED: Out of memory"), MemoryError()])
+
+    def step() -> str:
+        for e in tries:
+            raise e
+        return "done"
+
+    assert gnm_worker._patient(step, "fit") == "done" and waited == [30, 90]
+
+    def broken() -> None:
+        raise ValueError("something else")
+
+    with pytest.raises(ValueError):  # any other error is not waited for
+        gnm_worker._patient(broken, "fit")
+    assert waited == [30, 90]
+
+
+def test_out_of_memory_is_said_in_plain_words(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    script = tmp_path / "worker.py"
+    script.write_text(f"raise SystemExit({gnm_bridge.NO_MEMORY})", encoding="utf-8")
+    monkeypatch.setattr(gnm_bridge, "WORKER", script)
+    with pytest.raises(RuntimeError, match="not enough memory"):
+        gnm_bridge.Worker().run(sys.executable, "fit", tmp_path / "job.json", 60)
 
 
 def test_the_worker_gets_no_gpu(monkeypatch: pytest.MonkeyPatch) -> None:

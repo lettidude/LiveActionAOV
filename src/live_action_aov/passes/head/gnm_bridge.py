@@ -34,6 +34,7 @@ _log = logging.getLogger(__name__)
 WORKER = Path(__file__).with_name("gnm_worker.py")
 ENV_PYTHON = "LAOV_HEAD_PYTHON"
 NO_FACE = 3  # the worker's exit code when no frame has a face
+NO_MEMORY = 4  # ... and when the machine is out of memory (RAM)
 
 SHAPE_MODEL = "gnm_v4_head"
 GMR_MODEL = "gmr_v4_head"
@@ -182,6 +183,10 @@ class Worker:
                 r.join(timeout=5.0)
         if code == NO_FACE:
             raise NoFaceError("Head track: no face found in these frames.")
+        if code == NO_MEMORY:
+            raise RuntimeError(
+                "not enough memory (RAM): close other programs, or run fewer frames at a time"
+            )
         if code != 0:
             raise RuntimeError(f"Head track worker failed (exit {code}): {''.join(errors)[-1500:]}")
 
