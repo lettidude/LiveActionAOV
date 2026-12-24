@@ -170,12 +170,12 @@ as it is (the log says so).
 Off by default. **Passes tab > Head** fits a 3D head to the actor (Google GNM, Apache-2.0) and
 writes it as passes and as geometry. It needs its own environment and models once: see
 [install](install.md#head-track-optional-cpu). It is slow and runs on the CPU, so the graphics card
-is free for something else. *Hard shot* uses a bigger landmark model: slower again, for motion blur
+is free for something else. *Head track, hard shots* uses a bigger landmark model: slower again, for motion blur
 or a face that is often covered.
 
 | Channel | What it is |
 |---|---|
-| `head.alpha` | the head's matte, held inside the run's person matte (`mask.person`), so what covers the head stays out of it. Run it together with a matte: alone, it is the whole head shape |
+| `head.alpha` | the head's matte, held inside the run's person matte (`mask.person`), so an object in front of the head stays out of it; the actor's own hair and hands stay in. Run it together with a matte: alone, it is the whole head shape |
 | `head_N.x/y/z` | normals in camera space, the same convention as `N`: +X right, +Y up, +Z toward the camera, unit length |
 | `head.Z` | distance along the lens axis in metres, 0 where there is no head |
 | `head_uv.x/y` | texture coordinates of the head, UDIM tiles 1001 to 1007 |

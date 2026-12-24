@@ -326,7 +326,7 @@ LiveActionAOV's own environment and no graphics memory is used.
    interpreter.
 2. Download the models in the **Models** window (or `uv run liveaov models`):
    *GNM v4 head shape*, *GMR v4 first head fit* and *GLR v4 landmarks, small*.
-   *GLR v4 landmarks, large* is only for the *hard shot* setting. All are
+   *GLR v4 landmarks, large* is only for *Head track, hard shots*. All are
    Apache-2.0 and need no login. The pass never downloads anything by itself.
 
 `uv run liveaov doctor` says whether it is ready.
