@@ -27,6 +27,7 @@ from platformdirs import user_data_dir
 
 from live_action_aov.gui.shot_state import ClickInstance, ShotState
 from live_action_aov.io.colorspace_detect import DetectedColorspace
+from live_action_aov.io.movie_ingest import frames_are_outdated
 
 SESSION_VERSION = 1
 SESSION_SUFFIX = ".laov.json"
@@ -253,6 +254,11 @@ def load_session(path: Path) -> tuple[list[ShotState], list[str]]:
         if not shot.folder.is_dir():
             warnings.append(f"Skipped '{shot.name}' — plate folder missing: {shot.folder}")
             continue
+        if shot.source_movie is not None and frames_are_outdated(shot.folder):
+            warnings.append(
+                f"'{shot.name}' uses movie frames converted with wrong levels or colours "
+                "by an earlier version: import the movie again"
+            )
         shots.append(shot)
     return shots, warnings
 

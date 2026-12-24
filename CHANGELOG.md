@@ -77,8 +77,14 @@ first list: those are the defaults that changed.
 ### Plates and shots
 - **PNG, JPG, TIFF and movie plates**, next to EXR. A movie (`.mov`, `.mp4`, `.mxf` and other common
   containers) is converted once to a 16-bit PNG sequence inside its shot folder; its timecode and
-  frame rate are kept. `liveaov run-shot` takes a movie file too. Movies are read at 8 bit and
-  without alpha for now. Colour is never changed on import: check the guess in the Colour tab.
+  frame rate are kept. `liveaov run-shot` takes a movie file too. Alpha is not read. Colour is never
+  changed on import: check the guess in the Colour tab.
+- **Movies keep their own levels, colours and bit depth.** Full or video range and the colour matrix
+  follow the movie's tags, and 10-bit stays 10-bit. Without tags a movie is read as video range,
+  BT.709 for HD and larger, BT.601 below. The log says what was found and what was used.
+- **Sony clips: the colourspace guess comes from the camera's own file.** When a movie has no colour
+  tags and its `...M01.XML` sits next to it, the Colour tab suggests the log curve written there, with
+  a question mark: check it, or override it.
 - **Choose what to import from a folder.** Drop a folder, or use *Add shot...*: every sequence and
   movie in it is listed with frame range, size and format. Tick what you want, each becomes a shot.
   A movie that looks like a preview of a sequence starts unticked.

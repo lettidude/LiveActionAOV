@@ -371,6 +371,17 @@ class ShotListPanel(QWidget):
         finally:
             progress.close()
 
+        if converted.outdated_folder is not None and not converted.reused:
+            QMessageBox.information(
+                self,
+                "Movie converted again",
+                f"An earlier version converted {movie.name} with wrong levels or "
+                f"colours. This shot uses new frames:\n{converted.folder}\n\n"
+                f"The old frames are untouched in:\n{converted.outdated_folder}\n\n"
+                "Shots and sessions made from them still use the old frames: import the movie "
+                "again there. You can delete the old folder when nothing needs it.",
+            )
+
         first_png = converted.folder / converted.pattern.replace(
             "####", f"{converted.frame_range[0]:04d}"
         )
