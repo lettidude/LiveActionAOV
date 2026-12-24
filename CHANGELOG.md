@@ -6,6 +6,20 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Head track (new, off by default)
+- **A 3D head that follows the actor**, with Google's GNM head model (Apache-2.0): Passes tab > *Head*,
+  or `head_track` on the command line. One head per shot.
+- **As passes** in the utility EXR: `head.alpha` (held inside the person matte when the run has one),
+  `head_N` (normals, same convention as `N`), `head.Z` in metres and `head_uv` (texture coordinates).
+- **As geometry** in `head/`: the animated mesh as USD and as an OBJ sequence, with the camera it lines
+  up with. No camera track needed.
+- **In the comp script**: the head passes, and the mesh over the plate through its own camera.
+- **The run report lists the frames to check by eye**: the face hidden, blurred or moving fast.
+- It runs on the **CPU** in its own environment, so the graphics card stays free. It is slow. A second
+  setting for hard shots uses a bigger landmark model and is slower still.
+- Set it up once with `liveaov setup-head`, then get its models in the Models window. Nothing is
+  downloaded without your click.
+
 ## [0.13.0] — 2026-12-23
 
 Mattes that keep the small and late people, depth in metres that holds still, part of a shot
@@ -128,20 +142,6 @@ first list: those are the defaults that changed.
   card goes to SAM 3 instead of spilling into system RAM (`sam31_no_spill: false` for the old
   behaviour). On Windows, memory held by other programs is not counted: close them for a heavy shot.
 - **`liveaov setup-sam31`** installs the SAM 3.1 environment in a folder the matte pass finds by itself.
-
-### Head track (new, off by default)
-- **A 3D head that follows the actor**, with Google's GNM head model (Apache-2.0): Passes tab > *Head*,
-  or `head_track` on the command line. One head per shot.
-- **As passes** in the utility EXR: `head.alpha` (held inside the person matte when the run has one),
-  `head_N` (normals, same convention as `N`), `head.Z` in metres and `head_uv` (texture coordinates).
-- **As geometry** in `head/`: the animated mesh as USD and as an OBJ sequence, with the camera it lines
-  up with. No camera track needed.
-- **In the comp script**: the head passes, and the mesh over the plate through its own camera.
-- **The run report lists the frames to check by eye**: the face hidden, blurred or moving fast.
-- It runs on the **CPU** in its own environment, so the graphics card stays free. It is slow. A second
-  setting for hard shots uses a bigger landmark model and is slower still.
-- Set it up once with `liveaov setup-head`, then get its models in the Models window. Nothing is
-  downloaded without your click.
 
 ### Steadier passes over time
 - **Steady any pass with the run's own motion** (opt-in, command line for now):
