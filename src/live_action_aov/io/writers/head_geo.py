@@ -35,7 +35,7 @@ class PlateCamera:
     def win_translate(self) -> tuple[float, float]:
         """Nuke's window translate, in halves of the film back's width."""
         half = self.haperture_mm / 2.0
-        return -self.offset_x_mm / half, -self.offset_y_mm / half
+        return self.offset_x_mm / half, self.offset_y_mm / half
 
 
 def plate_camera(

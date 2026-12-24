@@ -26,7 +26,8 @@ and the shot's tooltip (the row gets a flag with the count of items that need a 
 
 `needs_human` kinds: `run_failed`, `pass_failed`, `pass_skipped`, `verdict` (a FAILED or WEAK pass), `fallback` (a
 pass did not run the engine it was asked for), `non_commercial`, `matte_collapse` (an object lost or shrunk to a
-sliver on frames X-Y), `camera_gap` (frames without a camera pose), `concept_not_found`.
+sliver on frames X-Y), `camera_gap` (frames without a camera pose), `concept_not_found`, and from the head track `head_occluded`,
+`head_fast_motion`, `head_unsteady` (frames of the head to check by eye).
 
 ## Verdicts and thresholds
 

@@ -1445,22 +1445,14 @@ def _write_comp_script(
         except ValueError:
             pts_rel = tex_rel = None
     head: HeadGeo | None = None
-    head_cam, mesh = shot.sidecars.get("head_camera_nk"), shot.sidecars.get("head_usd")
-    if head_cam is not None:
-        if mesh is not None:
-            head_rel = Path(mesh).relative_to(sidecar_dir).as_posix()
-        elif "head_obj" in shot.sidecars:
-            first_obj = Path(shot.sidecars["head_obj"])
-            pad = "#" * frame_padding(shot.sequence_pattern)
-            head_rel = (
-                (first_obj.parent / file_name(shot, "head", "obj", frame=pad))
-                .relative_to(sidecar_dir)
-                .as_posix()
-            )
-        else:
-            head_rel = ""
-        if head_rel:
-            head = HeadGeo(camera=Path(head_cam).read_text(encoding="utf-8"), rel_path=head_rel)
+    head_cam, mesh = shot.sidecars.get("head_camera_nk"), shot.sidecars.get("head_obj")
+    if head_cam is not None and mesh is not None:
+        pad = "#" * frame_padding(shot.sequence_pattern)
+        seq = Path(mesh).parent / file_name(shot, "head", "obj", frame=pad)
+        head = HeadGeo(
+            camera=Path(head_cam).read_text(encoding="utf-8"),
+            rel_path=seq.relative_to(sidecar_dir).as_posix(),
+        )
     out = Path(sidecar_dir) / file_name(shot, "comp", "nk")
     return write_comp_script(
         out,

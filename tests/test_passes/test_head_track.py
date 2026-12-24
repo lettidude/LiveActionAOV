@@ -37,7 +37,7 @@ def _sphere(n: int = 40) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 def _fit(n: int, size: tuple[int, int], lost: tuple[int, ...] = (), step: float = 0.0) -> dict:
     v, quads, uv = _sphere()
     w, h = size
-    k = np.array([[FX * w / W, 0, w / 2], [0, FX * h / H, h / 2], [0, 0, 1.0]])
+    k = np.array([[FX * w / W, 0, w / 2], [0, FX * w / W, h / 2], [0, 0, 1.0]])
     verts = np.stack([v + np.array([step * i, 0.0, DEPTH]) for i in range(n)]).astype(np.float32)
     marks = verts[:, ::40]
     pts = marks[..., :2] / marks[..., 2:] * k[[0, 1], [0, 1]] + k[:2, 2]
@@ -297,8 +297,8 @@ def test_plate_camera_keeps_the_lens_through_a_crop() -> None:
     off = head_geo.plate_camera(2000.0, 2000.0, (1024.0 + 512.0, 540.0 - 128.0), (2048.0, 1080.0))
     # The lens axis is right of the picture's centre, and above it.
     assert off.offset_x_mm < 0 < -off.offset_y_mm
-    assert off.win_translate[0] == pytest.approx(0.5)
-    assert off.win_translate[1] == pytest.approx(0.125)
+    assert off.win_translate[0] == pytest.approx(-0.5)
+    assert off.win_translate[1] == pytest.approx(-0.125)
 
 
 def test_obj_shares_uvs_and_reads_back(tmp_path: Path) -> None:
@@ -449,7 +449,7 @@ def test_run_writes_exr_geometry_comp_and_report(
     assert usd_job["frames"] == [1, 2, 3] and usd_job["fps"] == USD_FPS
 
     comp = (run / "head_v001.comp.nk").read_text(encoding="utf-8")
-    assert '/head/head_v001.head.usdc"' in comp and "name Head_mesh" in comp
+    assert '/head/obj/head_v001.head.####.obj"' in comp and "name Head_mesh" in comp
     assert "in1 head_N" in comp and "in2 head\n" in comp
     assert "<b>head_track 3D</b>" in comp and comp.count("{") == comp.count("}")
 

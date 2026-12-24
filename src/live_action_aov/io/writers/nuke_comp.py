@@ -252,7 +252,9 @@ class HeadGeo:
     """The head track's geometry: camera space, so it needs only its camera."""
 
     camera: str  # a `Camera2 {...}` node (`head_geo.nuke_camera`)
-    rel_path: str  # the USD, or the OBJ sequence (`...head.####.obj`)
+    #: The OBJ sequence (`...head.####.obj`). Not the USD: a ReadGeo2 that
+    #: comes from a script opens a USD with none of its objects selected.
+    rel_path: str
 
 
 def _q(s: str) -> str:
@@ -383,6 +385,8 @@ def render_comp_script(
         " inputs 0",
         f" first_frame {first}",
         f" last_frame {last}",
+        # A geometry sequence is read at the script's frame on opening.
+        *([f" frame {first}"] if head_geo is not None else []),
         f' format "{fmt}"',
         # The plate's colourspace name belongs to Nuke's own config: under
         # another one (a studio's OCIO default) the Read would not find it.
