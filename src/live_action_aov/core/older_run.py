@@ -34,16 +34,16 @@ def read_input(folder: Path, rep: Any) -> RunInput:
     """How an older run read its plate. `plate_files` stays None: see
     `check_plate_dates`."""
     used = str(rep.shot.colorspace or "auto")
-    if used == "auto":
-        raise EarlierRunError(
-            f"{folder.name} was made with the colourspace on auto, and its report does not say "
-            f"which one was used. {_NEW_RUN}"
-        )
     on = _display_transform(folder)
     if on is None:
         raise EarlierRunError(
             f"The log of {folder.name} is missing, so it cannot be told whether the display "
             f"transform was on. {_NEW_RUN}"
+        )
+    if on and used == "auto":  # off: the pixels are used as they are
+        raise EarlierRunError(
+            f"{folder.name} was made with the colourspace on auto, and its report does not say "
+            f"which one was used. {_NEW_RUN}"
         )
     return RunInput(
         display_transform=on,

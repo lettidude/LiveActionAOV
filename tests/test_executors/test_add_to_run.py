@@ -455,6 +455,25 @@ def test_older_run_with_masks_gone(plate: Path, root: Path) -> None:
     _refused(plate, root, "not complete")
 
 
+def test_older_run_on_auto_colourspace(plate: Path, root: Path) -> None:
+    """Fine when the display transform was off (the colourspace was not used),
+    refused when it was on or when no log says."""
+    off: dict[str, Any] = {"apply_display_transform": False, "colorspace": "auto"}
+    first_run(plate, root / "v001", ("t_matte", "t_camera", "splat_gsplat"), **off)
+    make_older(root / "v001")
+    assert add_run(plate, root / "v002", root / "v001", **off).status == "done"
+    for f in range(1, N + 1):
+        for a, b in zip(_splat(root / "v001", f), _splat(root / "v002", f), strict=True):
+            np.testing.assert_array_equal(a, b)
+    log = next((root / "v001" / "logs").glob("*.log"))
+    log.rename(log.with_suffix(".bak"))
+    _refused(plate, root, "cannot be told whether the display transform was on", **off)
+
+    first_run(plate, root / "v003", colorspace="auto")
+    make_older(root / "v003")
+    _refused(plate, root, "colourspace on auto", to="v003")
+
+
 def test_older_run_without_the_transform(plate: Path, root: Path) -> None:
     first_run(plate, root / "v001", apply_display_transform=False)
     make_older(root / "v001")
