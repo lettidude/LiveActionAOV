@@ -1156,7 +1156,7 @@ class MainWindow(QMainWindow):
         # Keep the percentage visible AND the stage label — compositors
         # want to see "Pass 2/3: Depth Anything v2" not just 67%.
         # In the words of the app, like the Skip menu ("Camera + point cloud").
-        plain = re.sub(r"\w+", lambda m: pass_label(m[0]), label)
+        plain = re.sub(r"\w+", _plain_name, label)
         self._progress_text = f"{int(fraction * 100)}%  —  {plain}"
         self._progress.setFormat(self._progress_text)
         # Mirror to the log panel so a hidden progress bar still leaves
@@ -1271,6 +1271,10 @@ def run_mark(issues: tuple[PassIssue, ...]) -> str:
     if states:
         return "fallback"
     return "skipped" if any(i.by_user for i in issues) else ""
+
+
+def _plain_name(word: re.Match[str]) -> str:
+    return pass_label(word[0])
 
 
 def _swap_ltx_for_vitmatte(shot: ShotState) -> bool:
