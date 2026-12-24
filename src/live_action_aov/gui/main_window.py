@@ -840,7 +840,7 @@ class MainWindow(QMainWindow):
                 return
         # Models with conditions for paid work: a note the first time only.
         terms_note.show_once(
-            self, terms_note.entries_with_terms(k for s in queue for k in s.enabled_models)
+            self, terms_note.entries_with_terms(k for s in queue for k in s.run_models)
         )
         # Passed validation — mark queued shots as 'queued' state, then
         # kick the first one.
@@ -975,7 +975,7 @@ class MainWindow(QMainWindow):
                     "research only - skipped; press Run to confirm them."
                 )
                 continue
-            for entry in terms_note.entries_with_terms(shot.enabled_models):
+            for entry in terms_note.entries_with_terms(shot.run_models):
                 if entry.terms is not None and not terms_note.is_seen(entry.terms):
                     self._log_panel.append_lifecycle(
                         f"{entry.label.split(' - ')[0]} - {entry.terms.line} ({entry.terms.url})"

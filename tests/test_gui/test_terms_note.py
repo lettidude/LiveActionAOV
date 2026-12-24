@@ -150,3 +150,20 @@ def test_got_it_is_remembered(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not terms_note.is_seen(STABILITY)
     terms_note.mark_seen(STABILITY)
     assert terms_note.is_seen(STABILITY)
+
+
+def test_no_note_when_the_run_only_adds_the_background(
+    window: main_window.MainWindow,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    noted: list[str],
+    boxes: list[str],
+    submitted: list[ShotState],
+) -> None:
+    """Start from: v001 with NormalCrafter ticked: it does not run."""
+    monkeypatch.setattr(main_window, "add_problem", lambda _s: "")
+    shot = _shot(tmp_path, "normalcrafter")
+    window._registry.add(shot)
+    shot.add_to = "v001"
+    window._on_submit_clicked()
+    assert submitted == [shot] and boxes == [] and noted == []
