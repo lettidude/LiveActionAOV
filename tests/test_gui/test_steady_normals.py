@@ -47,6 +47,7 @@ def test_the_job_steadies_only_the_per_frame_normals() -> None:
         **off["moge3"],
         "stabilise": "blend",
         "stabilise_window": 5,
+        "stabilise_soft_edges": True,
         "stabilise_channels": ["N.x", "N.y", "N.z"],
     }
     assert on["flow"] == off["flow"]

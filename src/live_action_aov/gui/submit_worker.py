@@ -556,6 +556,7 @@ def _build_pass_configs(state: ShotState) -> list[PassConfig]:
 _STEADY_NORMALS_PARAMS: dict[str, Any] = {
     "stabilise": "blend",
     "stabilise_window": 5,
+    "stabilise_soft_edges": True,
     "stabilise_channels": [CH_N_X, CH_N_Y, CH_N_Z],
 }
 

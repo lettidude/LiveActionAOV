@@ -558,6 +558,11 @@ class LocalExecutor(Executor):
                                 if stab_mode == "median_mean"
                                 else {}
                             ),
+                            **(
+                                {"soft_edges": True}
+                                if stab_mode == "blend" and merged.get("stabilise_soft_edges")
+                                else {}
+                            ),
                         },
                     )
                 )
@@ -1631,6 +1636,8 @@ def _base_attrs(
         base[f"{METADATA_NAMESPACE}/smooth/{key}/applied_to"] = ",".join(p["applied_to"])
         base[f"{METADATA_NAMESPACE}/smooth/{key}/mode"] = str(p["params"].get("mode", ""))
         base[f"{METADATA_NAMESPACE}/smooth/{key}/window"] = int(p["params"].get("window", 0))
+        if p["params"].get("soft_edges"):
+            base[f"{METADATA_NAMESPACE}/smooth/{key}/soft_edges"] = 1
 
     # Position derivation — lives under `position/`.
     positions = [p for p in applied_post if p["name"] == "position_from_depth"]
