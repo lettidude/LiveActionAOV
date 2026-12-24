@@ -960,8 +960,8 @@ class MainWindow(QMainWindow):
                 continue
             if _collect_nc_entries([shot]):
                 self._log_panel.append_error(
-                    f"'{shot.name}' was ticked during the batch and uses models for research "
-                    "and personal use only - skipped; press Run to confirm them."
+                    f"'{shot.name}' was ticked during the batch and uses models for "
+                    "research only - skipped; press Run to confirm them."
                 )
                 continue
             for entry in terms_note.entries_with_terms(shot.enabled_models):
@@ -1236,14 +1236,14 @@ def _confirm_nc_consent(parent: QMainWindow, entries: list[tuple[str, str, str]]
     """
     lines = [f"  • {shot} — {label}  ({tag})" for shot, label, tag in entries]
     msg = (
-        "These models are for research and personal use only (licence in brackets):\n\n"
+        "These models are for research only (licence in brackets):\n\n"
         + "\n".join(lines)
         + "\n\nTheir results are not for paid work. For a paid job, press Cancel and "
-        "pick another model.\n\nRun them for research or personal use?"
+        "pick another model.\n\nRun them for research?"
     )
     reply = QMessageBox.question(
         parent,
-        "Research and personal use only",
+        "Research only",
         msg,
         QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
         QMessageBox.StandardButton.Cancel,

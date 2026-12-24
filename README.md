@@ -77,7 +77,7 @@ Updating later: `.\update.bat` or `./update.sh`. Studio machines with no interne
 ## First shot, in the app
 
 1. Drop a plate folder (or a movie) on the shot list, or press **Add shot...** and pick a frame, a movie or a folder. When a folder holds several sequences or movies, a short list asks which ones to import. The viewport shows what the models will see.
-2. Press **Use the recommended set**, or tick the passes yourself. The defaults are fine for paid work. NormalCrafter asks for a free registration first (a note tells you once). Models for research and personal use only are hidden until you turn them on, and ask before each run.
+2. Press **Use the recommended set**, or tick the passes yourself. The defaults are fine for paid work. NormalCrafter asks for a free registration first (a note tells you once). Models for research only are hidden until you turn them on, and ask before each run.
 3. In the **Masks** tab, say what to find by name (People, People + vehicles, or the default list) and add your own objects: a box or 2-6 clicks, preview the mask before you commit. Each object can have its own soft-edge engine and its own `matte.rgba` slot.
 4. **Run**. Watch the log, or go for a coffee. The Output tab is one setting for every shot of the session; a single shot's frame range and crop live in **This shot**.
 5. Right-click the shot, **Preview output**, and scrub every layer over the plate. Or open the `.comp.nk` in Nuke.
@@ -231,7 +231,7 @@ LiveActionAOV is glue and comp sense on top of research that other people publis
 
 Powered by Stability AI (NormalCrafter). A copy of the Stability AI Community License and its notice ship with the app, in [`src/live_action_aov/licences/stability_ai_community/`](src/live_action_aov/licences/stability_ai_community/).
 
-For research and personal use only, not for paid work: [DSINE](https://github.com/baegwangbin/DSINE) (Imperial College London), [DepthCrafter](https://github.com/Tencent/DepthCrafter) (Tencent), [Depth Pro](https://github.com/apple/ml-depth-pro) (Apple ML Research licence for the weights), [MatAnyone](https://github.com/pq-yang/MatAnyone) (NTU S-Lab). The app hides them until you turn on *Show research-only models* in the Models window; on the command line add `--allow-noncommercial`.
+For research only, not for paid work: [DSINE](https://github.com/baegwangbin/DSINE) (Imperial College London), [DepthCrafter](https://github.com/Tencent/DepthCrafter) (Tencent), [Depth Pro](https://github.com/apple/ml-depth-pro) (Apple ML Research licence for the weights), [MatAnyone](https://github.com/pq-yang/MatAnyone) (NTU S-Lab). The app hides them until you turn on *Show research-only models* in the Models window; on the command line add `--allow-noncommercial`.
 
 Under the hood: [OpenImageIO](https://github.com/AcademySoftwareFoundation/OpenImageIO), [OpenColorIO](https://github.com/AcademySoftwareFoundation/OpenColorIO) and OpenEXR from the Academy Software Foundation, PyTorch, Hugging Face `transformers`, Qt for Python, `uv`, [OpenCV](https://github.com/opencv/opencv-python) (its FFmpeg build, LGPL-2.1, decodes movie plates), and [ComfyUI](https://github.com/comfyanonymous/ComfyUI), which runs LTX as your own separate server.
 

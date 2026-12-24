@@ -140,7 +140,7 @@ uv tool install "git+https://github.com/lettidude/LiveActionAOV@v0.5.1" --torch-
 
 # EVERY PASS — adds the optional backends (DepthCrafter, NormalCrafter,
 # Video Depth Anything, DepthPro, MatAnyone2). ~4 GB more for diffusers +
-# accelerate. Some are for research and personal use only (see licensing below).
+# accelerate. Some are for research only (see licensing below).
 uv tool install "live-action-aov[all] @ git+https://github.com/lettidude/LiveActionAOV@v0.5.1" --torch-backend=auto
 ```
 
@@ -410,7 +410,7 @@ Each model has its own licence. There are three cases:
   together), after a free registration with Stability AI. Above that, ask
   Stability AI for a licence. The app tells you once; the command line prints
   the line at each run, and the run report keeps it.
-- **research only**: for research and personal use, not for paid work.
+- **research only**: for research, not for paid work.
   DepthCrafter (Tencent licence), DepthPro (Apple ML Research licence),
   MatAnyone2 (NTU S-Lab licence) and DSINE (Imperial College licence). They
   are hidden until you turn on *Show research-only models* in the Models

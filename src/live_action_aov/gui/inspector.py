@@ -447,7 +447,7 @@ class InspectorPanel(QWidget):
                 colour = "#7f9a82"
                 if not entry.commercial:
                     mark, colour = "research only", "#8f9196"
-                    tip = "for research and personal use only, not for paid work"
+                    tip = "for research only, not for paid work"
                 elif entry.terms is not None:
                     mark = "terms"
                     tip = f"{entry.terms.line} ({entry.terms.url})"

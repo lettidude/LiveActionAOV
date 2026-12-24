@@ -148,8 +148,7 @@ class ModelsDialog(QDialog):
         self._show_nc = QCheckBox("Show research-only models")
         self._show_nc.setChecked(show_noncommercial())
         self._show_nc.setToolTip(
-            "Models for research and personal use only. Off: they are hidden here and in the "
-            "Passes list."
+            "Models for research only. Off: they are hidden here and in the Passes list."
         )
         self._show_nc.toggled.connect(self._on_show_nc)
         lay.addWidget(self._show_nc)
@@ -296,7 +295,7 @@ class ModelsDialog(QDialog):
             box.setIcon(QMessageBox.Icon.Information)
             box.setWindowTitle("Show research-only models")
             box.setText(
-                "These models are for research and personal use only. Their results are not "
+                "These models are for research only. Their results are not "
                 "for paid work.\n\n"
                 "Each one shows its licence and asks for your tick before it is downloaded. "
                 "A run that uses one asks you to confirm."

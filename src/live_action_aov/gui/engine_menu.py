@@ -29,7 +29,7 @@ class EngineChoice:
     @property
     def menu_label(self) -> str:
         if self.noncommercial:
-            return f"{self.label}  (research and personal use only)"
+            return f"{self.label}  (research only)"
         return self.label
 
 

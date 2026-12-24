@@ -322,7 +322,7 @@ def test_export_import_round_trip(fake: tuple[mm.Manifest, mm.CacheDirs], tmp_pa
     assert paths[hf_rel]["licence"] == "MIT" and paths[hf_rel]["name"] == "w.safetensors"
     assert (pack / "laov/huggingface/hub/models--org--model/refs/main").read_text() == REV
     assert (pack / "LICENSES" / "laov_NC.txt").is_file()
-    assert "research and personal use only" in (pack / "LICENSES" / "laov_NC.txt").read_text()
+    assert "research only" in (pack / "LICENSES" / "laov_NC.txt").read_text()
 
     # Import into an empty folder: same files, same hashes.
     empty = mm.CacheDirs.from_root(tmp_path / "empty")

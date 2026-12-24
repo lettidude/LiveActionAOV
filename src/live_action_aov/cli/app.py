@@ -190,7 +190,7 @@ def _licence_gate(pass_names: list[str], allow_noncommercial: bool) -> None:
             blocked.append(f"  - {name} ({lic.spdx})")
     if blocked:
         console.print(
-            "[red]These passes are for research and personal use only, not for paid work:[/red]\n"
+            "[red]These passes are for research only, not for paid work:[/red]\n"
             + "\n".join(blocked)
             + "\nTo run them for that, add --allow-noncommercial. For paid work, pick another "
             "pass: `liveaov plugins list` shows them."
@@ -416,7 +416,7 @@ def run_shot(
             help="Backend for the semantic `normals` pass. Default: moge3 (MIT, "
             "sharp, per frame). `normalcrafter` (MIT+Apache-2.0+SVD-Community) works on the "
             "whole clip; paid work has conditions, printed when it runs. `dsine` is lighter, "
-            "for research and personal use only.",
+            "for research only.",
         ),
     ] = "moge3",
     matte_detector: Annotated[
@@ -441,7 +441,7 @@ def run_shot(
         bool,
         typer.Option(
             "--allow-noncommercial",
-            help="Allow passes that are for research and personal use only.",
+            help="Allow passes that are for research only.",
         ),
     ] = False,
     display_transform: Annotated[

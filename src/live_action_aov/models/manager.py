@@ -466,7 +466,7 @@ def licence_lines(spec: ModelSpec) -> list[str]:
     if lic.attribution:
         lines.append(f"  {lic.attribution}")
     if not lic.commercial:
-        lines.append("  For research and personal use only, not for paid work.")
+        lines.append("  For research only, not for paid work.")
     if spec.gated:
         lines.append(
             f"  The page asks for a login: log in and agree on {spec.page} yourself, "
@@ -492,7 +492,7 @@ def check_accepted(specs: Iterable[ModelSpec], accepted: Iterable[str]) -> None:
         names = ", ".join(f"{s.id} ({s.licence.id})" for s in refused)
         raise LicenceNotAcceptedError(
             f"Please read and accept the licence of these models first: {names}. They are "
-            "for research and personal use only, or GPL. Then add --accept-licence <model or "
+            "for research only, or GPL. Then add --accept-licence <model or "
             "licence id>."
         )
 
@@ -655,7 +655,7 @@ def _copy_checked(src: Path, dest: Path, expect_sha: str | None) -> str:
 
 def _paid_work(lic: Licence) -> str:
     if not lic.commercial:
-        return "no, research and personal use only"
+        return "no, research only"
     return f"yes, with conditions. {lic.conditions} ({lic.terms_url})" if lic.conditions else "yes"
 
 
