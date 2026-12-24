@@ -80,7 +80,7 @@ def test_masks_tab_names_presets_and_object_slot(qapp: QApplication) -> None:
     panel._concept_preset_btns[1].click()  # People + vehicles
     assert shot.sam3_concepts == "person, vehicle"
     assert panel._sam3_concepts_edit.text() == "person, vehicle"
-    panel._concept_preset_btns[2].click()  # Everything = the default list
+    panel._concept_preset_btns[2].click()  # Default list
     assert shot.sam3_concepts == ""
 
     panel._on_mask_new()

@@ -72,6 +72,21 @@ first list: those are the defaults that changed.
   takes a long edge in pixels or `auto`.
 
 ### In the app
+- **Auto colourspace reads the plate's name.** When the EXR header says nothing, a colourspace written in
+  the file or folder name (ACEScg, ACES2065-1, a camera log) is used as a guess; a real tag or camera
+  metadata still wins. When the name fits more than one, the app asks you before Run. The menu in the
+  Colour tab shows what Auto found and where, and a guess looks different from a sure answer. Plates
+  named this way can therefore open differently than before; saved sessions keep what they had. The
+  command line does not use the name, but logs a warning when it disagrees.
+- **Choosing a colourspace by hand measures the auto exposure again.** An exposure you set yourself is
+  never touched. A new shot still takes the colourspace you chose on the one before, unless its own
+  file or name gives a clear answer.
+- **One *Video Depth Anything* line in Depth**, with a *Real metres* box under it (on by default). Every
+  depth line says what you get. Saved sessions open as they were.
+- **The two Camera choices say what each one gives**: the camera and point cloud, or the same plus a 3D
+  version of the background.
+- **The licence mark is now words**, so it no longer looks like "installed". In the Masks tab
+  *Everything* is now *Default list*: SAM only looks for the names in the list.
 - **Play / Pause in the viewer and in Preview output** (button or space bar), over the whole shot or the
   frames chosen in *This shot*. Depth and motion keep one display range while they play, so flicker can
   be judged.

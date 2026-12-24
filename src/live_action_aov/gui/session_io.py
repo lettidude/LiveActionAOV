@@ -76,6 +76,8 @@ def shot_to_dict(s: ShotState) -> dict[str, Any]:
                 "detected": s.detected.detected,
                 "reason": s.detected.reason,
                 "confident": bool(s.detected.confident),
+                "source": s.detected.source,
+                "choices": list(s.detected.choices),
             }
             if s.detected is not None
             else None
@@ -135,6 +137,8 @@ def shot_from_dict(d: dict[str, Any]) -> ShotState:
             detected=str(det["detected"]),
             reason=str(det.get("reason", "restored from session")),
             confident=bool(det.get("confident", False)),
+            source=str(det.get("source", "")),
+            choices=tuple(str(c) for c in det.get("choices") or ()),
         )
         if det
         else None

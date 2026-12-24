@@ -372,7 +372,7 @@ def run_shot(
         typer.Option(
             "--normals-backend",
             help="Backend for the semantic `normals` pass. Default: moge3 (MIT, "
-            "sharp, stable). `dsine` is lighter but non-commercial.",
+            "sharp, per frame). `dsine` is lighter but non-commercial.",
         ),
     ] = "moge3",
     matte_detector: Annotated[

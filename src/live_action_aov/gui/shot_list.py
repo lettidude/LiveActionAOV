@@ -21,6 +21,7 @@ gives a loud, recoverable failure rather than a silent no-op.
 from __future__ import annotations
 
 import html
+import logging
 from pathlib import Path
 
 import numpy as np
@@ -64,6 +65,8 @@ from live_action_aov.io.media_scan import (
     sequence_for_file,
 )
 from live_action_aov.io.oiio_io import read_exr
+
+_log = logging.getLogger(__name__)
 
 _NOTHING_FOUND = (
     "No plate found in {where}.\n\nLiveActionAOV imports EXR, PNG, JPG and TIFF "
@@ -292,7 +295,12 @@ class ShotListPanel(QWidget):
             return None
         h, w = pixels.shape[:2]
         fmt = None if seq.ext == ".exr" else FORMAT_LABELS.get(seq.ext, seq.ext).lower()
-        detected = detect_colorspace(attrs, sample_pixels=pixels, image_format=fmt)
+        detected = detect_colorspace(
+            attrs,
+            sample_pixels=pixels,
+            image_format=fmt,
+            names=(seq.pattern, seq.folder.name),
+        )
         par = float(attrs.get("pixelAspectRatio", 1.0)) or 1.0
         shot = ShotState(
             name=seq.shot_name,
@@ -389,7 +397,6 @@ class ShotListPanel(QWidget):
     def _register(
         self, shot: ShotState, pixels: np.ndarray, *, inherited: bool = False
     ) -> ShotState:
-        seed_exposure(shot, pixels)
         if not inherited:
             keep_name = shot.output_external_name
             self._inherit_or_remember(shot)
@@ -398,8 +405,8 @@ class ShotListPanel(QWidget):
             # The colourspace override rule of `_inherit_session_settings`
             # needs the detection, which a movie only has after conversion.
             template = self._registry.shots()[-1]
-            if template.override and not (shot.detected is not None and shot.detected.confident):
-                shot.override = template.override
+            _inherit_colorspace(shot, template)
+        seed_exposure(shot, pixels)  # after the colourspace: it is measured in it
         self._registry.add(shot)
         return shot
 
@@ -477,13 +484,38 @@ def seed_exposure(shot: ShotState, pixels: np.ndarray) -> ShotState:
     One frame keeps the add step fast and is good enough for the first look;
     the user can refine it with the slider.
     """
-    colorspace = shot.detected.detected if shot.detected is not None else "lin_rec709"
-    auto = _seed_auto_exposure(pixels, colorspace)
+    _measure_auto_exposure(shot, pixels)
+    shot.exposure_ev = float(shot.auto_ev or 0.0)
+    return shot
+
+
+def _measure_auto_exposure(shot: ShotState, pixels: np.ndarray) -> None:
+    auto = _seed_auto_exposure(pixels, shot.effective_colorspace())
     shot.auto_ev = auto.get("ev")
     shot.auto_ev_source = str(auto.get("source", ""))
     shot.sampled_luma = auto.get("sampled_luma")
-    shot.exposure_ev = float(auto.get("ev") or 0.0)
-    return shot
+
+
+def choose_colorspace(shot: ShotState, choice: str | None) -> None:
+    """Set the shot's colourspace by hand (None = back to Auto) and measure the
+    auto exposure again in it. An exposure set by hand is left alone; only the
+    auto value next to it (what Reset goes back to) follows."""
+    from live_action_aov.gui.preview_loader import DECODE_LOCK, _resolve_frame_path
+
+    before = shot.effective_colorspace()
+    shot.override = choice
+    if shot.effective_colorspace() == before or shot.auto_ev is None:
+        return
+    on_auto = shot.exposure_ev == float(shot.auto_ev)
+    try:
+        with DECODE_LOCK:
+            pixels, _attrs = read_exr(_resolve_frame_path(shot, shot.frame_range[0]))
+    except Exception as e:  # plate moved or offline: the choice still stands
+        _log.warning("%s: auto exposure not measured again (%s)", shot.name, e)
+        return
+    _measure_auto_exposure(shot, pixels)
+    if on_auto:
+        shot.exposure_ev = float(shot.auto_ev or 0.0)
 
 
 def _seed_auto_exposure(pixels: np.ndarray, colorspace: str) -> dict:
@@ -574,7 +606,7 @@ def _inherit_session_settings(shot: ShotState, template: ShotState) -> None:
     delivery settings from the shots already loaded (they are session-wide:
     the inspector broadcasts them) instead of resetting to defaults (field
     report). A colourspace override carries over too, unless the new
-    plate's own header says something confident (e.g. ARRI LogC4)."""
+    plate's own header or name says something clear (e.g. ARRI LogC4)."""
     # The shot-folder name stays per shot: inheriting a custom one would
     # send two shots into the same folder.
     for attr in (
@@ -587,7 +619,14 @@ def _inherit_session_settings(shot: ShotState, template: ShotState) -> None:
         "delivery_layout",
     ):
         setattr(shot, attr, getattr(template, attr))
-    if template.override and not (shot.detected is not None and shot.detected.confident):
+    _inherit_colorspace(shot, template)
+
+
+def _inherit_colorspace(shot: ShotState, template: ShotState) -> None:
+    """The previous shot's manual colourspace, unless this plate has an answer
+    of its own: a real tag, or one clear colourspace in its name."""
+    own = shot.detected is not None and (shot.detected.confident or shot.detected.named)
+    if template.override and not own:
         shot.override = template.override
 
 

@@ -38,6 +38,12 @@ class ModelEntry:
     # Params this entry sets on its last plugin, for entries that are two
     # settings of one pass (the head track's landmark model).
     params: tuple[tuple[str, object], ...] = ()
+    # A tick box under the entry, on by default: off runs `option_off` (the
+    # key of a hidden entry) instead of this one.
+    option: str = ""
+    option_off: str = ""
+    # One line under the entry, when the label is not enough.
+    note: str = ""
 
 
 # Grouped by category; rendering order inside a category is the list
@@ -63,14 +69,16 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
         # does not move frame to frame, P from it with MoGe-3's FOV.
         ModelEntry(
             "video_depth_steady",
-            "Video Depth Anything, metres (steady, softer)",
+            "Video Depth Anything - steady, softer",
             "Apache-2.0 / MIT",
             True,
             ("video_depth_steady",),
+            option="Real metres (off: near / far only, no unit)",
+            option_off="video_depth_anything",
         ),
         ModelEntry(
             "depth_anything_v2",
-            "Depth Anything v2",
+            "Depth Anything v2 - relative, per frame",
             "Apache-2.0",
             True,
             ("depth_anything_v2",),
@@ -80,28 +88,29 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
         # to write (so it never overwrites another depth/normals backend).
         ModelEntry(
             "moge3_depth",
-            "MoGe-3 (metres + P, sharp, per frame)",
+            "MoGe-3 - metres, sharp, per frame",
             "MIT",
             True,
             ("moge3",),
         ),
         ModelEntry(
             "video_depth_anything",
-            "Video Depth Anything",
+            "Video Depth Anything, relative",
             "Apache-2.0",
             True,
             ("video_depth_anything",),
+            hidden=True,  # "Real metres" off, on the first entry
         ),
         ModelEntry(
             "depthcrafter",
-            "DepthCrafter",
+            "DepthCrafter - relative, steady",
             "LicenseRef-DepthCrafter-Tencent-NC",
             False,
             ("depthcrafter",),
         ),
         ModelEntry(
             "depthpro",
-            "DepthPro",
+            "DepthPro - metres, sharp, per frame",
             "Apple-ML-Research",
             False,
             ("depthpro",),
@@ -110,7 +119,7 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
         # image, ~17 GB VRAM at 1024. Sees THROUGH glass/water.
         ModelEntry(
             "marigold_v2_depth_seethrough",
-            "Marigold V2 see-through (heavy)",
+            "Marigold V2 - relative, through glass (heavy)",
             "Apache-2.0",
             True,
             ("marigold_v2_depth_seethrough",),
@@ -126,7 +135,7 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
         ),
     ],
     "Normals": [
-        ModelEntry("moge3_normals", "MoGe-3 (sharp, stable)", "MIT", True, ("moge3",)),
+        ModelEntry("moge3_normals", "MoGe-3 - sharp, per frame", "MIT", True, ("moge3",)),
         ModelEntry("dsine", "DSINE", "LicenseRef-DSINE-Imperial-NC", False, ("dsine",)),
         ModelEntry(
             "normalcrafter",
@@ -225,10 +234,11 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
     "Camera": [
         ModelEntry(
             "camera_pycolmap",
-            "Camera track (Nuke camera)",
+            "Camera + point cloud",
             "BSD-3-Clause",
             True,
             ("camera_pycolmap",),
+            note="The solved shot camera and a point cloud of the set, ready for Nuke.",
         ),
         # Gaussian splat of the static scene on top of the camera solve:
         # background (SAM 3 objects excluded) + multi-view depth. Expands
@@ -236,10 +246,11 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
         # gsplat wheel (docs/gaussian_splat.md).
         ModelEntry(
             "splat_gsplat",
-            "Camera + Gaussian splat (background)",
+            "Camera + point cloud + 3D background",
             "BSD-3-Clause / Apache-2.0",
             True,
             ("camera_pycolmap", "splat_gsplat"),
+            note="All of the above, plus the set behind the people as a Gaussian splat (slower).",
         ),
     ],
     # A 3D head that follows the actor (Google GNM), in its own environment
@@ -247,19 +258,21 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
     "Head": [
         ModelEntry(
             "head_track",
-            "Head track (slow, CPU)",
+            "Head track - matte, 3D mesh, normals, UVs",
             "Apache-2.0",
             True,
             ("head_track",),
             params=(("landmark_model", "small"),),
+            note="A 3D head that follows the actor. Slow: it runs on the CPU, the graphics card stays free.",
         ),
         ModelEntry(
             "head_track_large",
-            "Head track, hard shot (very slow, CPU)",
+            "Head track, hard shot - follows better through motion blur",
             "Apache-2.0",
             True,
             ("head_track",),
             params=(("landmark_model", "large"),),
+            note="The same passes with a bigger landmark model. Much slower.",
         ),
     ],
     "Cryptomatte": [
@@ -280,6 +293,16 @@ def find_entry(key: str) -> ModelEntry | None:
             if e.key == key:
                 return e
     return None
+
+
+def shown_as(key: str) -> tuple[str, bool]:
+    """(the entry the app shows for `key`, is its option ticked): a hidden
+    "option off" key belongs to the entry that carries the tick box."""
+    for entries in PASS_CATALOG.values():
+        for e in entries:
+            if e.option_off == key:
+                return e.key, False
+    return key, True
 
 
 def expand_models(keys: list[str]) -> list[str]:
@@ -321,6 +344,8 @@ _PLUGIN_LABEL = {
     "head_track": "Head track",
     "moge3": "MoGe-3 (depth / normals)",
     "splat_gsplat": "Gaussian splat (background)",
+    "video_depth_steady": "Video Depth Anything (metres)",
+    "video_depth_anything": "Video Depth Anything (relative)",
 }
 
 
@@ -371,4 +396,5 @@ __all__ = [
     "has_noncommercial",
     "pass_label",
     "recommended_models",
+    "shown_as",
 ]

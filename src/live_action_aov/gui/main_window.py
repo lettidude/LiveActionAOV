@@ -49,7 +49,13 @@ from live_action_aov.gui.cuda_check import CudaState, cuda_state
 from live_action_aov.gui.inspector import InspectorPanel
 from live_action_aov.gui.log_panel import LogPanel
 from live_action_aov.gui.pass_catalog import expand_models, has_noncommercial
-from live_action_aov.gui.preflight import ask_ltx, ask_setup, check_setup, wait_for_comfy
+from live_action_aov.gui.preflight import (
+    ask_colorspace,
+    ask_ltx,
+    ask_setup,
+    check_setup,
+    wait_for_comfy,
+)
 from live_action_aov.gui.run_summary import RunSummaryDialog, ShotOutcome
 from live_action_aov.gui.session_io import (
     SESSION_SUFFIX,
@@ -57,7 +63,7 @@ from live_action_aov.gui.session_io import (
     load_session,
     save_session,
 )
-from live_action_aov.gui.shot_list import ShotListPanel
+from live_action_aov.gui.shot_list import ShotListPanel, choose_colorspace
 from live_action_aov.gui.shot_state import ShotRegistry, ShotState
 from live_action_aov.gui.submit_worker import (
     PassIssue,
@@ -801,6 +807,9 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, "Object outside the frames to process", outside)
                 return
 
+        if not self._check_colorspace(queue):
+            return
+
         # Passes this machine cannot run: say so now, not in the middle.
         checked = self._check_pass_setup(queue)
         if checked is None:
@@ -884,6 +893,21 @@ class MainWindow(QMainWindow):
         )
         self._submit_worker.submit(shot, skip=self._skip_passes)
 
+    def _check_colorspace(self, queue: list[ShotState]) -> bool:
+        """Ask for the colourspace Auto cannot tell. False: do not run."""
+        groups: dict[tuple[str, ...], list[ShotState]] = {}
+        for shot in queue:
+            if shot.colorspace_choices():
+                groups.setdefault(shot.colorspace_choices(), []).append(shot)
+        for choices, shots in groups.items():
+            chosen = ask_colorspace(self, [s.name for s in shots], choices)
+            if not chosen:
+                return False
+            for shot in shots:
+                choose_colorspace(shot, chosen)
+                self._registry.notify_updated(shot)
+        return True
+
     def _check_pass_setup(
         self, queue: list[ShotState]
     ) -> tuple[list[ShotState], frozenset[str]] | None:
@@ -918,6 +942,12 @@ class MainWindow(QMainWindow):
             outside = outside_range_message(shot)
             if outside:
                 self._log_panel.append_error(f"{outside} Skipped.")
+                continue
+            if shot.colorspace_choices():
+                self._log_panel.append_error(
+                    f"'{shot.name}' was ticked during the batch and its colourspace is not clear - "
+                    "skipped; choose it in the Colour tab."
+                )
                 continue
             if _collect_nc_entries([shot]):
                 self._log_panel.append_error(

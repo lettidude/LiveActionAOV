@@ -295,6 +295,12 @@ class ShotState:
             return self.detected.detected
         return "lin_rec709"
 
+    def colorspace_choices(self) -> tuple[str, ...]:
+        """The colourspaces only the artist can choose between, or ()."""
+        if self.detected is None or (self.override is not None and self.override != "auto"):
+            return ()
+        return self.detected.choices
+
     def colorspace_label(self) -> str:
         """One-line UI string for the inspector's current-colorspace
         status. Surfaces the provenance verbatim — that's the whole
@@ -303,6 +309,8 @@ class ShotState:
             return f"override: {self.override}"
         if self.detected is None:
             return "auto: (not yet probed)"
+        if self.detected.choices:
+            return self.detected.reason
         return f"auto: {self.detected.detected} ({self.detected.reason})"
 
 
