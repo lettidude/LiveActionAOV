@@ -78,6 +78,9 @@ first list: those are the defaults that changed.
   Colour tab shows what Auto found and where, and a guess looks different from a sure answer. Plates
   named this way can therefore open differently than before; saved sessions keep what they had. The
   command line does not use the name, but logs a warning when it disagrees.
+- **Choosing a colourspace by hand measures the auto exposure again.** An exposure you set yourself is
+  never touched. A new shot still takes the colourspace you chose on the one before, unless its own
+  file or name gives a clear answer.
 - **One *Video Depth Anything* line in Depth**, with a *Real metres* box under it (on by default). Every
   depth line says what you get. Saved sessions open as they were.
 - **The two Camera choices say what each one gives**: the camera and point cloud, or the same plus a 3D

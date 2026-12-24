@@ -132,7 +132,7 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
         ),
     ],
     "Normals": [
-        ModelEntry("moge3_normals", "MoGe-3 (sharp, stable)", "MIT", True, ("moge3",)),
+        ModelEntry("moge3_normals", "MoGe-3 - sharp, per frame", "MIT", True, ("moge3",)),
         ModelEntry("dsine", "DSINE", "LicenseRef-DSINE-Imperial-NC", False, ("dsine",)),
         ModelEntry(
             "normalcrafter",

@@ -24,7 +24,7 @@ From one plate folder, one run writes a version folder next to it:
 | **Mattes** | Soft, roto-grade alpha per object, with hair and motion blur | SAM 3.1 (or SAM 3) finds and tracks the objects; **LTX-2.5 Alpha** on the whole frame gives the soft edge when your ComfyUI has it, ViTMatte when it does not |
 | **Cryptomatte** | Every object as a pickable ID, like a CG render | from the same tracks |
 | **Depth** | `Z` in metres, plus `P` world position | Video Depth Anything in metres (steady, default), MoGe-3 (sharp, per frame), Depth Anything V2, Video Depth Anything |
-| **Normals** | Camera-space `N`, steady over the shot | MoGe-3 |
+| **Normals** | Camera-space `N`, sharp, per frame | MoGe-3 |
 | **Motion** | Forward and backward vectors in pixels, Nuke VectorBlur names included | RAFT or MegaFlow |
 | **Camera** | A Nuke `Camera2` with its error and coverage in the label, the same camera as **USD** for Houdini, Maya, Blender and Unreal, a coloured point cloud of the set, COLMAP model | COLMAP, with the masked people kept out of the solve; nodal and depth-anchored fallbacks when parallax is short |
 | **Splat background** | The set behind the people, re-rendered through the solved camera: a soft fill to start a patch from, not a finished clean plate | 3D Gaussian splat trained on the plate |

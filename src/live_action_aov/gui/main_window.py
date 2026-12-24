@@ -63,7 +63,7 @@ from live_action_aov.gui.session_io import (
     load_session,
     save_session,
 )
-from live_action_aov.gui.shot_list import ShotListPanel
+from live_action_aov.gui.shot_list import ShotListPanel, choose_colorspace
 from live_action_aov.gui.shot_state import ShotRegistry, ShotState
 from live_action_aov.gui.submit_worker import (
     PassIssue,
@@ -904,7 +904,7 @@ class MainWindow(QMainWindow):
             if not chosen:
                 return False
             for shot in shots:
-                shot.override = chosen
+                choose_colorspace(shot, chosen)
                 self._registry.notify_updated(shot)
         return True
 

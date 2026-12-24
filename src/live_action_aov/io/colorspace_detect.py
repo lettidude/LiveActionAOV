@@ -67,6 +67,10 @@ _ACES_AP0_PRIMARIES = (0.7347, 0.2653, 0.0, 1.0, 0.0001, -0.0770, 0.32168, 0.337
 _REC709_PRIMARIES = (0.640, 0.330, 0.300, 0.600, 0.150, 0.060, 0.3127, 0.3290)
 
 
+#: `source` of an answer read from the plate's name.
+_FROM_NAME = "from the name"
+
+
 @dataclass(frozen=True)
 class DetectedColorspace:
     """Result of auto-detecting a plate's colorspace.
@@ -91,6 +95,11 @@ class DetectedColorspace:
     confident: bool
     source: str = ""
     choices: tuple[str, ...] = ()
+
+    @property
+    def named(self) -> bool:
+        """The plate's own name gives one clear answer."""
+        return self.source == _FROM_NAME and not self.choices
 
     def short_label(self) -> str:
         """The dropdown's "auto" line. A guess carries a question mark."""
@@ -240,7 +249,7 @@ def _from_name(hint: NameHint, pixels: np.ndarray | None, stand_in: str) -> Dete
             detected=choices[0],
             reason=f"the name says {hint.said}, the file itself does not say: check the picture",
             confident=False,
-            source="from the name",
+            source=_FROM_NAME,
         )
     return DetectedColorspace(
         detected=stand_in,
@@ -249,7 +258,7 @@ def _from_name(hint: NameHint, pixels: np.ndarray | None, stand_in: str) -> Dete
             f"Shown as {stand_in} until then"
         ),
         confident=False,
-        source="from the name",
+        source=_FROM_NAME,
         choices=choices,
     )
 

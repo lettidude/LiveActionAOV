@@ -74,7 +74,11 @@ from live_action_aov.gui.pass_catalog import (
     recommended_models,
     shown_as,
 )
-from live_action_aov.gui.shot_list import remember_output_mode, remember_output_root
+from live_action_aov.gui.shot_list import (
+    choose_colorspace,
+    remember_output_mode,
+    remember_output_root,
+)
 from live_action_aov.gui.shot_state import ClickInstance, ShotRegistry, ShotState
 from live_action_aov.io.colorspace_detect import SUPPORTED_COLORSPACES
 
@@ -1347,7 +1351,7 @@ class InspectorPanel(QWidget):
         if self._building or self._current is None:
             return
         choice = str(self._colorspace_box.itemData(index) or "auto")
-        self._current.override = None if choice == "auto" else choice
+        choose_colorspace(self._current, None if choice == "auto" else choice)
         # Update the provenance label immediately — don't wait for the
         # round-trip through the registry.
         self._show_colorspace_state(self._current)
@@ -2097,7 +2101,7 @@ class InspectorPanel(QWidget):
         """Revert both knobs to auto-detected values in one shot."""
         if self._current is None:
             return
-        self._current.override = None
+        choose_colorspace(self._current, None)
         self._current.exposure_ev = float(self._current.auto_ev or 0.0)
         # Rebuild flips both controls back and updates the provenance
         # labels; then a single `notify_updated` triggers the viewport
