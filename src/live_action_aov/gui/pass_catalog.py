@@ -107,19 +107,21 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
         ),
         ModelEntry(
             "depthpro",
-            "DepthPro - metres, sharp, per frame",
+            "DepthPro - metres, sharp",
             "Apple-ML-Research",
             False,
             ("depthpro",),
+            note="Works frame by frame.",
         ),
         # Bridge to an EXTERNAL env (A:/AI/marigold-v2): 20B backbone, per-
         # image, ~17 GB VRAM at 1024. Sees THROUGH glass/water.
         ModelEntry(
             "marigold_v2_depth_seethrough",
-            "Marigold V2 - relative, through glass (heavy)",
+            "Marigold V2 - relative, through glass",
             "Apache-2.0",
             True,
             ("marigold_v2_depth_seethrough",),
+            note="Heavy: slow, and it wants a big card.",
         ),
     ],
     "Albedo": [
