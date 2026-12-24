@@ -98,6 +98,8 @@ def test_the_button_is_only_there_during_a_batch(batch, window: Window) -> None:
 
 def test_skip_shot_goes_on(batch) -> None:
     window, (a, *_), ran = batch
+    for says in (window._skip_shot_act.toolTip(), window._cancel_btn.toolTip()):
+        assert "Only files already written stay" in says and "skip the step" in says
     window._skip_shot_act.trigger()
     assert window._submit_worker._cancel.outcome == "skipped"
     assert not window._skip_btn.isEnabled()

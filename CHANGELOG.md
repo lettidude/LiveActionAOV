@@ -8,9 +8,9 @@ uses [semantic versioning](https://semver.org/).
 
 ### Added
 - **Skip**, next to Cancel while a batch runs. *Skip this step* leaves out the step that is running (and
-  what needs it) and still writes the rest. *Skip this shot* goes on with the next one. *Do it later* puts
-  the shot at the end of the batch, where it starts again in a new version folder. Untick a waiting shot
-  to take it out of the batch, tick it again to put it back.
+  what needs it) and still writes the rest. *Skip this shot* goes on with the next one (only files
+  already written stay). *Do it later* puts the shot at the end of the batch, where it starts again in a
+  new version folder. Untick a waiting shot to take it out of the batch, tick it again to put it back.
 - The camera step shows how long it has been running and which try it is on, and says when a shot is slow.
 - **Suggest names** (Masks tab, optional). SAM only finds the names it is given: this button looks at the
   shot and suggests them, for one shot or for all the loaded ones. It then tries each name on a few
