@@ -143,7 +143,7 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
         ModelEntry("dsine", "DSINE", "LicenseRef-DSINE-Imperial-NC", False, ("dsine",)),
         ModelEntry(
             "normalcrafter",
-            "NormalCrafter",
+            "NormalCrafter - steady, whole clip",
             "MIT+Apache-2.0+SVD-Community",
             True,
             ("normalcrafter",),

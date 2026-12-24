@@ -306,7 +306,7 @@ MODELS: list[dict[str, Any]] = [
     },
     {
         "id": "normalcrafter",
-        "label": "NormalCrafter",
+        "label": "NormalCrafter - steady, whole clip",
         "passes": ["normalcrafter"],
         "licence": "LicenseRef-Stability-AI-Community",
         "default_set": False,
