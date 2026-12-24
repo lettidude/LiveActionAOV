@@ -15,6 +15,9 @@ uses [semantic versioning](https://semver.org/).
   models it hides (DSINE, DepthCrafter, DepthPro) and how they ask before a run have not changed.
 - The run report and the EXR header keep NormalCrafter's conditions for paid work.
 
+### Fixed
+- NormalCrafter runs on clips shorter than 14 frames.
+
 ## [0.13.0] — 2026-12-23
 
 Mattes that keep the small and late people, depth in metres that holds still, part of a shot
