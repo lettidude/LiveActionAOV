@@ -125,7 +125,7 @@ class SuggestNames(QWidget):
     def __init__(self, registry: ShotRegistry) -> None:
         super().__init__()
         self._registry = registry
-        self._shot: ShotState | None = None
+        self._shot: ShotState | None = registry.current()
         self._lists: dict[int, _ShotList] = {}  # by id(shot)
         self._job: _Job | None = None
         self._problem: str | None = None  # None = not asked yet
@@ -172,6 +172,7 @@ class SuggestNames(QWidget):
         self._again = QTimer(self)  # Ollama may be started while the tab is open
         self._again.setInterval(5000)
         self._again.timeout.connect(self._probe)
+        registry.current_changed.connect(self.show_shot)
         registry.shot_added.connect(lambda _s: self._refresh())
         registry.shot_removed.connect(self._on_removed)
         registry.shot_updated.connect(lambda _s: self._refresh())

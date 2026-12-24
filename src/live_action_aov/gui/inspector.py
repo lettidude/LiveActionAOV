@@ -1143,7 +1143,6 @@ class InspectorPanel(QWidget):
         self._building = True
         try:
             shot = self._current
-            self.suggest_names.show_shot(shot)
             if shot is None:
                 self._name_label.setText("—")
                 self._frames_label.setText("—")
