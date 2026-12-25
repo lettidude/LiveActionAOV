@@ -251,12 +251,20 @@ BlinkScript.
 
 1. Create the node. Connect plate to input `src`, sidecar EXR to
    input `aov`.
-2. Output tab → set **View Mode → 3D Scene Preview**.
-3. Press `Tab` in the viewer to enter 3D mode.
+2. View the node. You see the light layer alone, black where the
+   light does not reach.
+3. Press `Tab` in the viewer to enter 3D mode: a point cloud of the
+   shot with the **LightAxis** in it.
 4. Drag the **LightAxis** gizmo arrows — the point cloud relights
-   in real time.
-5. Output tab → switch back to **2D Relight** for the final
-   render-layer output. Merge (`plus`) it onto your plate.
+   in real time. Or stay in 2D and drag **Light 2D Position**
+   (Lighting tab) onto the spot you want to light.
+5. Press `Tab` again to go back to 2D, and merge (`plus`) the output
+   onto your plate.
+
+**Light Type** (Lighting tab) is Point, Directional or Spot. Rotate
+the light to aim a Directional or a Spot; a new one shines into the
+picture. The light travels with the camera: on a moving camera,
+animate it to keep it on one spot.
 
 Tested on Nuke 16.0. Likely works on 14–15. See the plugin's own
 [README](../src/live_action_aov/plugins/nuke/UtilityRelight/README.md)
