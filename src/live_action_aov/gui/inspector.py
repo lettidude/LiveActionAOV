@@ -702,7 +702,7 @@ class InspectorPanel(QWidget):
         )
         self._recommended_btn = QPushButton("Use the recommended set")
         self._recommended_btn.setToolTip(
-            "Matte (SAM + default engine), Cryptomatte, steady depth in metres, MoGe-3 "
+            "Matte (SAM + default engine), Cryptomatte, steadier depth in metres, MoGe-3 "
             "normals, RAFT motion, camera + point cloud + 3D background "
             "(camera only when gsplat is not installed)."
         )

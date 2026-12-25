@@ -71,7 +71,7 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
         # does not move frame to frame, P from it with MoGe-3's FOV.
         ModelEntry(
             "video_depth_steady",
-            "Video Depth Anything - steady, softer",
+            "Video Depth Anything - steadier, softer",
             "Apache-2.0 / MIT",
             True,
             ("video_depth_steady",),
