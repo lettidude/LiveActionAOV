@@ -138,7 +138,7 @@ class RAFTPass(UtilityPass):
         "fb_alpha1": DEFAULT_FB_ALPHA1,
         "fb_alpha2_px": DEFAULT_FB_ALPHA2_PX,
         # Target long edge in px (multiple of 8); a smaller plate runs at its own
-        # size. 520 = the size used up to v0.13.0.
+        # size. 520 = the size used up to v0.12.
         "inference_resolution": 1024,
         "num_flow_updates": 12,  # RAFT iters; raft_large default
         # Also write the raw forward-backward error of both directions

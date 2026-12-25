@@ -97,7 +97,7 @@ liveaov-gui
    - **Depth:** *Video Depth Anything* is the steady one, with **Real metres** under it (on by default; off gives near / far only, with no unit). *MoGe-3* is sharper and works frame by frame.
    - **Camera:** *Camera + point cloud* gives the solved camera and a point cloud for Nuke; *Camera + point cloud + 3D background* gives the same plus the Gaussian splat of the set.
    - **Normals:** *MoGe-3* is the default. *NormalCrafter* works on the whole clip and wants a big card (32 GB class; it has not been tested on smaller ones). For paid work it asks for a free registration with Stability AI, and a note explains it the first time. **Steady normals** (off by default) blends each frame with its neighbours, following the motion, to calm small wobble in the per-frame normals; stronger flicker can stay. It needs Motion and turns it on.
-   - **Motion:** *RAFT* is the default. To match motion rendered with 0.13.0 or earlier, run it from the command line with `--set flow.inference_resolution=520`.
+   - **Motion:** *RAFT* is the default. To match motion rendered with 0.12 or earlier, run it from the command line with `--set flow.inference_resolution=520`.
    - **licence OK** beside a pass is about commercial use only, not about being installed. **terms** means paid work is fine on the conditions written under the pass. **research only** (hidden until you turn it on in the Models window) means research, not paid work. While a pass is not installed or not downloaded that mark shows instead, with the licence in its tooltip.
    - A pass marked **not installed** needs something this machine does not have; hover for what to do. Run asks whether to go on without it.
    - SAM finds only the names you list (Masks tab, *Found by name*); an empty field means the default list shown there. The field takes comma-separated concepts (e.g. `person, red car`) driving both the matte and the Cryptomatte.
@@ -152,9 +152,9 @@ liveaov run-shot path/to/plate --passes splat_gsplat --add-to v003     # or: lat
 ```
 
 The frames, proxy and colour are those of the earlier run. If the shot is set to something else, or the
-plate files have changed, the app says what differs before it starts. Runs made in the app with 0.13.0 work
-too. When an older run does not say something the background needs (for example a command-line run with the
-colourspace on auto), the app names it and asks for a new run.
+plate files have changed, the app says what differs before it starts. It reads the run report of the earlier
+run, so runs made with 0.12 or earlier do not work. When a run does not say something the background needs,
+the app names it and asks for a new run.
 
 ### File naming
 
