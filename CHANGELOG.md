@@ -190,6 +190,9 @@ If you update from 0.12, read the first list: those are the defaults that change
 - **Every camera gets a GOOD / WEAK / FAILED verdict**, in the app, in the Nuke camera's label and in
   `liveaov qc`; a camera that only rotates is flagged NODAL. `quality.frames` in the camera `.json`
   gives the check frame by frame.
+- **A second try when the camera solve finds nothing to start from.** The app then tries again before it falls
+  back to the depth-based camera, and keeps the better of the two. Shots that already solve, and cameras
+  that only turn, stay as they were.
 - **Camera as USD** (`camera/<shot>_v###.camera.usda`) with a coloured point cloud. Checked in Nuke; made
   for Houdini, Maya, Blender and Unreal too.
 - **A point cloud you can read.** With a depth pass in the run, the Nuke script gets a dense, coloured

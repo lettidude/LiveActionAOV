@@ -566,8 +566,10 @@ def _build_pass_configs(state: ShotState) -> list[PassConfig]:
         elif n in ("camera_pycolmap", "splat_gsplat"):
             # Trees and buildings get a mask, but stay in the 3D background.
             sp: dict[str, object] = {"keep_labels": "auto"}
-            if n == "camera_pycolmap" and not state.camera_pnp_fallback:
-                sp["pnp_fallback"] = False
+            if n == "camera_pycolmap":
+                sp["small_start_angle_deg"] = 4.0  # a second try, when no start is found
+                if not state.camera_pnp_fallback:
+                    sp["pnp_fallback"] = False
             out.append(PassConfig(name=n, params=sp))
         elif n == "moge3":
             out.append(PassConfig(name=n, params=_moge3_params(state.enabled_models)))

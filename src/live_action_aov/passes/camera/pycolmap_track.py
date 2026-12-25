@@ -149,6 +149,12 @@ class PyColmapCameraPass(UtilityPass):
         # mapping re-runs), which keeps most frames registered where a single
         # plain solve lost the track.
         "mapping_attempts": 4,
+        # COLMAP starts from two frames that see the scene from different
+        # places. When it finds no such pair, and the camera does not just
+        # turn either: map the same matches once more, content with this
+        # angle (degrees) between them. The camera is judged like any other
+        # and has to beat the depth-anchored one. 0 = off.
+        "small_start_angle_deg": 0.0,
         "camera_model": "SIMPLE_PINHOLE",
         # Long edge of the images SIFT sees. PF0081 (2048 wide): 2048 ->
         # 0.86 px / 62 s per 32 frames, 1024 -> 0.6 px@1K / 21 s. Handheld
@@ -391,6 +397,7 @@ class PyColmapCameraPass(UtilityPass):
             release_gpu_for_cpu_step("COLMAP")
         min_frac = float(self.params.get("min_registered_fraction", 0.5))
         failure: RuntimeError | None = None
+        prior_extra: dict[str, Any] | None = None
         try:
             solve_args = (self._workdir, image_dir, mask_dir, frame_list)
             prior_extra = self._colmap_lens_params(solve_wh, locked=False)
@@ -444,6 +451,9 @@ class PyColmapCameraPass(UtilityPass):
             if nodal is not None:
                 self._solve, self._sparse_dir = nodal, None
                 return {}
+        second = self._solve_small_start(
+            failure, prior_extra, frame_list, plate_wh, solve_wh, image_dir, mask_dir
+        )
         if (self._solve is None or short) and self.params.get("pnp_fallback", True):
             # COLMAP's focal from a partial solve beats MoGe-3's single-frame
             # FOV (often 20-35 % wide on real plates) - when it is a lens.
@@ -459,9 +469,11 @@ class PyColmapCameraPass(UtilityPass):
                 )
             cancel.tell("next try: from the depth")
             pnp_solve = self._solve_pnp(reader, frame_list, plate_wh, solve_wh, image_dir, mask_dir)
-            if pnp_solve is not None:
+            if pnp_solve is not None and (second is None or _beats(pnp_solve, second[0])):
                 self._solve, self._sparse_dir = pnp_solve, None
                 return {}
+        if second is not None:
+            self._solve, self._sparse_dir = second
         if self._solve is None:
             raise failure or RuntimeError("Camera track: no reconstruction.")
         self._flag_impossible_lens(self._solve)
@@ -1268,6 +1280,63 @@ class PyColmapCameraPass(UtilityPass):
             _log.warning("Camera solve: %s", warn)
         return solve
 
+    def _solve_small_start(
+        self,
+        failure: RuntimeError | None,
+        prior_extra: dict[str, Any] | None,
+        frame_list: list[tuple[int, str]],
+        plate_wh: tuple[int, int],
+        solve_wh: tuple[int, int],
+        image_dir: Path,
+        mask_dir: Path | None,
+    ) -> tuple[CameraSolve, Path | None] | None:
+        """`small_start_angle_deg`: COLMAP again on the matches it has, with a
+        smaller angle between its first two frames. Only when it found no
+        start at all; the camera that only turns is ruled out before (the
+        nodal solve). None = off, not that case, or no camera for the shot."""
+        angle = float(self.params.get("small_start_angle_deg", 0.0) or 0.0)
+        if angle <= 0 or not str(failure or "").startswith(_NO_RECONSTRUCTION):
+            return None
+        if str(self.params.get("mapper", "incremental")) != "incremental":
+            return None
+        assert self._workdir is not None
+        _log.info("Camera solve: no start found; trying again with a smaller move to start from")
+        extra = {
+            **(prior_extra or {}),
+            "map_only": True,
+            "start_angle_deg": angle,
+            "sparse_name": "sparse_small_start",
+        }
+        try:
+            rec = self._solve_colmap(self._workdir, image_dir, mask_dir, frame_list, extra)
+            sparse, self._sparse_dir = self._sparse_dir, None
+            solve = build_solve_from_reconstruction(
+                rec,
+                frame_list=frame_list,
+                plate_wh=plate_wh,
+                params=self.params,
+                masked_labels=self._masked_labels,
+                verdict=self._referee_sfm(rec, frame_list, solve_wh, image_dir, mask_dir),
+            )
+        except RuntimeError as e:
+            _log.info("Camera solve: the second try found no camera either (%s)", e)
+            return None
+        q = solve.quality
+        need = float(self.params.get("min_registered_fraction", 0.5)) * q.total_frame_count
+        fov = _fov_x_deg(solve)
+        if q.registered_frame_count < need or not self._lens_ok(fov) or q.verdict == "FAILED":
+            _log.info(
+                "Camera solve: the second try is not a camera for the shot (%d/%d frames, "
+                "horizontal FOV %s, %s)",
+                q.registered_frame_count,
+                q.total_frame_count,
+                _fov_text(fov),
+                q.verdict,
+            )
+            return None
+        q.warnings.insert(1, "Solved on the second try, from two frames close to each other.")
+        return solve, sparse
+
     def _solve_pnp(
         self,
         reader: Any,
@@ -1729,6 +1798,25 @@ class PyColmapCameraPass(UtilityPass):
 # COLMAP pipeline (in this process, or in a child via colmap_worker)
 # ---------------------------------------------------------------------------
 
+_NO_RECONSTRUCTION = "Camera track: no reconstruction."
+
+
+def _beats(a: CameraSolve, b: CameraSolve) -> bool:
+    """Is camera `a` better than `b`? The referee's verdict, then how many
+    frames it trusts, then the held-out error."""
+
+    def key(s: CameraSolve) -> tuple[int, int, float]:
+        q = s.quality
+        err = q.heldout_error_px
+        return (
+            {"GOOD": 2, "WEAK": 1}.get(q.verdict, 0),
+            sum(f.ok for f in q.frames.values()),
+            -(err if err is not None else math.inf),
+        )
+
+    return key(a) > key(b)
+
+
 _COLMAP_PARAMS = (
     "camera_model",
     "focal_prior_px",
@@ -1742,6 +1830,8 @@ _COLMAP_PARAMS = (
     "mapper",
     "min_registered_fraction",
     "mapping_attempts",
+    "map_only",
+    "start_angle_deg",
 )
 
 
@@ -1753,10 +1843,25 @@ def run_colmap(
     params: dict[str, Any],
 ) -> tuple[Any, Path]:
     """SIFT -> matching -> mapping; (largest reconstruction, its folder).
-    Raises RuntimeError when nothing reconstructs."""
+    Raises RuntimeError when nothing reconstructs. `map_only`: mapping alone,
+    on the matches an earlier call left in `workdir`."""
     pycolmap: Any = importlib.import_module("pycolmap")  # no usable type stubs
 
     db = workdir / "database.db"
+    prior = params.get("focal_prior_px")
+    if not params.get("map_only"):
+        _extract_and_match(pycolmap, db, image_dir, mask_dir, image_names, params)
+    return _map(pycolmap, db, workdir, image_dir, image_names, params, prior)
+
+
+def _extract_and_match(
+    pycolmap: Any,
+    db: Path,
+    image_dir: Path,
+    mask_dir: Path | None,
+    image_names: list[str],
+    params: dict[str, Any],
+) -> None:
     reader_opts = pycolmap.ImageReaderOptions()
     reader_opts.camera_model = str(params["camera_model"]).upper()
     if mask_dir is not None:
@@ -1795,6 +1900,17 @@ def run_colmap(
         pairing = pycolmap.SequentialPairingOptions()
         pairing.overlap = int(params["sequential_overlap"])
         pycolmap.match_sequential(db, pairing_options=pairing)
+
+
+def _map(
+    pycolmap: Any,
+    db: Path,
+    workdir: Path,
+    image_dir: Path,
+    image_names: list[str],
+    params: dict[str, Any],
+    prior: Any,
+) -> tuple[Any, Path]:
     sparse = workdir / str(params.get("sparse_name") or "sparse")
     sparse.mkdir(exist_ok=True)
     fixed = bool(prior and params.get("focal_fixed"))
@@ -1812,6 +1928,8 @@ def run_colmap(
         opts.random_seed = seed
         if fixed:
             opts.ba_refine_focal_length = False
+        if params.get("start_angle_deg"):
+            opts.mapper.init_min_tri_angle = float(params["start_angle_deg"])
         recs = pycolmap.incremental_mapping(
             database_path=db, image_path=image_dir, output_path=out, options=opts
         )
@@ -2105,7 +2223,7 @@ def _pick_model(recs: dict[int, Any], out: Path) -> tuple[Any, Path]:
 
 def _no_reconstruction() -> NoReturn:
     raise RuntimeError(
-        "Camera track: no reconstruction. Likely causes: no parallax "
+        f"{_NO_RECONSTRUCTION} Likely causes: no parallax "
         "(locked-off / pure pan), heavy motion blur, or a textureless plate."
     )
 
