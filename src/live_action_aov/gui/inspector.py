@@ -2267,7 +2267,7 @@ _PASS_BLOCKS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ),
     (
         "Geometry",
-        "Depth (in metres, or relative = near / far with no unit), normals, world position.",
+        "Depth (in metres, or relative = near / far with no unit), normals, camera-space position.",
         ("Depth", "Normals", "Albedo"),
     ),
     ("Motion", "Forward and backward motion vectors.", ("Motion",)),

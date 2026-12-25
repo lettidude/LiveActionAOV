@@ -9,7 +9,7 @@
 Built by [Leonardo Paolini](#author), a VFX and 2D compositing supervisor, for the prep work that eats the first days of every shot. In development since April 2026 and in daily use on real shots; some parts are still moving, see [Status](#status).
 
 <p align="center">
-  <img src="docs/img/hero-passes.gif" alt="One plate, every pass, animated: soft matte, Cryptomatte, depth in metres, normals, motion vectors, world position and the splat background" width="900">
+  <img src="docs/img/hero-passes.gif" alt="One plate, every pass, animated: soft matte, Cryptomatte, depth in metres, normals, motion vectors, camera-space position and the splat background" width="900">
 </p>
 
 <p align="center"><sub>One run on a 2K plate, the person found by name: nothing clicked, nothing painted.</sub>
@@ -23,7 +23,7 @@ From one plate folder, one run writes a version folder next to it:
 |---|---|---|
 | **Mattes** | Soft, roto-grade alpha per object, with hair and motion blur | SAM 3.1 (or SAM 3) finds and tracks the objects; **LTX-2.5 Alpha** on the whole frame gives the soft edge when your ComfyUI has it, ViTMatte when it does not |
 | **Cryptomatte** | Every object as a pickable ID, like a CG render | from the same tracks |
-| **Depth** | `Z` in metres, plus `P` world position | Video Depth Anything in metres (steadier, default), MoGe-3 (sharp, per frame), Depth Anything V2, Video Depth Anything |
+| **Depth** | `Z` in metres, plus `P`, the camera-space position | Video Depth Anything in metres (steadier, default), MoGe-3 (sharp, per frame), Depth Anything V2, Video Depth Anything |
 | **Normals** | Camera-space `N`, sharp, per frame | MoGe-3 |
 | **Motion** | Forward and backward vectors in pixels, Nuke VectorBlur names included | RAFT or MegaFlow |
 | **Camera** | A Nuke `Camera2` with its error and coverage in the label, the same camera as **USD** for Houdini, Maya, Blender and Unreal, a coloured point cloud of the set, COLMAP model | COLMAP, with the masked people kept out of the solve; nodal and depth-anchored fallbacks when parallax is short |
@@ -135,14 +135,16 @@ LTX runs in **your own ComfyUI** (the weights are not bundled; a one-click setup
 
 ### Geometry: depth in metres, normals, position
 
-**MoGe-3** (Microsoft, MIT) is the default for normals and the sharpest choice for depth. One pass gives depth in metres, camera-space normals and a `P` world-position pass you can drop into PositionToPoints or a relight. No halo around people, real structure in hair and faces, and normals much steadier frame to frame than DSINE's.
+**MoGe-3** (Microsoft, MIT) is the default for normals and the sharpest choice for depth. One pass gives depth in metres, camera-space normals and camera-space position (`P`), which the [UtilityRelight](#nuke-plugin-utilityrelight) node reads as it is. No halo around people, real structure in hair and faces, and normals much steadier frame to frame than DSINE's.
+
+`P` is measured from the camera: X to the right, Y down, Z away from it. A tool that expects world-space position needs the solved camera applied first: flip `P.y` and `P.z`, then multiply by the camera's world matrix. The solved camera has no real-world scale of its own, so scale its move to metres to match `P`.
 
 The tool fixes what a per-frame model gets wrong over a shot: one FOV per shot (from the camera track when there is one), a stabilised metric scale, letterbox bars cropped before the model sees them, sky flagged in `depth.confidence`.
 
 Depth defaults to **Video Depth Anything** with **Real metres** on, because a defocus, a fog or a relight reads `Z` on every frame and needs it as calm as possible: Video Depth Anything gives the steadier shape, MoGe-3 gives the metres and the FOV, and `P` follows. Normals and the camera track keep using MoGe-3. It is softer than MoGe-3 (thin and distant detail is lost, so mattes stay the holdout), MoGe-3's own depth comes along as a `moge` layer, and a shot with no trustworthy metres (dense smoke, say) gets relative depth, flagged in the run report. When you need the sharpest single-frame depth instead, pick **MoGe-3** in Depth.
 
 <p align="center">
-  <img src="docs/img/geometry.gif" alt="Depth in metres, camera-space normals and world position on a dark handheld shot with two people" width="900">
+  <img src="docs/img/geometry.gif" alt="Depth in metres, camera-space normals and camera-space position on a dark handheld shot with two people" width="900">
 </p>
 
 ### Camera track

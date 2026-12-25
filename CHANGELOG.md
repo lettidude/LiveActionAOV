@@ -42,6 +42,8 @@ If you update from 0.12, read the first list: those are the defaults that change
   the still background, not on people walking close to camera. It needs mattes or Motion in the run. `scale_ref: frame` gives the previous behaviour.
 - **Depth no longer takes its lens from a camera marked FAILED or NODAL**; it estimates the lens itself
   and the run report says why. `camera_fov_from: any` gives the previous behaviour.
+- **The position pass `P` is now called what it is: camera-space position.** The README, the app, the
+  Nuke script and UtilityRelight called it world position. Only the name changes, the data is the same.
 - **AO is not made automatically any more.** With depth in metres it darkened the wrong places: if you
   used it from such a render, check that comp. It is gone from new runs and from their Nuke script; the
   old files stay. A job file can still ask for it by name (`ssao`) with a relative depth; with depth in

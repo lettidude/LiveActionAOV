@@ -92,7 +92,7 @@ _PRETTY_LABEL = {
     "moge Z": "MoGe-3 Z (per frame)",
     "depth_extra confidence": "depth confidence",
     "N": "N (normals)",
-    "P": "P (world position)",
+    "P": "P (position, camera space)",
     "ao": "ao (SSAO)",
     "motion_extra": "motion x,y (px)",
     "back": "back x,y (px)",

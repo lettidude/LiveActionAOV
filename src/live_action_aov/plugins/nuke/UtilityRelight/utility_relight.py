@@ -256,7 +256,7 @@ def _add_user_knobs(group):
     k.setValue(False); k.setTooltip("Swap Y and Z axes. Enable if your estimator uses Z-up world frame.")
     group.addKnob(k)
     enum("layer_P",   "Position",          "P",    ["P", "none"],
-         "World-space position layer. Required for positional falloff.")
+         "Camera-space position layer. Required for positional falloff.")
     enum("layout_P",  "Position layout",   "xyz",  ["xyz", "rgb"],
          "Which channels of the Position layer carry X/Y/Z.")
     enum("layer_Z",   "Depth",             "Z",    ["Z", "none"],
@@ -308,7 +308,9 @@ def _add_user_knobs(group):
 
     text("<b>Manual transform</b> (driven by picker above; also editable).")
     lk_t = nuke.Link_Knob("light_translate", "Translate"); lk_t.setLink("LightAxis.translate")
-    lk_t.setTooltip("Direct world-space position of the light.")
+    lk_t.setTooltip("Position of the light in camera space, as in the 3D view of this "
+                    "node. The light travels with the camera: on a moving camera, "
+                    "animate it to keep it on one spot.")
     group.addKnob(lk_t)
     lk_r = nuke.Link_Knob("light_rotate",    "Rotate");    lk_r.setLink("LightAxis.rotate")
     lk_r.setTooltip("Rotation of the LightAxis. Drives Directional light "
