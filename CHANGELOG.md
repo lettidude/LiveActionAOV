@@ -231,6 +231,8 @@ If you update from 0.12, read the first list: those are the defaults that change
 - LiveActionAOV's own passes are stamped `BUSL-1.1` in the EXR header, was `MIT`.
 
 ### Nuke, command line and the rest
+- **UtilityRelight: a new Directional or Spot light shines into the picture.** It used to start turned towards
+  the camera, and the result was black. Lights in saved scripts keep their direction.
 - The comp script's matte nodes say which engine made them.
 - **The comp script's plate Read has the shot's colourspace**, so display and log plates open right in
   Nuke: in the app the one in the Colour tab, on the command line the one given with `--colorspace`.
