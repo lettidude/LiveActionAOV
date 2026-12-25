@@ -3,6 +3,7 @@ the window starts with and with a long shot name."""
 
 from __future__ import annotations
 
+from math import ceil
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QFont, QFontMetrics, QFontMetricsF
 from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionViewItem
 
 from live_action_aov.gui.main_window import MainWindow
@@ -96,12 +98,32 @@ def test_a_flag_for_a_human_stays_too(window: MainWindow) -> None:
 def test_the_words_go_before_the_name_does(window: MainWindow) -> None:
     s = _add(window, "running", "sh010")
     fm = window._shot_list._list.fontMetrics()
+
+    def width(text: str) -> int:
+        return ceil(QFontMetricsF(fm).horizontalAdvance(text))
+
     whole = "⟳ sh010   (100 fr)   running"
     assert _format_item_label(s) == whole
-    wide = fm.horizontalAdvance(whole)
+    wide = width(whole)
     assert _fit_label(s, fm, wide) == whole
     assert _fit_label(s, fm, wide - 1) == "⟳ sh010   running"
-    assert _fit_label(s, fm, fm.horizontalAdvance("⟳ sh010")) == "⟳ sh010"
+    assert _fit_label(s, fm, width("⟳ sh010")) == "⟳ sh010"
+
+
+@pytest.mark.parametrize("how", list(SIGNS))
+def test_a_row_is_never_cut_by_a_part_of_a_pixel(window: MainWindow, how: str) -> None:
+    """A scaled screen (125 %) draws letters on parts of a pixel."""
+    font = QFont(window.font())
+    for spacing in (0.1, 0.3, 0.37):
+        font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, spacing)
+        fm = QFontMetrics(font)
+        for name in ("sh010", "jungle_run", NAME):
+            s = _add(window, how, name)
+            whole = fm.horizontalAdvance(_format_item_label(s))
+            for width in range(whole // 2, whole + 3):
+                text = _fit_label(s, fm, width)
+                drawn = fm.elidedText(text, Qt.TextElideMode.ElideRight, width)
+                assert drawn == text, (spacing, width)
 
 
 def test_the_tooltip_has_the_whole_status(window: MainWindow) -> None:

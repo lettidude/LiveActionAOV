@@ -58,6 +58,7 @@ uses [semantic versioning](https://semver.org/).
 - The shot list always shows how each shot is doing, as a sign in front of its name. A long name is
   shortened in the middle and nothing scrolls sideways; point at the shot for the whole text. A cancelled
   shot is marked too.
+- After Cancel or *Skip this shot*, the run report says so when nothing was written.
 
 ## [0.13.0] — 2026-12-23
 

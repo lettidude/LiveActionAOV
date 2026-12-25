@@ -21,6 +21,7 @@ and the shot's tooltip (the row gets a flag with the count of items that need a 
 | `input` | How the plate was read: display transform on or off, the colourspace used, exposure, pixel aspect, and the plate's files (first, last, count, size, date). |
 | `files` | The run's own files, as paths inside its version folder. |
 | `adds_to` | The earlier version this run was added to (`v003`), empty for a run of its own. |
+| `nothing_written` | `true` when you cancelled the run or skipped the shot before any file was written. `summary` then says "nothing written" and how many steps had finished. |
 | `summaries` | Blocks a pass puts at the top: `camera` (solver, verdict, held-out / reprojection error and the resolution they are measured at, frames without a pose), `splat` (held-out PSNR, worst frame, masked share). |
 | `needs_human[]` | `source`, `kind`, `reason`, `frames`: what a person should look at before using the run. |
 | `environment` | Tool version, Python, torch / CUDA / GPU, a hash of the run's parameters. |

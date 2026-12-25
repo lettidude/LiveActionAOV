@@ -33,6 +33,7 @@ from PySide6.QtGui import (
     QDragEnterEvent,
     QDropEvent,
     QFontMetrics,
+    QFontMetricsF,
     QKeySequence,
     QShortcut,
 )
@@ -685,13 +686,15 @@ def _fit_label(shot: ShotState, metrics: QFontMetrics, width: int) -> str:
     tells one take from the next). The tooltip has it all."""
     sign, name, count, words, flag = _row_texts(shot)
     front = f"{sign} " if sign else ""
+    # Exact widths: rounded ones cut the last letters on a scaled screen.
+    exact = QFontMetricsF(metrics)
     for rest in ([count, words, flag], [words, flag], [flag]):
         text = "   ".join(filter(None, [front + name, *rest]))
-        if metrics.horizontalAdvance(text) <= width:
+        if exact.horizontalAdvance(text) <= width:
             return text
     tail = f"   {flag}" if flag else ""
-    room = width - metrics.horizontalAdvance(front + tail)
-    return front + metrics.elidedText(name, Qt.TextElideMode.ElideMiddle, max(room, 0)) + tail
+    room = width - exact.horizontalAdvance(front + tail) - 1  # the parts are measured apart
+    return front + exact.elidedText(name, Qt.TextElideMode.ElideMiddle, max(room, 0)) + tail
 
 
 class _RowDelegate(QStyledItemDelegate):

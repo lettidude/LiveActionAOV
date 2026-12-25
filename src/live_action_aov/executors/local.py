@@ -1126,11 +1126,7 @@ class LocalExecutor(Executor):
             # cancelling — cleaning them up automatically would surprise
             # users who wanted to inspect what got written.
             shot.status = "skipped" if token.outcome == "skipped" else "cancelled"
-            _log.info(
-                "Shot skipped by you."
-                if shot.status == "skipped"
-                else "Cancelled by user (token raised at safe checkpoint)."
-            )
+            _log.info("Shot skipped by you." if shot.status == "skipped" else "Cancelled by you.")
             raise
         except Exception:
             shot.status = "failed"

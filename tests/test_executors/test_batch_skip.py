@@ -171,6 +171,7 @@ def test_skip_shot(test_plate_1080p: Path, tmp_path: Path, hangs: str) -> None:
     assert job.shot.status == "skipped"
     rep = _report(job)
     assert rep["status"] == "skipped" and rep["needs_human"] == []
+    assert rep["nothing_written"] and " skipped, nothing written (1 step had" in rep["summary"]
     assert not [f for f in _files(tmp_path / "v001") if f.endswith((".tmp", ".part"))]
 
 
@@ -187,16 +188,42 @@ def test_skip_shot_while_writing_leaves_whole_files(test_plate_1080p: Path, tmp_
     done = sorted((tmp_path / "v001" / "passes").glob("*.exr"))
     assert len(done) == 3 and all(read_exr(p)[0].shape[0] == 360 for p in done)
     assert job.shot.status == "skipped"
+    rep = _report(job)
+    assert not rep["nothing_written"] and " skipped: 1 ran" in rep["summary"]
 
 
 @pytest.mark.parametrize("hangs", ["bs_child", "bs_here"])
 def test_cancel_ends_the_running_pass(test_plate_1080p: Path, tmp_path: Path, hangs: str) -> None:
     job = _job(test_plate_1080p, tmp_path / "v001", [hangs, "bs_depth"])
-    got = _run_and(job, tmp_path / "pids", lambda t: t.cancel("Cancelled by user"))
-    assert isinstance(got["raised"], CancelledError) and str(got["raised"]) == "Cancelled by user"
+    got = _run_and(job, tmp_path / "pids", lambda t: t.cancel("Cancelled by you"))
+    assert isinstance(got["raised"], CancelledError) and str(got["raised"]) == "Cancelled by you"
     assert got["ended"] - got["t0"] < 2.0 + 1.0
     assert not hp.alive(got["pids"])
     assert job.shot.status == "cancelled" and _report(job)["status"] == "cancelled"
+
+
+@pytest.mark.parametrize(
+    ("names", "says"),
+    [
+        (["bs_depth", "bs_here"], "nothing written (1 step had finished); 1 not run (bs_here); "),
+        (["bs_here"], "nothing written; 1 not run (bs_here); "),
+    ],
+)
+def test_cancel_says_that_nothing_was_written(
+    test_plate_1080p: Path,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    names: list[str],
+    says: str,
+) -> None:
+    job = _job(test_plate_1080p, tmp_path / "v001", names)
+    with caplog.at_level("INFO", logger="live_action_aov"):
+        _run_and(job, tmp_path / "pids", lambda t: t.cancel("Cancelled by you"))
+    rep = _report(job)
+    assert all(f.startswith("logs/") for f in _files(tmp_path / "v001"))
+    assert rep["nothing_written"] and f" cancelled, {says}" in rep["summary"]
+    assert "Cancelled by you." in caplog.messages
+    assert "checkpoint" not in caplog.text and "by user" not in caplog.text
 
 
 def test_a_long_clip_in_windows(test_plate_1080p: Path, tmp_path: Path) -> None:
