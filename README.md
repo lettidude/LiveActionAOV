@@ -83,7 +83,7 @@ Updating later: `.\update.bat` or `./update.sh`. Studio machines with no interne
 5. Right-click the shot, **Preview output**, and scrub every layer over the plate. Or open the `.comp.nk` in Nuke.
 
 <p align="center">
-  <img src="docs/img/gui-masks-tab.png" alt="Masks tab: what to find by name, your own objects, and the selected object's name, soft-edge engine and matte slot" width="900">
+  <img src="docs/img/gui-masks-tab.png" alt="Masks tab: what to find by name, Suggest names with how many frames SAM finds each one on, and your own objects" width="900">
 </p>
 
 ## Where it lands
