@@ -157,8 +157,9 @@ class ShotState:
     camera_pnp_fallback: bool = True
 
     # "Steady normals" (Passes tab): average the per-frame normals over a few
-    # frames along the motion. Needs a Motion pass. Injected as `stabilise`.
-    steady_normals: bool = False
+    # frames along the motion. On for a new shot, off for a session saved
+    # before it was. Needs a Motion pass. Injected as `stabilise`.
+    steady_normals: bool = True
 
     # Work range: the frames to PROCESS, inside `frame_range` (the whole
     # plate, which the viewer keeps scrubbing). None = every plate frame.

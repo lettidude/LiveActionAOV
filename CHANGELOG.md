@@ -54,6 +54,8 @@ If you update from 0.12, read the first list: those are the defaults that change
   MegaFlow is unchanged.
 - **RAFT never enlarges a plate any more**: a small plate or proxy is used at its own size. Only the very
   small ones were enlarged before; for those, the previous setting does not bring the old motion back.
+- **Normals are steadier by default in the app** (*Steady normals*, under *Normals*), and picking MoGe-3
+  normals turns Motion on. Untick it for the normals of 0.12.
 - **Lossless EXRs are written one scanline at a time** (`zips`, was `zip`): same size, much faster to
   write. `zip` can still be picked by name.
 - With a lossy delivery the lossless Cryptomatte file is now `<shot>_v001.crypto.####.exr`, so it
@@ -169,10 +171,11 @@ If you update from 0.12, read the first list: those are the defaults that change
 - **`liveaov setup-sam31`** installs the SAM 3.1 environment in a folder the matte pass finds by itself.
 
 ### Normals, and steadier passes over time
-- **Steady normals** (Passes tab > *Normals*, off by default): blends each frame with its neighbours,
-  following the motion, to calm small wobble in MoGe-3 and DSINE normals. It is not a cure for flicker
-  that comes from the model. It needs the Motion pass, and ticking it turns Motion on. NormalCrafter is
-  already steady, so the box is greyed out there. Depth is not touched.
+- **Steady normals** (Passes tab > *Normals*, on by default in the app): blends each frame with its
+  neighbours, following the motion, to calm small wobble in MoGe-3 and DSINE normals. It is not a cure for
+  flicker that comes from the model. It needs the Motion pass and turns it on; untick it for the normals
+  frame by frame. Saved sessions keep what they had. NormalCrafter is already steady, so the box is greyed
+  out there. Depth is not touched. On the command line it stays an option (`--stabilise`).
 - **NormalCrafter for paid work.** It is free under US$1M of yearly revenue, after a free registration
   with Stability AI: a line under the pass says so, with the link, and a note explains it once. On the
   command line it no longer needs `--allow-noncommercial`. The run report and the EXR header keep the

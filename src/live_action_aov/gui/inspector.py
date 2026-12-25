@@ -2056,6 +2056,8 @@ class InspectorPanel(QWidget):
         enabled = [k for k in self._current.enabled_models if k not in category_keys]
         enabled.append(self._key_to_run(key))
         self._current.enabled_models = enabled
+        if key in STEADY_NORMALS and self._current.steady_normals:
+            self._turn_motion_on()
         self._sync_steady_normals()
         self._update_preview_refiner_note()
         self._registry.notify_updated(self._current)
@@ -2132,16 +2134,21 @@ class InspectorPanel(QWidget):
             "NormalCrafter is already steady: nothing to add."
             if "normalcrafter" in enabled
             else "Blends each frame with its neighbours, following the motion. Calms small "
-            "wobble; stronger flicker can stay. Needs Motion: ticking this turns it on."
+            "wobble; stronger flicker can stay. Needs Motion, and turns it on."
         )
 
     def _on_steady_normals_toggled(self, on: bool) -> None:
         if self._building or self._current is None:
             return
         self._current.steady_normals = on
-        if on and self._off_radios["Motion"].isChecked():
-            self._model_radios["flow"].setChecked(True)  # RAFT; tells the others too
+        if on:
+            self._turn_motion_on()
         self._registry.notify_updated(self._current)
+
+    def _turn_motion_on(self) -> None:
+        """Steady normals follow the motion: RAFT, unless one is picked."""
+        if self._off_radios["Motion"].isChecked():
+            self._model_radios["flow"].setChecked(True)  # tells the others too
 
     def _on_apply_passes_to_all(self) -> None:
         """Broadcast the active shot's pass selection AND its refiner

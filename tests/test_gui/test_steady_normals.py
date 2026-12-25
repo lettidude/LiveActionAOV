@@ -1,4 +1,4 @@
-"""The "Steady normals" tick box: off by default, only N, needs Motion."""
+"""The "Steady normals" tick box: on for a new shot, only N, needs Motion."""
 
 from __future__ import annotations
 
@@ -31,11 +31,13 @@ def _params(models: list[str], steady: bool) -> dict[str, dict[str, object]]:
     return {p.name: p.params for p in _build_pass_configs(state)}
 
 
-def test_off_by_default_and_saved_with_the_session() -> None:
-    assert _shot().steady_normals is False
-    assert shot_from_dict(shot_to_dict(_shot(steady_normals=True))).steady_normals is True
+def test_on_for_a_new_shot_and_saved_with_the_session() -> None:
+    assert _shot().steady_normals is True
+    for choice in (True, False):
+        saved = shot_to_dict(_shot(steady_normals=choice))
+        assert shot_from_dict(saved).steady_normals is choice
     old = shot_to_dict(_shot())
-    del old["steady_normals"]  # a session saved before this change
+    del old["steady_normals"]  # a session saved before the option: its look stays
     assert shot_from_dict(old).steady_normals is False
 
 
@@ -63,10 +65,9 @@ def test_the_box_follows_the_normals_and_turns_motion_on(window: main_window.Mai
     check, note = panel._steady_normals_check, panel._steady_normals_note
     assert not check.isEnabled() and not check.isChecked()  # normals are off
 
-    panel._model_radios["moge3_normals"].setChecked(True)
-    assert check.isEnabled() and not check.isChecked()
-    check.setChecked(True)
-    assert shot.steady_normals and "flow" in shot.enabled_models
+    panel._model_radios["moge3_normals"].setChecked(True)  # ticked, and Motion with it
+    assert check.isEnabled() and check.isChecked()
+    assert shot.enabled_models == ["moge3_normals", "flow"]
     assert panel._model_radios["flow"].isChecked()
 
     panel._model_radios["normalcrafter"].setChecked(True)
@@ -77,10 +78,21 @@ def test_the_box_follows_the_normals_and_turns_motion_on(window: main_window.Mai
 
     panel._off_radios["Motion"].setChecked(True)  # it cannot work without
     assert not shot.steady_normals and not check.isChecked()
+    panel._model_radios["dsine"].setChecked(True)  # and Motion stays off
+    assert shot.enabled_models == ["dsine"] and not check.isChecked()
+    check.setChecked(True)  # ticking it by hand brings Motion back
+    assert shot.steady_normals and "flow" in shot.enabled_models
+
+
+def test_normalcrafter_does_not_turn_motion_on(window: main_window.MainWindow) -> None:
+    shot = _shot()
+    window._registry.add(shot)
+    window._inspector._model_radios["normalcrafter"].setChecked(True)
+    assert shot.enabled_models == ["normalcrafter"]
 
 
 def test_another_motion_pass_is_kept(window: main_window.MainWindow) -> None:
-    shot = _shot(enabled_models=["moge3_normals", "flow_megaflow"])
+    shot = _shot(enabled_models=["moge3_normals", "flow_megaflow"], steady_normals=False)
     window._registry.add(shot)
     window._inspector._steady_normals_check.setChecked(True)
     assert shot.enabled_models == ["moge3_normals", "flow_megaflow"]
