@@ -193,6 +193,7 @@ If you update from 0.12, read the first list: those are the defaults that change
 - **A second try when the camera solve finds nothing to start from.** The app then tries again before it falls
   back to the depth-based camera, and keeps the better of the two. Shots that already solve, and cameras
   that only turn, stay as they were.
+- The run says which frames have no 3D background, when the camera could not be solved there.
 - **Camera as USD** (`camera/<shot>_v###.camera.usda`) with a coloured point cloud. Checked in Nuke; made
   for Houdini, Maya, Blender and Unreal too.
 - **A point cloud you can read.** With a depth pass in the run, the Nuke script gets a dense, coloured

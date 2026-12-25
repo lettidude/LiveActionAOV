@@ -155,3 +155,14 @@ def test_contract():
     assert GsplatSplatPass.optional_artifacts == ["sam3_hard_masks"]
     assert GsplatSplatPass.input_colorspace == "scene_linear"
     assert GsplatSplatPass.declared_license().commercial_use is True
+
+
+def test_frames_without_a_camera_are_named_as_frames_without_background():
+    p = GsplatSplatPass({})
+    p.report = {"gaussians": 1}
+    assert p.report_fields()["needs_human"] == []
+    p._empty_frames = [1001, 1002, 1003, 1015]
+    fields = p.report_fields()
+    assert [n["frames"] for n in fields["needs_human"]] == [[1001, 1003], [1015, 1015]]
+    assert "no 3D background on these frames" in fields["needs_human"][0]["reason"]
+    assert fields["summary"]["empty_frames"] == [[1001, 1003], [1015, 1015]]

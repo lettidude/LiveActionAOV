@@ -176,6 +176,8 @@ class GsplatSplatPass(UtilityPass):
         self._splats: dict[str, np.ndarray] | None = None
         self.report: dict[str, Any] = {}
         self._worst_holdout_frame: int | None = None
+        # Frames the camera has no position for: nothing is rendered there.
+        self._empty_frames: list[int] = []
 
     # --- unused per-frame hooks ---
     def preprocess(self, frames: np.ndarray) -> Any:  # pragma: no cover
@@ -211,6 +213,7 @@ class GsplatSplatPass(UtilityPass):
         np.random.seed(int(self.params["seed"]))
 
         frames = [e.frame for e in solve.extrinsics if frame_range[0] <= e.frame <= frame_range[1]]
+        self._empty_frames = sorted(set(range(frame_range[0], frame_range[1] + 1)) - set(frames))
         if len(frames) < 3:
             raise RuntimeError(f"splat_gsplat: only {len(frames)} solved frames in range.")
         intr = solve.intrinsics
@@ -480,6 +483,8 @@ class GsplatSplatPass(UtilityPass):
         r = self.report
         if not r:
             return {}
+        from live_action_aov.core.verdicts import spans
+
         worst = self._worst_holdout_frame
         metrics: dict[str, Any] = {
             "splat.gaussians": r.get("gaussians"),
@@ -505,7 +510,17 @@ class GsplatSplatPass(UtilityPass):
                 "gaussians": r.get("gaussians"),
                 "masked_fraction": r.get("masked_fraction"),
                 "train_res": r.get("train_res"),
+                "empty_frames": [list(g) for g in spans(self._empty_frames)],
             },
+            "needs_human": [
+                {
+                    "source": "",
+                    "kind": "no_background",
+                    "reason": "no 3D background on these frames: the camera was not solved there",
+                    "frames": list(g),
+                }
+                for g in spans(self._empty_frames)
+            ],
         }
 
 
