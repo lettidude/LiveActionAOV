@@ -8,15 +8,15 @@ uses [semantic versioning](https://semver.org/).
 
 ## [0.13.0] — 2026-12-25
 
-Mattes that keep the small and late people, depth in metres that holds still, part of a shot
-instead of the whole plate, PNG, JPG, TIFF and movie plates, and a batch you can steer while it runs.
+Mattes that keep the small and late people, a steadier depth in metres, part of a shot instead of the
+whole plate, PNG, JPG, TIFF and movie plates, and a batch you can steer while it runs.
 If you update from 0.12, read the first list: those are the defaults that changed.
 
 ### Changed: what looks different after the update
-- **Depth is now steady and in metres by default** (`video_depth_steady`, MIT / Apache-2.0): it holds
-  still from frame to frame, and `P` stays in metres and matches `Z`. It is softer than MoGe-3: thin
-  and distant detail is lost, so mattes stay the holdout. For the previous depth pick *MoGe-3* in the
-  app, or `--depth-backend depth_anything_v2` on the command line. Saved sessions keep their depth.
+- **Depth is now steadier, and in metres, by default** (`video_depth_steady`, MIT / Apache-2.0): it moves
+  less from frame to frame, and `P` stays in metres and matches `Z`. It is softer than MoGe-3: thin and
+  distant detail is lost, so mattes stay the holdout. For the previous depth pick *MoGe-3* in the app, or
+  `--depth-backend depth_anything_v2` on the command line. Saved sessions keep their depth.
 - **Nuke vectors point the right way.** `forward.u/v` and `backward.u/v` now use Nuke's axes (v points
   up), so VectorBlur blurs along the motion. If a script of yours negates `forward.v` to compensate,
   remove that for new renders (new EXRs carry `liveaov/flow/nuke_aliases_v = up`). `motion.x/y` and
@@ -38,9 +38,8 @@ If you update from 0.12, read the first list: those are the defaults that change
 - **Scenery no longer takes a hero slot.** `matte.r/g/b/a` go to people, animals, vehicles and your
   clicks first; sky, buildings and trees only fill what is left (`scenery_labels`). They keep their
   `mask.<label>` and their Cryptomatte ID.
-- **MoGe-3 depth holds its scale on locked-off shots**, with no camera needed: it is measured on the
-  still background, so people walking close to camera no longer pump the depth. It needs mattes or
-  Motion in the run. `scale_ref: frame` gives the previous behaviour.
+- **MoGe-3 depth keeps its scale better on locked-off shots**, with no camera needed: it is measured on
+  the still background, not on people walking close to camera. It needs mattes or Motion in the run. `scale_ref: frame` gives the previous behaviour.
 - **Depth no longer takes its lens from a camera marked FAILED or NODAL**; it estimates the lens itself
   and the run report says why. `camera_fov_from: any` gives the previous behaviour.
 - **AO is not made automatically any more.** With depth in metres it darkened the wrong places: if you
