@@ -182,7 +182,7 @@ goto :eof
 
 :fail
 call :log "[FAIL] %~1"
-if not "%~2"=="" call :log "        -> %~2"
+if not "%~2"=="" call :log "        Hint: %~2"
 call :log "Install incomplete. See %LOG_FILE% for full details."
 REM Every failed step ends here: keep a double-clicked window open to read why.
 echo.
