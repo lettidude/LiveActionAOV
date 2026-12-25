@@ -201,6 +201,8 @@ class RunReport(BaseModel):
     files: RunFiles | None = None
     #: The earlier version this run was added to ("v003", next to this one).
     adds_to: str = ""
+    #: Cancelled or skipped by the user before any output file was written.
+    nothing_written: bool = False
     thresholds: dict[str, Any] = Field(default_factory=dict)
     summary: str = ""
     notes: list[str] = Field(default_factory=lambda: list(NOTES))
@@ -593,6 +595,7 @@ class RunReportBuilder:
             input=self.input,
             files=self.files,
             adds_to=self.adds_to,
+            nothing_written=status in ("cancelled", "skipped") and not _has_outputs(shot),
             thresholds=th.as_dict(),
         )
         rep.summary = one_line(rep)
@@ -704,7 +707,7 @@ def one_line(rep: RunReport) -> str:
     for p in rep.passes:
         counts.setdefault(p.status, []).append(p)
     bits: list[str] = []
-    if counts.get("ran"):
+    if counts.get("ran") and not rep.nothing_written:
         bits.append(f"{len(counts['ran'])} ran")
     if counts.get("fell_back"):
         fb = ", ".join(
@@ -719,8 +722,13 @@ def one_line(rep: RunReport) -> str:
         if counts.get(st):
             names = ", ".join(p.name for p in counts[st])
             bits.append(f"{len(counts[st])} {st.replace('_', ' ')} ({names})")
-    head = f"{rep.shot.run or rep.shot.name} {rep.status}: " + (", ".join(bits) or "no passes")
-    parts = [head]
+    head = f"{rep.shot.run or rep.shot.name} {rep.status}"
+    if rep.nothing_written:
+        n = len(counts.get("ran", [])) + len(counts.get("fell_back", []))
+        done = f" ({n} step{'s' if n != 1 else ''} had finished)" if n else ""
+        parts = [f"{head}, nothing written{done}", *([", ".join(bits)] if bits else [])]
+    else:
+        parts = [f"{head}: " + (", ".join(bits) or "no passes")]
     verdicts = [f"{p.name} {p.verdict}" for p in rep.passes if p.verdict]
     if verdicts:
         parts.append(", ".join(verdicts))
@@ -772,6 +780,14 @@ def _dur(s: float) -> str:
 def _short(text: str, n: int = 600) -> str:
     text = str(text or "").strip()
     return text if len(text) <= n else text[: n - 3] + "..."
+
+
+def _has_outputs(shot: Any) -> bool:
+    """Whether the run folder holds any file besides the logs."""
+    from live_action_aov.core.output_layout import LOGS_DIR, run_dir
+
+    root = run_dir(shot)
+    return any(p.is_file() and p.relative_to(root).parts[0] != LOGS_DIR for p in root.rglob("*"))
 
 
 def _shot_info(shot: Any) -> ShotInfo:

@@ -192,7 +192,7 @@ class SubmitWorker(QObject):
         inference call that's mid-flight has to complete first.
         """
         if self._cancel is not None:
-            self._cancel.cancel("Cancelled by user")
+            self._cancel.cancel("Cancelled by you")
 
     def step_info(self) -> StepInfo | None:
         """The step that is running now, None between steps and when idle."""
