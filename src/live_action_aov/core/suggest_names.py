@@ -28,6 +28,7 @@ import json
 import os
 import re
 import socket
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -470,25 +471,32 @@ def _wake(sock: socket.socket) -> None:
 def free_commit_gb() -> float | None:
     """The memory Windows can still promise to programs (RAM + page file), in
     GB. A model that does not fit in it fails to load. None = not Windows."""
-    if os.name != "nt":
-        return None
-    import ctypes
+    if sys.platform == "win32":
+        import ctypes
 
-    class Status(ctypes.Structure):
-        _fields_ = [
-            ("length", ctypes.c_ulong),
-            ("load", ctypes.c_ulong),
-            *[
-                (n, ctypes.c_ulonglong)
-                for n in ("phys", "phys_free", "commit", "commit_free", "virt", "virt_free", "ext")
-            ],
-        ]
+        class Status(ctypes.Structure):
+            _fields_ = [
+                ("length", ctypes.c_ulong),
+                ("load", ctypes.c_ulong),
+                *[
+                    (n, ctypes.c_ulonglong)
+                    for n in (
+                        "phys",
+                        "phys_free",
+                        "commit",
+                        "commit_free",
+                        "virt",
+                        "virt_free",
+                        "ext",
+                    )
+                ],
+            ]
 
-    s = Status()
-    s.length = ctypes.sizeof(s)
-    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)):
-        return None
-    return float(s.commit_free) / 1e9
+        s = Status()
+        s.length = ctypes.sizeof(s)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)):
+            return float(s.commit_free) / 1e9
+    return None
 
 
 # --- the flow ---------------------------------------------------------------------
