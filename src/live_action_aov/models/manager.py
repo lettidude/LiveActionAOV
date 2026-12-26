@@ -496,7 +496,8 @@ def licence_lines(spec: ModelSpec) -> list[str]:
     if spec.gated:
         lines.append(
             f"  The page asks for a login: log in and agree on {spec.page} yourself, "
-            "then `uv run liveaov login` on this machine."
+            "then double-click login.bat in the LiveActionAOV folder (Linux: `uv run liveaov "
+            "login`). Being logged in in the browser is not enough."
         )
     if spec.note:
         lines.append(f"  Note: {spec.note}")

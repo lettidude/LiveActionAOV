@@ -280,8 +280,9 @@ If you update from 0.12, read the first list: those are the defaults that change
   that checks secure connections**, with certificate checks on. They also say so when Git for Windows is missing.
 - **Model downloads work there too**, on Windows. When a download fails, the Models window and the run
   now say why: certificate, login or no connection.
-- **`liveaov login` is the Hugging Face login that works there as well** (SAM 3 needs one). Run it again to
-  check the login you have. A login made with `hf auth login` stays valid.
+- **The Hugging Face login that SAM 3 needs is a double-click: `login.bat`** (Linux: `liveaov login`). It
+  names the two steps, says at the end whether SAM 3 is open for your account, and works there as well. Run
+  it again to check. A login made with `hf auth login` stays valid.
 - **Models window: a download you can follow.** One bar with the model, the speed and the time left, the
   state of each model in the list, and Cancel. The next try goes on from there. One model that fails no
   longer stops the others.

@@ -26,7 +26,9 @@ Both scripts will:
 6. Run a smoke test and verify `torch.cuda.is_available()`.
 
 When the script is done you should see `Installation complete.` On
-Windows, double-click `launch.bat` to start the app. For the commands,
+Windows, double-click `login.bat` once (see
+[Hugging Face authentication](#hugging-face-authentication-for-gated-models)),
+then `launch.bat` to start the app. For the commands,
 open a **new** terminal in this folder first (one that was already open
 does not know `uv` yet):
 
@@ -167,20 +169,22 @@ It's a one-time setup, three steps:
 https://huggingface.co/settings/tokens:
 
 - Click **"Create new token"**.
-- Any name. **"Read" scope is sufficient** — no write/admin permissions
-  needed.
+- Pick the type **"Read"**, any name. No write/admin permissions needed.
 - Copy the token string.
 
-**3. Authenticate locally**, from the project root:
+**3. Log in on this machine.** Being logged in in the browser is not
+enough: this program needs its own login. On Windows, double-click
+`login.bat` in the LiveActionAOV folder. On Linux, from the same folder:
 
 ```bash
 uv run liveaov login
 ```
 
-Paste the token when prompted (it stays hidden). It's cached at
+Paste the token when prompted (it stays hidden). The last line says
+whether SAM 3 is open for your account. The login is cached at
 `~/.cache/huggingface/token` and the next run downloads the weights
-cleanly. Run the same command again at any time to check the login;
-`--force` logs in again. It is the same login as Hugging Face's own
+cleanly. Run it again at any time to check;
+`uv run liveaov login --force` logs in again. It is the same login as Hugging Face's own
 `hf auth login`, and it also works behind an antivirus or a company proxy
 that checks secure connections.
 

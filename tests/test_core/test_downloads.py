@@ -30,6 +30,7 @@ from live_action_aov.cli.app import app
 from live_action_aov.core import downloads as dl
 from live_action_aov.core import hub_login
 from live_action_aov.core.runtime_env import load_local_first
+from live_action_aov.passes.matte import sam31_bridge
 
 GOOD, BAD = "hf_GoodMadeUpToken", "hf_WrongMadeUpToken"  # neither is a real one
 
@@ -50,6 +51,7 @@ def hub(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 class _Server:
     def __init__(self, url: str, root: Path) -> None:
         self.url, self.root, self.hits, self.other = url, root, 0, 404
+        self.open, self.closed, self.role = {"facebook/sam3"}, 403, "read"  # for `liveaov login`
 
 
 @pytest.fixture(scope="module")
@@ -80,11 +82,19 @@ def server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[_Server]:
         def do_GET(self) -> None:
             info.hits += 1
             known = self.headers.get("Authorization") == f"Bearer {GOOD}"
+            if self.path.endswith("/auth-check") and known:
+                repo = self.path.removeprefix("/api/models/").removesuffix("/auth-check")
+                self.send_response(200 if repo in info.open else info.closed)
+                if repo not in info.open and info.closed == 403:
+                    self.send_header("X-Error-Code", "GatedRepo")
+                self.end_headers()
+                return
             if self.path != "/api/whoami-v2" or not known:
                 self.send_response(401 if self.path == "/api/whoami-v2" else info.other)
                 self.end_headers()
                 return
-            who = {"name": "tester", "auth": {"accessToken": {"role": "read", "displayName": "t"}}}
+            kind = {"role": info.role, "displayName": "t"}
+            who = {"name": "tester", "auth": {"accessToken": kind}}
             self.send_response(200)
             self.end_headers()
             self.wfile.write(json.dumps(who).encode())
@@ -99,7 +109,7 @@ def server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[_Server]:
     ctx.load_cert_chain(d / "srv.pem", d / "srv.key")
     srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
     srv.handle_error = lambda *a: None  # type: ignore[method-assign, assignment]
-    info = _Server(f"https://localhost:{srv.server_port}", d / "ca.pem")
+    info = _Server(f"https://127.0.0.1:{srv.server_port}", d / "ca.pem")
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield info
     srv.shutdown()
@@ -215,7 +225,9 @@ def test_sam3_keeps_its_steps_for_a_missing_login() -> None:
     named = dl.explain(_gated(401), "facebook/sam3")
     assert named is not None
     wrapped = _wrap_if_gated_repo("facebook/sam3", named)
-    assert wrapped is not None and "uv run liveaov login" in str(wrapped)
+    assert wrapped is not None and "browser is not enough" in str(wrapped)
+    for text in (str(named), str(wrapped)):  # the double-click first, the command for Linux
+        assert 0 < text.index("login.bat") < text.index("uv run liveaov login")
 
 
 # ---------------------------------------------------------------- liveaov login
@@ -228,6 +240,9 @@ class _Login:
         monkeypatch.setattr(constants, "HF_STORED_TOKENS_PATH", str(folder / "stored_tokens"))
         monkeypatch.setattr(constants, "HF_HUB_OFFLINE", False)
         monkeypatch.setattr(hf_api.api, "endpoint", server.url)
+        for name, value in (("open", {"facebook/sam3"}), ("closed", 403), ("role", "read")):
+            monkeypatch.setattr(server, name, value)
+        monkeypatch.setattr(sam31_bridge, "available", lambda: (False, "not installed"))
         for name in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "TRANSFORMERS_OFFLINE"):
             monkeypatch.delenv(name, raising=False)
 
@@ -270,20 +285,27 @@ def test_login_saves_where_the_library_looks(
     login.trust()
     login.types(f" {GOOD}\n")
     code, out = login.run()
-    assert code == 0 and "Logged in to Hugging Face" in out
+    assert code == 0 and out.endswith("Logged in as tester. SAM 3 is available.\n")
+    assert "browser is not enough" in out and hub_login.TOKENS_PAGE in out
+    assert "https://huggingface.co/facebook/sam3\n" in out
     assert (login.folder / "token").read_text() == GOOD == huggingface_hub.get_token()
     assert GOOD not in caplog.text
 
 
 def test_login_prepares_our_client_first(login: _Login, monkeypatch: pytest.MonkeyPatch) -> None:
     order: list[str] = []
+
+    def said(what: str, answer: Any = None) -> Any:
+        return lambda *a, **kw: order.append(what if a or not kw else f"{what} {kw}") or answer
+
     login.types(GOOD)
-    monkeypatch.setattr(dl, "prepare_hub", lambda: order.append("client"))
-    monkeypatch.setattr(
-        huggingface_hub, "login", lambda **kw: order.append(repr(sorted(kw.items())))
-    )
+    monkeypatch.setattr(dl, "prepare_hub", said("client"))
+    monkeypatch.setattr(huggingface_hub, "whoami", said("who", {"name": "tester"}))
+    monkeypatch.setattr(huggingface_hub, "login", said("login"))
+    monkeypatch.setattr(huggingface_hub, "auth_check", said("access"))
     assert login.run()[0] == 0
-    assert order == ["client", f"[('add_to_git_credential', False), ('token', '{GOOD}')]"]
+    saving = {"token": GOOD, "add_to_git_credential": False}
+    assert order == ["client", f"who {{'token': '{GOOD}'}}", f"login {saving}", "access"]
 
 
 def test_login_refused_certificate(login: _Login) -> None:
@@ -327,22 +349,70 @@ def test_already_logged_in_is_checked_not_asked(login: _Login) -> None:
     (login.folder / "token").write_text(GOOD)
     before = login.server.hits
     code, out = login.run()
-    assert code == 0 and out.count("\n") == 1 and "Already logged in" in out and "tester" in out
-    assert login.server.hits == before + 1 and login.asked == 0
+    assert code == 0 and out == "Logged in as tester. SAM 3 is available.\n"
+    assert login.server.hits == before + 2 and login.asked == 0
 
 
-def test_a_saved_login_that_fails_stays_as_it_is(login: _Login) -> None:
+def test_an_account_that_has_not_agreed_yet(login: _Login, monkeypatch: pytest.MonkeyPatch) -> None:
+    login.trust()
+    login.types(GOOD)
+    monkeypatch.setattr(login.server, "open", set())
+    code, out = login.run()
+    assert code == 0 and (login.folder / "token").read_text() == GOOD  # the login itself is fine
+    last = out.splitlines()[-1]
+    assert last.startswith("Logged in as tester. SAM 3 is not open for this account yet: agree")
+    assert "https://huggingface.co/facebook/sam3," in last and last.endswith("run this again.")
+    # A token with limits of its own can be the reason, also for an account that did agree.
+    monkeypatch.setattr(login.server, "role", "fineGrained")
+    code, out = login.run()
+    assert code == 0 and "type 'Read'" in out and "--force" in out
+
+
+@pytest.mark.parametrize("how", ["gone", "busy", "refused"])
+def test_an_access_check_that_fails_keeps_the_login(
+    login: _Login, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    def gone(*a: Any, **kw: Any) -> None:
+        raise httpx.ConnectError(f"no route for {kw['token']}")
+
+    login.trust()
+    login.types(GOOD)
+    monkeypatch.setattr(login.server, "open", set())
+    monkeypatch.setattr(login.server, "closed", {"gone": 403, "busy": 503, "refused": 407}[how])
+    if how == "gone":
+        monkeypatch.setattr(huggingface_hub, "auth_check", gone)
+    code, out = login.run()
+    assert code == 0 and "Logged in as tester. Whether SAM 3 is open" in out
+    reason = {"gone": "No connection", "busy": "has a problem", "refused": "error 407"}[how]
+    assert "could not be checked" in out and reason in out and "agree to" not in out
+    assert (login.folder / "token").read_text() == GOOD
+
+
+def test_sam31_has_a_line_when_it_is_set_up(login: _Login, monkeypatch: pytest.MonkeyPatch) -> None:
+    login.trust()
+    login.types(GOOD)
+    monkeypatch.setattr(sam31_bridge, "available", lambda: (True, "python"))
+    code, out = login.run()
+    assert code == 0 and "SAM 3 is available.\nSAM 3.1 is not open for this account yet" in out
+    assert "huggingface.co/facebook/sam3.1," in out
+    monkeypatch.setattr(login.server, "open", {"facebook/sam3", "facebook/sam3.1"})
+    assert login.run()[1].endswith("SAM 3 is available.\nSAM 3.1 is available.\n")
+
+
+def test_a_saved_login_that_fails(login: _Login) -> None:
     (login.folder / "token").write_text(BAD)
-    code, out = login.run()  # the certificate is not trusted yet
-    assert code == 1 and "docs/install.md" in out
+    login.types(BAD)
+    code, out = login.run()  # the certificate is not trusted yet: no reason to ask again
+    assert code == 1 and "docs/install.md" in out and login.asked == 0
     login.trust()
     dl._client_set = False
-    code, out = login.run()
-    assert code == 1 and "uv run liveaov login --force" in out
+    code, out = login.run()  # refused: asks at once, a double-click has no --force
+    assert code == 1 and "refused the saved login" in out and login.asked == 1
     assert (login.folder / "token").read_text() == BAD
     login.types(GOOD)
-    assert login.run("--force")[0] == 0
+    assert login.run()[0] == 0
     assert (login.folder / "token").read_text() == GOOD
+    assert login.run("--force")[0] == 0 and login.asked == 3
 
 
 def test_a_token_in_the_environment_wins(login: _Login, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -350,7 +420,8 @@ def test_a_token_in_the_environment_wins(login: _Login, monkeypatch: pytest.Monk
     login.types(GOOD)
     monkeypatch.setenv("HF_TOKEN", GOOD)
     code, out = login.run()
-    assert code == 0 and "HF_TOKEN is set and works" in out and "wins" in out
+    assert code == 0 and "HF_TOKEN is set in the environment and wins" in out
+    assert "Logged in as tester. SAM 3 is available." in out
     assert login.asked == 0 and login.saved() == []
     monkeypatch.setenv("HF_TOKEN", BAD)
     code, out = login.run()
@@ -377,9 +448,12 @@ def test_errors_that_quote_the_token_are_not_shown(
         raise ValueError(f"Illegal header value 'Bearer {kw['token']}'")
 
     login.types(GOOD)
-    monkeypatch.setattr(huggingface_hub, "login", quoting)
-    code, out = login.run()
-    assert code == 1 and "ValueError" in out  # run() has looked for the token
+    for name in ("login", "whoami"):  # run() looks for the token
+        monkeypatch.setattr(huggingface_hub, name, quoting)
+        monkeypatch.setattr(dl, "_client_set", False)
+        login.trust()
+        code, out = login.run()
+        assert code == 1 and "ValueError" in out
 
 
 def test_a_prompt_that_would_show_the_token_is_not_used(
@@ -400,7 +474,7 @@ def test_login_without_a_terminal_ends_at_once(
 ) -> None:
     """Also with the empty device as input, which Windows calls a terminal."""
     code, out = login.run()  # the runner's input is no terminal
-    assert code == 1 and "needs a terminal window" in out
+    assert code == 1 and "needs a window" in out
     with open(os.devnull) as nothing:
         monkeypatch.setattr(sys, "stdin", nothing)
         assert not hub_login._is_terminal()

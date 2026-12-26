@@ -1106,8 +1106,9 @@ def login_cmd(
 ) -> None:
     """Log in to Hugging Face, once per machine (SAM 3 and SAM 3.1 need it).
 
-    Asks for your token and keeps it hidden. With a login already saved it only
-    checks that it works. It is the same login as `hf auth login`, and it also
+    Says which two steps to do on Hugging Face, asks for your token and keeps it
+    hidden. Then it checks that SAM 3 is open for your account. With a login already
+    saved it only checks. On Windows, login.bat runs this with a double-click. It is the same login as `hf auth login`, and it also
     works behind an antivirus or a company proxy that checks secure connections."""
     from live_action_aov.core import hub_login
 
@@ -1151,8 +1152,9 @@ def setup_sam31(
     sam31_setup.remember(python, echo=typer.echo)
     typer.echo(
         f"SAM 3.1 environment ready: {python}\n"
-        "Last step, once: request access to facebook/sam3.1 on huggingface.co and log in "
-        "(`uv run liveaov login`). The checkpoint (~3.5 GB) downloads at the first run."
+        "Last step, once: request access to facebook/sam3.1 on huggingface.co, then "
+        "double-click login.bat (Linux: `uv run liveaov login`): it says whether SAM 3.1 is open "
+        "for your account. The checkpoint (~3.5 GB) downloads at the first run."
     )
 
 

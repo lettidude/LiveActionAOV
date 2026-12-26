@@ -73,7 +73,7 @@ uv run liveaov --help   # the command line
 uv run liveaov doctor   # what this machine can run, and the settings to use
 ```
 
-**One thing to do before the first run:** SAM 3 is a gated model on Hugging Face (Meta's terms, not ours). Accept the terms at [huggingface.co/facebook/sam3](https://huggingface.co/facebook/sam3), create a read token at [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens), then run `uv run liveaov login` and paste it. Every other model downloads on its own the first time a pass needs it, then runs offline.
+**One thing to do before the first run:** SAM 3 is a gated model on Hugging Face (Meta's terms, not ours). Accept the terms at [huggingface.co/facebook/sam3](https://huggingface.co/facebook/sam3), create a token of the type "Read" at [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens), then double-click `login.bat` in the `LiveActionAOV` folder (Linux: `uv run liveaov login`) and paste it. Being logged in in the browser is not enough: this program needs its own login. The last line says whether SAM 3 is open for your account. Every other model downloads on its own the first time a pass needs it, then runs offline.
 
 **Worth five more minutes on a 24 GB card or bigger:** `uv run liveaov setup-sam31` builds the environment for **SAM 3.1** (also gated: [huggingface.co/facebook/sam3.1](https://huggingface.co/facebook/sam3.1)). It tracks every person of a shot together, so two similar people keep their identity where SAM 3 can swap them. Once it is there the matte pass uses it by itself, and falls back to SAM 3 on a smaller card.
 

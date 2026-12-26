@@ -327,8 +327,9 @@ def explain(exc: BaseException, what: str = "") -> DownloadError | None:
         CERTIFICATE: f"{item} could not be downloaded: an antivirus or a company proxy signs the "
         "connection with its own certificate, and this machine does not trust it. See "
         "'Antivirus or company proxy' in docs/install.md.",
-        LOGIN: f"{item} needs a Hugging Face login. Agree to its terms on {page}, run "
-        "`uv run liveaov login`, then try again.",
+        LOGIN: f"{item} needs a Hugging Face login. Agree to its terms on {page}, "
+        "double-click login.bat in the LiveActionAOV folder (Linux: `uv run liveaov login`), then "
+        "try again. Being logged in in the browser is not enough.",
         ACCESS: f"{item}: your Hugging Face account has no access yet. Agree to its terms on "
         f"{page}, then try again.",
         NETWORK: f"{item} could not be downloaded: no connection to the server. Check the "

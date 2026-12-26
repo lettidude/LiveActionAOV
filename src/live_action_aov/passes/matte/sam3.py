@@ -270,10 +270,10 @@ def _wrap_if_gated_repo(repo: str, exc: BaseException) -> DownloadError | None:
         f"{repo} needs a Hugging Face login: accept its terms, log in once, then run again.\n\n"
         f"  1. Accept the terms at https://huggingface.co/{repo}\n"
         "  2. Create a token at https://huggingface.co/settings/tokens "
-        "('Read' scope is sufficient).\n"
-        "  3. Log in, in a terminal in the LiveActionAOV folder:\n"
-        "         uv run liveaov login\n"
-        "     Paste your token when prompted.\n\n"
+        "(type 'Read').\n"
+        "  3. Double-click login.bat in the LiveActionAOV folder and paste the token\n"
+        "     (Linux: `uv run liveaov login` in a terminal in that folder).\n\n"
+        "Being logged in in the browser is not enough: this program needs its own login.\n\n"
         "Full instructions: docs/install.md → "
         "'Hugging Face authentication for gated models'.",
     )
