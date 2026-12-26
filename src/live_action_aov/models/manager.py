@@ -496,7 +496,7 @@ def licence_lines(spec: ModelSpec) -> list[str]:
     if spec.gated:
         lines.append(
             f"  The page asks for a login: log in and agree on {spec.page} yourself, "
-            "then `hf auth login` on this machine."
+            "then `uv run liveaov login` on this machine."
         )
     if spec.note:
         lines.append(f"  Note: {spec.note}")

@@ -1,26 +1,37 @@
-"""Model downloads: which certificates count, and the reason a failed one gives.
+"""Model downloads and the login: which certificates count, and the reason a failure gives.
 
 The secure server runs on this machine with a certificate signed by a root made for the test.
 """
 
 from __future__ import annotations
 
+import getpass
 import http.server
+import json
+import os
 import ssl
 import subprocess
+import sys
 import threading
 import urllib.error
+import warnings
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import httpx
+import huggingface_hub
 import pytest
-from huggingface_hub import hf_hub_download
+from huggingface_hub import constants, hf_api, hf_hub_download
 from huggingface_hub.utils import _http as hub_http
+from typer.testing import CliRunner
 
+from live_action_aov.cli.app import app
 from live_action_aov.core import downloads as dl
+from live_action_aov.core import hub_login
 from live_action_aov.core.runtime_env import load_local_first
+
+GOOD, BAD = "hf_GoodMadeUpToken", "hf_WrongMadeUpToken"  # neither is a real one
 
 
 @pytest.fixture
@@ -38,7 +49,7 @@ def hub(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 class _Server:
     def __init__(self, url: str, root: Path) -> None:
-        self.url, self.root, self.hits = url, root, 0
+        self.url, self.root, self.hits, self.other = url, root, 0, 404
 
 
 @pytest.fixture(scope="module")
@@ -68,8 +79,15 @@ def server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[_Server]:
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             info.hits += 1
-            self.send_response(404)
+            known = self.headers.get("Authorization") == f"Bearer {GOOD}"
+            if self.path != "/api/whoami-v2" or not known:
+                self.send_response(401 if self.path == "/api/whoami-v2" else info.other)
+                self.end_headers()
+                return
+            who = {"name": "tester", "auth": {"accessToken": {"role": "read", "displayName": "t"}}}
+            self.send_response(200)
             self.end_headers()
+            self.wfile.write(json.dumps(who).encode())
 
         do_HEAD = do_GET  # noqa: N815
 
@@ -197,4 +215,197 @@ def test_sam3_keeps_its_steps_for_a_missing_login() -> None:
     named = dl.explain(_gated(401), "facebook/sam3")
     assert named is not None
     wrapped = _wrap_if_gated_repo("facebook/sam3", named)
-    assert wrapped is not None and "hf auth login" in str(wrapped)
+    assert wrapped is not None and "uv run liveaov login" in str(wrapped)
+
+
+# ---------------------------------------------------------------- liveaov login
+class _Login:
+    """`liveaov login` against the server above, with a token folder of its own."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, folder: Path, server: _Server) -> None:
+        self.mp, self.folder, self.server, self.asked = monkeypatch, folder, server, 0
+        monkeypatch.setattr(constants, "HF_TOKEN_PATH", str(folder / "token"))
+        monkeypatch.setattr(constants, "HF_STORED_TOKENS_PATH", str(folder / "stored_tokens"))
+        monkeypatch.setattr(constants, "HF_HUB_OFFLINE", False)
+        monkeypatch.setattr(hf_api.api, "endpoint", server.url)
+        for name in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "TRANSFORMERS_OFFLINE"):
+            monkeypatch.delenv(name, raising=False)
+
+    def trust(self) -> None:
+        root = ssl.PEM_cert_to_DER_cert(self.server.root.read_text())
+        self.mp.setattr(dl, "_on_windows", lambda: True)
+        self.mp.setattr(dl, "_windows_roots", lambda: [root])
+
+    def types(self, text: str) -> None:
+        def ask(prompt: str) -> str:
+            self.asked += 1
+            return text
+
+        self.mp.setattr(hub_login.getpass, "getpass", ask)
+        self.mp.setattr(hub_login, "_is_terminal", lambda: True)
+
+    def run(self, *args: str) -> tuple[int, str]:
+        done = CliRunner().invoke(
+            app, [*args, "login"] if args == ("--offline",) else ["login", *args]
+        )
+        for token in (GOOD, BAD):
+            assert token not in done.output
+        assert "Traceback" not in done.output
+        assert done.exception is None or isinstance(done.exception, SystemExit)
+        return done.exit_code, done.output
+
+    def saved(self) -> list[str]:
+        return sorted(p.name for p in self.folder.iterdir())
+
+
+@pytest.fixture
+def login(hub: None, server: _Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Login:
+    return _Login(monkeypatch, tmp_path, server)
+
+
+def test_login_saves_where_the_library_looks(
+    login: _Login, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The server's certificate is only known to Windows, so this also proves our client is in use."""
+    login.trust()
+    login.types(f" {GOOD}\n")
+    code, out = login.run()
+    assert code == 0 and "Logged in to Hugging Face" in out
+    assert (login.folder / "token").read_text() == GOOD == huggingface_hub.get_token()
+    assert GOOD not in caplog.text
+
+
+def test_login_prepares_our_client_first(login: _Login, monkeypatch: pytest.MonkeyPatch) -> None:
+    order: list[str] = []
+    login.types(GOOD)
+    monkeypatch.setattr(dl, "prepare_hub", lambda: order.append("client"))
+    monkeypatch.setattr(
+        huggingface_hub, "login", lambda **kw: order.append(repr(sorted(kw.items())))
+    )
+    assert login.run()[0] == 0
+    assert order == ["client", f"[('add_to_git_credential', False), ('token', '{GOOD}')]"]
+
+
+def test_login_refused_certificate(login: _Login) -> None:
+    login.types(GOOD)
+    before = login.server.hits
+    code, out = login.run()
+    assert code == 1 and "docs/install.md" in out and "Nothing was saved" in out
+    assert login.server.hits == before and login.saved() == []
+
+
+def test_login_wrong_token(login: _Login) -> None:
+    login.trust()
+    login.types(BAD)
+    code, out = login.run()
+    assert code == 1 and "does not know this token" in out
+    assert login.saved() == []
+
+
+def test_login_no_connection(login: _Login, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(hf_api.api, "endpoint", "http://127.0.0.1:9")
+    login.types(GOOD)
+    code, out = login.run()
+    assert code == 1 and "No connection to Hugging Face" in out
+    assert login.saved() == []
+
+
+@pytest.mark.parametrize("how", ["flag", "variable", "library"])
+def test_login_offline(login: _Login, monkeypatch: pytest.MonkeyPatch, how: str) -> None:
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1" if how == "variable" else "")
+    monkeypatch.setenv("TRANSFORMERS_OFFLINE", "")  # --offline sets both: put back afterwards
+    monkeypatch.setattr(constants, "HF_HUB_OFFLINE", how == "library")
+    login.types(GOOD)
+    code, out = login.run(*(["--offline"] if how == "flag" else []))
+    assert code == 1 and "Offline mode is on" in out
+    assert login.asked == 0 and login.saved() == []
+
+
+def test_already_logged_in_is_checked_not_asked(login: _Login) -> None:
+    login.trust()
+    login.types(GOOD)
+    (login.folder / "token").write_text(GOOD)
+    before = login.server.hits
+    code, out = login.run()
+    assert code == 0 and out.count("\n") == 1 and "Already logged in" in out and "tester" in out
+    assert login.server.hits == before + 1 and login.asked == 0
+
+
+def test_a_saved_login_that_fails_stays_as_it_is(login: _Login) -> None:
+    (login.folder / "token").write_text(BAD)
+    code, out = login.run()  # the certificate is not trusted yet
+    assert code == 1 and "docs/install.md" in out
+    login.trust()
+    dl._client_set = False
+    code, out = login.run()
+    assert code == 1 and "uv run liveaov login --force" in out
+    assert (login.folder / "token").read_text() == BAD
+    login.types(GOOD)
+    assert login.run("--force")[0] == 0
+    assert (login.folder / "token").read_text() == GOOD
+
+
+def test_a_token_in_the_environment_wins(login: _Login, monkeypatch: pytest.MonkeyPatch) -> None:
+    login.trust()
+    login.types(GOOD)
+    monkeypatch.setenv("HF_TOKEN", GOOD)
+    code, out = login.run()
+    assert code == 0 and "HF_TOKEN is set and works" in out and "wins" in out
+    assert login.asked == 0 and login.saved() == []
+    monkeypatch.setenv("HF_TOKEN", BAD)
+    code, out = login.run()
+    assert code == 1 and "refused the token in HF_TOKEN" in out
+    code, out = login.run("--force")
+    assert code == 0 and "HF_TOKEN is set in the environment and wins" in out
+    assert (login.folder / "token").read_text() == GOOD
+
+
+@pytest.mark.parametrize("typed", ["", "\x16", f"{GOOD}\x16", f"{GOOD} {BAD}", "api_org_made_up"])
+def test_what_is_not_a_token_never_leaves(login: _Login, typed: str) -> None:
+    login.trust()
+    login.types(typed)
+    before = login.server.hits
+    code, out = login.run()
+    assert code == 1 and "Nothing was saved" in out and "api_org_made_up" not in out
+    assert login.server.hits == before and login.saved() == []
+
+
+def test_errors_that_quote_the_token_are_not_shown(
+    login: _Login, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def quoting(**kw: Any) -> None:
+        raise ValueError(f"Illegal header value 'Bearer {kw['token']}'")
+
+    login.types(GOOD)
+    monkeypatch.setattr(huggingface_hub, "login", quoting)
+    code, out = login.run()
+    assert code == 1 and "ValueError" in out  # run() has looked for the token
+
+
+def test_a_prompt_that_would_show_the_token_is_not_used(
+    login: _Login, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def visible(prompt: str) -> str:
+        warnings.warn("Can not control echo", getpass.GetPassWarning, stacklevel=2)
+        raise AssertionError("asked in the open")
+
+    monkeypatch.setattr(hub_login, "_is_terminal", lambda: True)
+    monkeypatch.setattr(hub_login.getpass, "getpass", visible)
+    code, out = login.run()
+    assert code == 1 and "cannot hide" in out
+
+
+def test_login_without_a_terminal_ends_at_once(
+    login: _Login, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also with the empty device as input, which Windows calls a terminal."""
+    code, out = login.run()  # the runner's input is no terminal
+    assert code == 1 and "needs a terminal window" in out
+    with open(os.devnull) as nothing:
+        monkeypatch.setattr(sys, "stdin", nothing)
+        assert not hub_login._is_terminal()
+
+
+def test_login_has_no_way_to_take_the_token_as_an_argument(login: _Login) -> None:
+    for args in (["login", "x"], ["login", "--token", "x"]):
+        assert CliRunner().invoke(app, args).exit_code == 2

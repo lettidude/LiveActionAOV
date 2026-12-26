@@ -1093,6 +1093,32 @@ def doctor(
 
 
 # ---------------------------------------------------------------------------
+# login - the Hugging Face login some models ask for
+# ---------------------------------------------------------------------------
+
+
+@app.command("login")
+def login_cmd(
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Log in again, also when a login is already saved."),
+    ] = False,
+) -> None:
+    """Log in to Hugging Face, once per machine (SAM 3 and SAM 3.1 need it).
+
+    Asks for your token and keeps it hidden. With a login already saved it only
+    checks that it works. It is the same login as `hf auth login`, and it also
+    works behind an antivirus or a company proxy that checks secure connections."""
+    from live_action_aov.core import hub_login
+
+    try:
+        hub_login.login(force=force, echo=typer.echo)
+    except hub_login.LoginError as e:
+        typer.echo(f"login: {e}", err=True)
+        raise typer.Exit(code=1) from None
+
+
+# ---------------------------------------------------------------------------
 # setup-sam31 - build the SAM 3.1 environment
 # ---------------------------------------------------------------------------
 
@@ -1126,7 +1152,7 @@ def setup_sam31(
     typer.echo(
         f"SAM 3.1 environment ready: {python}\n"
         "Last step, once: request access to facebook/sam3.1 on huggingface.co and log in "
-        "(`hf auth login`). The checkpoint (~3.5 GB) downloads at the first run."
+        "(`uv run liveaov login`). The checkpoint (~3.5 GB) downloads at the first run."
     )
 
 

@@ -272,8 +272,7 @@ def _wrap_if_gated_repo(repo: str, exc: BaseException) -> DownloadError | None:
         "  2. Create a token at https://huggingface.co/settings/tokens "
         "('Read' scope is sufficient).\n"
         "  3. Log in, in a terminal in the LiveActionAOV folder:\n"
-        "         uv run hf auth login\n"
-        "     (or `uv run huggingface-cli login` on older huggingface_hub).\n"
+        "         uv run liveaov login\n"
         "     Paste your token when prompted.\n\n"
         "Full instructions: docs/install.md → "
         "'Hugging Face authentication for gated models'.",
@@ -717,7 +716,7 @@ class SAM3MattePass(UtilityPass):
         # SAM 3 (and other Meta releases) are gated on the HF Hub. The raw
         # `OSError: You are trying to access a gated repo.` PyTorch surfaces
         # is unhelpful — users don't know they need to (a) request access
-        # and (b) `hf auth login` locally. Wrap the four `from_pretrained`
+        # and (b) `liveaov login` locally. Wrap the four `from_pretrained`
         # calls and translate gated-repo / 401 errors into actionable
         # guidance pointing at `docs/install.md`.
         try:

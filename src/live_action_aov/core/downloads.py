@@ -328,7 +328,7 @@ def explain(exc: BaseException, what: str = "") -> DownloadError | None:
         "connection with its own certificate, and this machine does not trust it. See "
         "'Antivirus or company proxy' in docs/install.md.",
         LOGIN: f"{item} needs a Hugging Face login. Agree to its terms on {page}, run "
-        "`uv run hf auth login`, then try again.",
+        "`uv run liveaov login`, then try again.",
         ACCESS: f"{item}: your Hugging Face account has no access yet. Agree to its terms on "
         f"{page}, then try again.",
         NETWORK: f"{item} could not be downloaded: no connection to the server. Check the "

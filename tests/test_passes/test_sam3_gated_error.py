@@ -31,7 +31,7 @@ def test_wraps_real_world_oserror_traceback() -> None:
     assert "facebook/sam3" in msg
     assert "https://huggingface.co/facebook/sam3" in msg
     assert "https://huggingface.co/settings/tokens" in msg
-    assert "hf auth login" in msg
+    assert "uv run liveaov login" in msg
     # The first sentence says what to do, with no error name in front of it.
     first = reason_text(wrapped).splitlines()[0]
     assert first.startswith("facebook/sam3 needs a Hugging Face login: accept its terms")

@@ -174,13 +174,15 @@ https://huggingface.co/settings/tokens:
 **3. Authenticate locally**, from the project root:
 
 ```bash
-uv run hf auth login
+uv run liveaov login
 ```
 
-(or `uv run huggingface-cli login` on older `huggingface_hub` versions).
-Paste the token when prompted. It's cached at
+Paste the token when prompted (it stays hidden). It's cached at
 `~/.cache/huggingface/token` and the next run downloads the weights
-cleanly.
+cleanly. Run the same command again at any time to check the login;
+`--force` logs in again. It is the same login as Hugging Face's own
+`hf auth login`, and it also works behind an antivirus or a company proxy
+that checks secure connections.
 
 Prefer environment variables over the cached file? Set
 `HF_TOKEN=<your-token>` in your shell instead and skip step 3 — both
