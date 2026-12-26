@@ -479,8 +479,11 @@ class InspectorPanel(QWidget):
                     )
                     self._option_checks[entry.key] = check
                     section_layout.addWidget(_indented(check))
-                if entry.note or entry.terms is not None:
-                    text = entry.note
+                small = ""
+                if entry.small_card_note and hardware.small_card(_machine()[0]):
+                    small = entry.small_card_note
+                if entry.note or small or entry.terms is not None:
+                    text = f"{entry.note} {small}"
                     if entry.terms is not None:
                         where = link(entry.terms.url, "terms")
                         text += f" {entry.terms.line} ({where}). {entry.terms.attribution}."

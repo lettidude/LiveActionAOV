@@ -43,6 +43,8 @@ class ModelEntry:
     option_off: str = ""
     # One line under the entry, when the label is not enough.
     note: str = ""
+    # A line shown only on a card under `core.hardware.SMALL_CARD_GB`.
+    small_card_note: str = ""
     # Paid work is fine on these conditions: a line under the entry, a note the
     # first time it is used. Same words as the pass's `License.conditions`.
     terms: Terms | None = None
@@ -64,6 +66,7 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
             "Apache-2.0",
             True,
             ("flow_megaflow",),
+            small_card_note="Can be very slow on this card. RAFT is the lighter one.",
         ),
     ],
     "Depth": [

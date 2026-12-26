@@ -215,6 +215,7 @@ If you update from 0.12, read the first list: those are the defaults that change
 - `camera/<shot>_v###_colmap.scale.json` says how the COLMAP model's pixels map to the passes.
 
 ### Motion
+- **On a card under 8 GB, MegaFlow says it can be very slow there** and names RAFT as the lighter one.
 - **Flow error for trackers**: `motion_fb.x/y` and `back_fb.x/y` (CLI `--flow-fb-error`).
 - **Tracker proxy**: a small EXR per frame in `passes/tracker/` with the flow, its error, Z and the
   mattes, much quicker to read (Output tab > *Tracker proxy*, CLI `--tracker-proxy`).
