@@ -37,7 +37,7 @@ from live_action_aov.core.output_layout import LOGS_DIR, file_name, frame_paddin
 from live_action_aov.core.output_layout import sidecar_template as layout_sidecar_template
 from live_action_aov.core.pass_base import TemporalMode, UtilityPass
 from live_action_aov.core.registry import get_registry
-from live_action_aov.core.run_record import PassFiles, RunFiles, record_input
+from live_action_aov.core.run_record import HeadFiles, PassFiles, RunFiles, record_input
 from live_action_aov.core.run_report import (
     SKIPPED_BY_YOU,
     RunReportBuilder,
@@ -1580,6 +1580,14 @@ def _run_files(
     )
     if out.points and "camera_cloud_obj" in shot.sidecars:
         out.points_colours = inside(shot.sidecars.get("camera_cloud_tex"))
+    head_cam, mesh = shot.sidecars.get("head_camera_nk"), shot.sidecars.get("head_obj")
+    if head_cam is not None and mesh is not None:
+        pad = "#" * frame_padding(shot.sequence_pattern)
+        out.head = HeadFiles(
+            camera_nuke=inside(head_cam),
+            mesh=inside(Path(mesh).parent / file_name(shot, "head", "obj", frame=pad)),
+            made_by=_head_made_by(shot.sidecars.get("head_json")),
+        )
     return out
 
 
@@ -1603,6 +1611,7 @@ def _write_comp_script(
     camera_nk = Path(cam) if cam is not None else None
     crypto, points, colours = files.cryptomatte, files.points, files.points_colours
     info = MatteInfo(files.matte_engine, files.mask_detector, files.soft_masks)
+    head_files, head_cam = files.head, shot.sidecars.get("head_camera_nk")
     note = ""
     if earlier is not None:
         parts = earlier_run.comp_parts(earlier, {c for p in files.passes for c in p.channels})
@@ -1614,21 +1623,17 @@ def _write_comp_script(
         if camera_nk is None:
             camera_nk = parts.camera_nuke
             points, colours = parts.points, parts.points_colours
+        if head_files is None:
+            head_files, head_cam = parts.head, parts.head_camera
         info = MatteInfo(parts.matte_engine, parts.mask_detector, parts.soft_masks)
         bases = " and ".join(r.label for r in earlier.chain())
         note = f"{label} adds to {bases}.\nKeep these folders next to each other."
     if skipped:
         note = "\n".join(filter(None, [note, f"Skipped by you: {', '.join(skipped)}"]))
     head: HeadGeo | None = None
-    head_cam, mesh = shot.sidecars.get("head_camera_nk"), shot.sidecars.get("head_obj")
-    if head_cam is not None and mesh is not None:
-        pad = "#" * frame_padding(shot.sequence_pattern)
-        seq = Path(mesh).parent / file_name(shot, "head", "obj", frame=pad)
-        head = HeadGeo(
-            camera=Path(head_cam).read_text(encoding="utf-8"),
-            rel_path=seq.relative_to(sidecar_dir).as_posix(),
-            made_by=_head_made_by(shot.sidecars.get("head_json")),
-        )
+    if head_files is not None and head_cam is not None:
+        text = Path(head_cam).read_text(encoding="utf-8")
+        head = HeadGeo(camera=text, rel_path=head_files.mesh, made_by=head_files.made_by)
     out = Path(sidecar_dir) / file_name(shot, "comp", "nk")
     return write_comp_script(
         out,
