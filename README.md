@@ -61,10 +61,14 @@ cd LiveActionAOV
 
 If `git clone` stops with a certificate error, an antivirus or a company proxy is checking your connection. Use `git -c http.sslBackend=schannel clone https://github.com/lettidude/LiveActionAOV` instead: Windows then does the certificate check. More in [docs/install.md](docs/install.md#antivirus-or-company-proxy).
 
-The installer brings its own Python and `uv` (a fast package manager), checks your NVIDIA driver, and installs the CUDA build of torch. Then:
+The installer brings its own Python and `uv` (a fast package manager), checks your NVIDIA driver, and installs the CUDA build of torch. It downloads about 3.5 GB and shows nothing for a while: wait for **Installation complete**. If it stops, the reason is in `install.log`.
+
+**Start the app: double-click `launch.bat`** in the `LiveActionAOV` folder. A black window opens first, then the app; leave the black window open.
+
+For the commands below, close the installer's window and open a new one in the same folder: a window that was already open does not know `uv` yet.
 
 ```bash
-uv run liveaov-gui      # the app
+uv run liveaov-gui      # the app, from a terminal (and on Linux)
 uv run liveaov --help   # the command line
 uv run liveaov doctor   # what this machine can run, and the settings to use
 ```

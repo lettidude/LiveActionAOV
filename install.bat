@@ -127,9 +127,10 @@ call :log "[OK] Smoke test: !VERSION_OUTPUT!"
 call :log ""
 call :log "[OK] Installation complete."
 call :log ""
-call :log "Next steps:"
+call :log "Start the app: double-click launch.bat"
+call :log "For the commands, open a new window in this folder first:"
 call :log "  uv run liveaov --help"
-call :log "  uv run liveaov-gui"
+call :log "  uv run liveaov doctor"
 echo.
 pause
 exit /b 0
