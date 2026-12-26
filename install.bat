@@ -119,8 +119,9 @@ call :log ""
 call :log "Next steps:"
 call :log "  uv run liveaov --help"
 call :log "  uv run liveaov-gui"
-
-goto :eof
+echo.
+pause
+exit /b 0
 
 :probe_driver
 REM Probe the NVIDIA driver version with three fallbacks. Some old/stripped
@@ -181,6 +182,9 @@ goto :eof
 
 :fail
 call :log "[FAIL] %~1"
-if not "%~2"=="" call :log "        -> %~2"
+if not "%~2"=="" call :log "        Hint: %~2"
 call :log "Install incomplete. See %LOG_FILE% for full details."
+REM Every failed step ends here: keep a double-clicked window open to read why.
+echo.
+pause
 goto :eof

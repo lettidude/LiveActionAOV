@@ -15,8 +15,9 @@ Layout (everything resolves relative to the folder, so it can be moved):
 
     app/python/      standalone CPython 3.11 + every dependency + liveaov
     models/hf/hub/   Hugging Face weights   (HF_HUB_CACHE)
-    models/torch/    torch.hub repos/weights (TORCH_HOME; DSINE and RVM are NOT bundled:
-                     non-commercial and GPL-3.0, they download at first use if asked for)
+    models/torch/    torch.hub repos/weights (TORCH_HOME; DSINE, NormalCrafter and RVM are
+                     NOT bundled: their licences ask for more than a copy, so they download
+                     at first use if asked for)
     LiveActionAOV.bat   GUI          liveaov.bat   CLI (offline by default)
     install_local.bat   copy/update this folder onto the local disk
     VERSION.txt
@@ -198,7 +199,7 @@ def prefetch(py: Path, out: Path, models: str) -> None:
     )
     args = ["prefetch"]
     if models == "all":
-        args.append("--all")
+        args += ["--all", "--free-only"]
     elif models != "default":
         args += ["--passes", models]
     run([py, "-c", "from live_action_aov.cli.app import main; main()", *args], env=env)

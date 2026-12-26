@@ -101,6 +101,16 @@ class ShotState:
     # combos) into concrete plugin names for the executor.
     enabled_models: list[str] = field(default_factory=list)
 
+    # "Start from" (Passes tab): the earlier version ("v003") the next run
+    # adds the 3D background to; "" = a run of its own. Runtime only: never
+    # saved, and `enabled_models` keeps the artist's own ticks meanwhile.
+    add_to: str = ""
+
+    @property
+    def run_models(self) -> list[str]:
+        """The catalog keys the next run uses."""
+        return ["splat_only"] if self.add_to else self.enabled_models
+
     # What SAM 3 should detect, for the Matte AND Cryptomatte passes
     # (both run the `sam3_matte` detector). Comma-separated free text,
     # e.g. "person, red car, dog". Empty = the pass's built-in default
@@ -145,6 +155,11 @@ class ShotState:
     # solve from MoGe-3 depth of the middle frame (depth-anchored PnP).
     # Injected as the camera_pycolmap `pnp_fallback`.
     camera_pnp_fallback: bool = True
+
+    # "Steady normals" (Passes tab): average the per-frame normals over a few
+    # frames along the motion. On for a new shot, off for a session saved
+    # before it was. Needs a Motion pass. Injected as `stabilise`.
+    steady_normals: bool = True
 
     # Work range: the frames to PROCESS, inside `frame_range` (the whole
     # plate, which the viewer keeps scrubbing). None = every plate frame.
@@ -192,7 +207,7 @@ class ShotState:
         }
         seen: set[str] = set()
         out: list[str] = []
-        for k in self.enabled_models:
+        for k in self.run_models:
             cat = key_to_category.get(k)
             if cat and cat not in seen:
                 out.append(cat)
@@ -250,7 +265,7 @@ class ShotState:
     queued: bool = True
 
     # Submit status lifecycle: "new" → "queued" → "running" → "done" /
-    # "failed". The shot list renders this as an icon + colour; the
+    # "failed" / "cancelled" / "skipped". The shot list renders this as an icon + colour; the
     # Submit button disables while running.
     status: str = "new"
     last_error: str = ""
@@ -260,9 +275,13 @@ class ShotState:
     last_report_summary: str = ""
     last_needs_human: list[str] = field(default_factory=list)
     # Passes of the last run that did not run as asked: "" | "fallback" |
-    # "failed" for the mark on the row, one line each for the tooltip.
+    # "failed" | "skipped" (by the artist) for the mark on the row, one line
+    # each for the tooltip.
     last_run_mark: str = ""
     last_pass_issues: list[str] = field(default_factory=list)
+    last_skipped: list[str] = field(default_factory=list)
+    # "Do it later": waiting at the end of the batch, to start again.
+    put_off: bool = False
 
     def resolve_output_dir(self) -> Path | None:
         """The shot's folder (its versions live inside it): next to the

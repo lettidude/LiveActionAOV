@@ -21,6 +21,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from live_action_aov.licences import STABILITY, Terms
+
 
 @dataclass(frozen=True)
 class ModelEntry:
@@ -30,7 +32,7 @@ class ModelEntry:
     # joined with " / " (tests/test_gui/test_licence_labels.py keeps them in
     # sync). An entry whose submit adds more passes may append " + <note>".
     license_tag: str
-    commercial: bool  # gates the non-commercial consent dialog
+    commercial: bool  # False = research only: hidden by default, asks at Run
     expansion: tuple[str, ...]  # concrete plugin names fed to the executor
     # Hidden entries stay resolvable (legacy sessions expand fine) but are
     # not rendered — the old per-engine Matte combos live on this way.
@@ -44,6 +46,9 @@ class ModelEntry:
     option_off: str = ""
     # One line under the entry, when the label is not enough.
     note: str = ""
+    # Paid work is fine on these conditions: a line under the entry, a note the
+    # first time it is used. Same words as the pass's `License.conditions`.
+    terms: Terms | None = None
 
 
 # Grouped by category; rendering order inside a category is the list
@@ -69,7 +74,7 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
         # does not move frame to frame, P from it with MoGe-3's FOV.
         ModelEntry(
             "video_depth_steady",
-            "Video Depth Anything - steady, softer",
+            "Video Depth Anything - steadier, softer",
             "Apache-2.0 / MIT",
             True,
             ("video_depth_steady",),
@@ -141,10 +146,12 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
         ModelEntry("dsine", "DSINE", "LicenseRef-DSINE-Imperial-NC", False, ("dsine",)),
         ModelEntry(
             "normalcrafter",
-            "NormalCrafter",
+            "NormalCrafter - steady, whole clip",
             "MIT+Apache-2.0+SVD-Community",
-            False,
+            True,
             ("normalcrafter",),
+            note="Wants a big card (32 GB class); not tested on smaller ones.",
+            terms=STABILITY,
         ),
     ],
     "Matte": [
@@ -254,6 +261,10 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
             ("camera_pycolmap", "splat_gsplat"),
             note="All of the above, plus the set behind the people as a Gaussian splat (slower).",
         ),
+        # What a run added to an earlier one makes ("Start from").
+        ModelEntry(
+            "splat_only", "3D background only", "Apache-2.0", True, ("splat_gsplat",), hidden=True
+        ),
     ],
     # A 3D head that follows the actor (Google GNM), in its own environment
     # (`liveaov setup-head`) and on the CPU. Never in the recommended set.
@@ -287,6 +298,11 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
         ),
     ],
 }
+
+
+#: Normals that "Steady normals" works on: the per-frame ones (NormalCrafter
+#: already looks at the whole clip). Catalog key -> plugin.
+STEADY_NORMALS = {"moge3_normals": "moge3", "dsine": "dsine"}
 
 
 def find_entry(key: str) -> ModelEntry | None:
@@ -363,9 +379,8 @@ def pass_label(plugin: str) -> str:
 
 
 def has_noncommercial(keys: list[str]) -> list[ModelEntry]:
-    """Return the subset of enabled models that are non-commercial —
-    used by the per-submit consent dialog so we can list them
-    specifically rather than waving a generic warning.
+    """Return the subset of enabled models that are research-only — used by
+    the question before a run, which lists them by name.
     """
     out: list[ModelEntry] = []
     for k in keys:
@@ -391,6 +406,7 @@ def recommended_models(steady_depth: bool = True) -> list[str]:
 
 __all__ = [
     "PASS_CATALOG",
+    "STEADY_NORMALS",
     "ModelEntry",
     "entry_params",
     "expand_models",

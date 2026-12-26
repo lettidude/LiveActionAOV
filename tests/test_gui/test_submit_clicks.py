@@ -111,7 +111,7 @@ def test_clicks_and_concepts_coexist() -> None:
 def test_no_clicks_no_concepts_leaves_defaults() -> None:
     state = _shot(enabled_models=["sam3_rvm"])
     sam3 = next(c for c in _build_pass_configs(state) if c.name == "sam3_matte")
-    assert sam3.params == {}
+    assert sam3.params == {"scenery_slots": False}
 
 
 def test_small_objects_option_reaches_sam3() -> None:

@@ -5,6 +5,9 @@ from __future__ import annotations
 
 import json
 import re
+import sys
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +15,7 @@ import numpy as np
 import pytest
 
 import live_action_aov
+from live_action_aov.core import cancel
 from live_action_aov.core.job import Job, PassConfig, Shot
 from live_action_aov.core.registry import get_registry
 from live_action_aov.io.channels import HEAD_CHANNELS
@@ -19,6 +23,7 @@ from live_action_aov.io.oiio_io import HAS_OIIO
 from live_action_aov.io.writers import head_geo
 from live_action_aov.passes.head import flags, gnm_bridge, raster
 from live_action_aov.passes.head.head_track import USD_FPS, HeadTrackPass
+from tests.support import hanging_pass as hp
 
 W, H, FX = 640, 360, 700.0
 R, DEPTH = 0.1, 1.0
@@ -574,3 +579,39 @@ def test_a_run_without_it_knows_nothing_of_it(test_plate_1080p: Path, tmp_path: 
         "head_v001", ""
     )
     assert "head_track" in get_registry().list_passes()
+
+
+@pytest.mark.parametrize("skip", ["skip_step", "cancel"])
+def test_skip_and_cancel_end_the_fit_at_once_and_no_fallback_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, skip: str
+) -> None:
+    pytest.importorskip("psutil")
+    pids = tmp_path / "pids"
+    worker = tmp_path / "worker.py"
+    worker.write_text(f"import sys\nsys.argv = ['x', {str(pids)!r}]\n{hp._CHILD}", "utf-8")
+    monkeypatch.setattr(gnm_bridge, "WORKER", worker)
+    monkeypatch.setattr(gnm_bridge, "find_python", lambda params: sys.executable)
+    tried: list[str] = []
+    monkeypatch.setattr(
+        gnm_bridge, "model_paths", lambda p: tried.append(p["landmark_model"]) or {}
+    )
+    p = HeadTrackPass({"landmark_model": "large"})
+    token, out = cancel.CancelToken(), {}
+
+    def go() -> None:
+        with cancel.running(token):
+            try:
+                with token.step("head_track"):
+                    p.run_shot(_Plate(), (0, 1))
+            except BaseException as e:
+                out["raised"] = e
+
+    t = threading.Thread(target=go)
+    t.start()
+    found = hp.pids(pids)
+    t0 = time.monotonic()
+    getattr(token, skip)()
+    t.join(20)
+    assert isinstance(out.get("raised"), cancel.StepStopped), out
+    assert time.monotonic() - t0 < 3.0 and not hp.alive(found)
+    assert tried == ["large"] and p._workdir is None  # no small model, no frames left

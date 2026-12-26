@@ -87,19 +87,22 @@ liveaov-gui
 1. **Load plates** — drag plate folders, frames or movies onto the shot list, or press **Add shot...** (the browser shows the files: pick a frame, a movie, or *Use this folder*). Each shot auto-detects its colourspace and seeds exposure.
    - **Plates:** EXR, PNG, JPG and TIFF sequences (8, 16 or 32 bits; the frame number ends the name: `shot.1001.png`), and movies (`.mov`, `.mp4`, `.mxf` and other common containers).
    - **A folder with several things in it** (a sequence and its QuickTime preview, several shots): a list shows every sequence (frame range, resolution, format) and every movie; tick what to import, each becomes a shot. A movie that looks like the preview of a sequence next to it starts unticked. Folders written by LiveActionAOV itself are never offered. When there is only one plate, it imports straight away.
-   - **Movies** are converted once to a 16-bit PNG sequence in the shot's output folder (`<movie name>_utility/source/`, frames from 1001), then the run is the same as for any plate. Importing the same movie again reuses those frames. The movie's timecode and frame rate are kept in the frames and in the output headers. The decoder delivers 8 bits per channel and no alpha.
-   - **Colour:** PNG / JPG / TIFF and movies are never converted on import. Their colourspace is a guess (sRGB for stills, the movie's own colour tags for a movie) shown in the **Colour** tab, where you check it against the picture and override it.
+   - **Movies** are converted once to a 16-bit PNG sequence in the shot's output folder (`<movie name>_utility/source/`, frames from 1001), then the run is the same as for any plate. Importing the same movie again reuses those frames. The movie's timecode and frame rate are kept in the frames and in the output headers. The range (full or video) and the colour matrix follow the movie's tags; without tags it is read as video range, BT.709 for HD and larger, BT.601 below. The log and `<name>.movie.json` say what was found and used. 10-bit and deeper movies keep their bit depth. Alpha is not read. Movies converted by an earlier build are converted again into `source_v002/` when you import them; the old frames stay where they are.
+   - **Colour:** PNG / JPG / TIFF and movies are never converted on import. Their colourspace is a guess (sRGB for stills, the movie's own colour tags for a movie, or the Sony camera's `...M01.XML` next to it when there are none) shown in the **Colour** tab, where you check it against the picture and override it.
    - **Auto colourspace (EXR):** a tag in the file or the camera's metadata decides. When the file says nothing, a colourspace in the file or folder name (ACEScg, ACES2065-1, a camera log) is taken as a guess. The menu in the **Colour** tab shows what Auto found and where; a guess is amber and has a question mark. When the name fits more than one (just `ACES`), Auto does not pick: choose it there, or answer the question at Run. Choosing one measures the auto exposure again, never an exposure you set yourself. The command line does not use the name; it logs a warning when it disagrees.
 2. **Passes tab** — pick a model per category. For matte, choose a backend:
-   - **Default engine: Auto (recommended)** - LTX Alpha on the whole frame in your ComfyUI, else ViTMatte. LTX-2.5 with the alpha-gen IC-LoRA runs once on the whole frame and each tracked object takes the foreground nearest to it: one run whatever the number of objects, hair and motion blur kept, props and untracked people in `foreground.a`. The **ComfyUI light** in the status bar says whether it is ready; when it is not, a banner and a question at Run let you start it (choose the launcher once in Models > ComfyUI for LTX Alpha > *Start it with*) or use ViTMatte. The detector is **Auto** too (Advanced): SAM 3.1 when installed (`liveaov setup-sam31`) and the card has the memory, else SAM 3.
+   - **Default engine: Auto (recommended)** - LTX Alpha on the whole frame in your ComfyUI, else ViTMatte. LTX-2.5 with the alpha-gen IC-LoRA runs once on the whole frame and each tracked object takes the foreground nearest to it: one run whatever the number of objects, hair and motion blur kept, props and untracked people in `foreground.a`. When LTX leaves out the main person on a part of the shot, that part is run once more (one or two minutes); if it still does not find them, the shot gets a flag (⚑) that says on which frames the matte is simpler. The **ComfyUI light** in the status bar says whether it is ready; when it is not, a banner and a question at Run let you start it (choose the launcher once in Models > ComfyUI for LTX Alpha > *Start it with*) or use ViTMatte. The detector is **Auto** too (Advanced): SAM 3.1 when installed (`liveaov setup-sam31`) and the card has the memory, else SAM 3.
    - **ViTMatte + BiRefNet guide** (no ComfyUI needed) — SAM 3 finds the object, BiRefNet says where it is sure, ViTMatte resolves every unsure pixel (hair, motion blur, a sloppy SAM edge). Works on people and on objects BiRefNet does not understand (it is ignored there). MIT code, Apache-2.0 / MIT weights, commercial-safe.
-   - **Green / blue screen** (Chroma key) is the second entry; the other engines (BiRefNet Portrait / Matting / General, RVM) are under **Advanced** in the same menu. Non-commercial models are marked **⚠ NC** (tooltip: NOT FOR PRODUCTION USE).
-   - **Depth:** *Video Depth Anything* is the steady one, with **Real metres** under it (on by default; off gives near / far only, with no unit). *MoGe-3* is sharper and works frame by frame.
+   - **Green / blue screen** (Chroma key) is the second entry; the other engines (BiRefNet Portrait / Matting / General, RVM) are under **Advanced** in the same menu.
+   - **Depth:** *Video Depth Anything* is the steadier one, with **Real metres** under it (on by default; off gives near / far only, with no unit). *MoGe-3* is sharper and works frame by frame.
    - **Camera:** *Camera + point cloud* gives the solved camera and a point cloud for Nuke; *Camera + point cloud + 3D background* gives the same plus the Gaussian splat of the set.
-   - **licence OK** beside a pass is about commercial use only, not about being installed. While a pass is not installed or not downloaded that mark shows instead, with the licence in its tooltip.
+   - **Normals:** *MoGe-3* is the default. *NormalCrafter* works on the whole clip and wants a big card (32 GB class; it has not been tested on smaller ones). For paid work it asks for a free registration with Stability AI, and a note explains it the first time. **Steady normals** (on by default, saved sessions keep theirs) blends each frame with its neighbours, following the motion, to calm small wobble in the per-frame normals; stronger flicker can stay. It needs Motion and turns it on; untick it for the normals frame by frame.
+   - **Motion:** *RAFT* is the default. To match motion rendered with 0.12 or earlier, run it from the command line with `--set flow.inference_resolution=520`.
+   - **licence OK** beside a pass is about commercial use only, not about being installed. **terms** means paid work is fine on the conditions written under the pass. **research only** (hidden until you turn it on in the Models window) means research, not paid work. While a pass is not installed or not downloaded that mark shows instead, with the licence in its tooltip.
    - A pass marked **not installed** needs something this machine does not have; hover for what to do. Run asks whether to go on without it.
    - SAM finds only the names you list (Masks tab, *Found by name*); an empty field means the default list shown there. The field takes comma-separated concepts (e.g. `person, red car`) driving both the matte and the Cryptomatte.
    - **Whole + parts**: list a whole and its parts together (`person, hair, jacket, trousers`). `mask.person` stays the full body; `mask.hair`, `mask.jacket`, ... are cut from the person's matte, so they share its outer edge (hair strands included), add up to it exactly and never leave it. Parts are recognised by name (clothing, body and vehicle parts) when they sit inside a bigger object; a person inside a car stays a separate object.
+   - Not sure what to list? *Suggest names* (Masks tab, optional) looks at the shot and proposes names, with how many of a few frames SAM finds each one on. Ticked names are in the field, grey ones were not found; tick or untick as you like. Setup: `docs/install.md`, *Suggest names*. On the command line: `liveaov suggest-names <folder>`.
    - Multi-word concepts become channel-safe names: `brick wall` -> `mask.brick_wall`.
    - **Small objects** (Auto / Max / Off) — finds small and distant people that a search on the whole frame misses on a big plate. **Auto** (default) is right for most shots, **Max** is for crowds and far people, **Off** searches the whole frame only. A person walking across the frame keeps one ID. Small objects keep SAM's edge (anti-aliased, no edge refine) and each gets its own Cryptomatte ID; a click on a small subject is handled the same way. With a **proxy** set (Output tab), the search for objects still reads the original plate, so a proxy run finds the same small people as the full-res run. With the **SAM 3.1** detector, **Max** looks on several frames instead of tiles and joins the pieces of each person into one track (slower). On a dense crowd at HD size, if that run is very slow or runs out of memory, set `sam31_work_size_above: 1024` for the shot.
    - **Crowd mode** (off by default, this shot only) — for a dense crowd of small people where you need one Cryptomatte ID per person. SAM 3.1 also tracks zoomed tiles of the frame, which reaches people the whole-frame search never sees. **It is slow**: expect the matte step to take many times longer, and it wants a big card (32 GB class). Switch it on only for crowd shots; it is not part of **Max** and not copied by "Apply passes to all shots". Big people crossing a tile border stay one ID. The run report gives the number of tiles and sessions, how many sessions were full (hit their object cap: people may still be missing there, see `sam31_tile_max_objects` / `sam31_tile_split: dense`), how many were skipped, the time and the GPU peak. CLI: `liveaov run-shot ... --crowd`.
@@ -112,10 +115,10 @@ liveaov-gui
    - At submit, each object propagates across the shot into a `mask.<name>` channel + a named **Cryptomatte ID**.
 4. **Output tab** — one setting for every shot of the session: where the versions go (next to the plate, or one **root**; remembered between sessions), the **proxy** size with the settings proposed for this machine (*Use suggested*), the EXR delivery, the **layout** (one multi-layer EXR, one Read in Nuke; or one EXR per pass in subfolders `passes/depth/`, `passes/matte/` ...) and the **file naming** template, see [File naming](#file-naming). Every run is a new version, see [Output folders](#output-folders). A clip that does not fit the free RAM is run in windows of frames by itself.
 5. **This shot tab** — optional, for the selected shot alone: the **frames** to process (in / out inside the plate, *Whole plate* resets), a **crop** (press *Draw in viewer*, drag a box on the image: passes run on that box only, the EXRs keep the full plate as display window with the box as data window, so Nuke places them; the camera track and the Gaussian splat need the whole frame and refuse a crop) and the shot's **folder name**.
-6. **Run** — runs the pipeline; a log panel shows progress. If one pass fails the others still run. When something did not run as asked (another engine used, a pass failed or skipped) a notice at the end lists it with the reason, and the shot is marked in the list.
+6. **Run** — runs the pipeline; a log panel shows progress. If one pass fails the others still run. **Skip** (next to Cancel) leaves out the running step or shot, or puts the shot at the end of the batch. After *Skip this shot* or Cancel only files already written stay: to keep what is done, skip the step. When something did not run as asked (another engine used, a pass failed or skipped) a notice at the end lists it with the reason, and the shot is marked in the list.
 
    In the viewer, **Play** (or the space bar) loops over the shot, or over the frames chosen in *This shot*. The first time round goes as fast as the frames can be read.
-7. **Preview output** (button, or right-click a shot) — look at what the last run made without Nuke: pick a version and a layer (each mask, depth, normals, flow, the splat background ...), scrub or **Play** (space bar) the frames, show a mask over the plate. Depth and motion keep one display range while they play, so flicker is the pass and not the display. Camera and splat solves are summarised (frames solved, reprojection error, PSNR). Right-click also opens the output / plate folder and the comp in Nuke.
+7. **Preview output** (button, or right-click a shot) — look at what the last run made without Nuke: pick a version and a layer (each mask, depth, normals, motion, the splat background ...), scrub or **Play** (space bar) the frames, show a mask over the plate. Depth and motion keep one display range while they play, so flicker is the pass and not the display. Camera and splat solves are summarised (frames solved, reprojection error, PSNR). Right-click also opens the output / plate folder and the comp in Nuke.
 
 ## Output folders
 
@@ -135,6 +138,24 @@ liveaov-gui
 Old versions are never deleted by the tool: remove them by hand when you no longer need them. The CLI works the same way (`--out <root>` is required).
 
 **Sessions** autosave continuously — after a crash, the next launch offers a one-click restore. Use **File → Save / Open session** (`*.laov.json`) for explicit project files; the whole prep round-trips (shots, colour, models, concepts, click points, output routing).
+
+### Add the 3D background to a run you already have
+
+When the shot has a finished run, the Passes tab shows **Start from**. Pick a version and the next run
+makes the 3D background only, with the camera and the mattes of that version. It gets its own `v###`; the
+earlier one is not touched. The new comp script reads both, so keep the version folders next to each other
+(the whole shot folder can move).
+
+On the command line:
+
+```bash
+liveaov run-shot path/to/plate --passes splat_gsplat --add-to v003     # or: latest
+```
+
+The frames, proxy and colour are those of the earlier run. If the shot is set to something else, or the
+plate files have changed, the app says what differs before it starts. It reads the run report of the earlier
+run, so runs made with 0.12 or earlier do not work. When a run does not say something the background needs,
+the app names it and asks for a new run.
 
 ### File naming
 
@@ -216,7 +237,7 @@ Every run writes `<shot>_v###.comp.nk` at the top of its version folder. Open it
 | head / head_track 3D | with a head track: its matte, depth, normals (with the matte in alpha, ready for a relight) and texture coordinates; and the mesh as a wireframe over the plate, through its own camera |
 | example | with a splat and masks: a Keymix that replaces every masked object with the splat background (watch `splat.alpha`: areas the camera never saw are empty) |
 
-Paths are relative to the script, so a whole version folder can be copied to another machine. In Nuke our `mask.*` layer is called `mask_extra.*` (Nuke reserves `mask`); the script already uses the Nuke names.
+Paths are relative to the script, so a whole version folder can be copied to another machine. In Nuke our `mask.*` layer is called `mask_extra.*` (Nuke reserves `mask`); the script already uses the Nuke names. Use this script rather than a Read made by hand: a hand-made Read shows a mask only once you go to a frame where its object is in the picture.
 
 Nuke caps a script at **1023 channels in total** (every layer of every Read). One Read with 600 masks, 600 Shuffles and the every-mask matte loads and checks fine in Nuke 16; keep a run (plus whatever else is in your script) under ~1000 channels.
 
@@ -257,12 +278,20 @@ BlinkScript.
 
 1. Create the node. Connect plate to input `src`, sidecar EXR to
    input `aov`.
-2. Output tab → set **View Mode → 3D Scene Preview**.
-3. Press `Tab` in the viewer to enter 3D mode.
+2. View the node. You see the light layer alone, black where the
+   light does not reach.
+3. Press `Tab` in the viewer to enter 3D mode: a point cloud of the
+   shot with the **LightAxis** in it.
 4. Drag the **LightAxis** gizmo arrows — the point cloud relights
-   in real time.
-5. Output tab → switch back to **2D Relight** for the final
-   render-layer output. Merge (`plus`) it onto your plate.
+   in real time. Or stay in 2D and drag **Light 2D Position**
+   (Lighting tab) onto the spot you want to light.
+5. Press `Tab` again to go back to 2D, and merge (`plus`) the output
+   onto your plate.
+
+**Light Type** (Lighting tab) is Point, Directional or Spot. Rotate
+the light to aim a Directional or a Spot; a new one shines into the
+picture. The light travels with the camera: on a moving camera,
+animate it to keep it on one spot.
 
 Tested on Nuke 16.0. Likely works on 14–15. See the plugin's own
 [README](../src/live_action_aov/plugins/nuke/UtilityRelight/README.md)

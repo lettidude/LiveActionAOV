@@ -38,6 +38,7 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import cancel
 from live_action_aov.core.output_layout import HEAD_DIR, file_name, sub_dir
 from live_action_aov.core.pass_base import (
     ChannelSpec,
@@ -200,6 +201,7 @@ class HeadTrackPass(UtilityPass):
         images: list[Path] = []
         grays: list[np.ndarray] = []
         for f in self._frames:
+            cancel.stop_point()
             px = np.asarray(reader.read_frame(f)[0], np.float32)[..., :3]
             h, w = px.shape[:2]
             self._size = (w, h)
@@ -273,6 +275,7 @@ class HeadTrackPass(UtilityPass):
         out: dict[int, dict[str, np.ndarray]] = {}
         before: tuple[np.ndarray, np.ndarray] | None = None
         for i, frame in enumerate(self._frames):
+            cancel.stop_point()
             v = fit["vertices"][i].astype(np.float64)
             pts = _project(v, fit["K"][i])
             chans, seen = _draw_head(v, pts * scale, tris, tri_uv, h, w)

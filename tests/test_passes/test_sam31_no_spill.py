@@ -139,3 +139,23 @@ def test_the_small_objects_path_holds_too(monkeypatch: pytest.MonkeyPatch) -> No
         p._instances, p._priority = [], {}
         p._add_sam31_small(frames, ["person"], 15, 1)
     assert got == [True, False]
+
+
+def test_masks_are_made_a_few_frames_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    cmd = _small_cmd_of(monkeypatch, post_batch=2)
+    assert cmd[cmd.index("--post-batch") + 1] == "2"
+    assert "--post-batch" not in _small_cmd_of(monkeypatch, post_batch=0)  # the model's own
+    got: list[int] = []
+
+    def fake_small(frames, concepts, seeds, python, **kw):  # type: ignore[no-untyped-def]
+        got.append(kw["post_batch"])
+        return []
+
+    monkeypatch.setattr(sam31_bridge, "run_sam31_small", fake_small)
+    monkeypatch.setattr(sam31_bridge, "find_python", lambda p: "py312")
+    frames = np.full((30, 40, 50, 3), 0.5, np.float32)
+    for params in ({}, {"sam31_post_batch": 0}):
+        p = SAM3MattePass({"concepts": ["person"], **params})
+        p._instances, p._priority = [], {}
+        p._add_sam31_small(frames, ["person"], 15, 1)
+    assert got == [2, 0]

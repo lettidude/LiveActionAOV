@@ -30,8 +30,13 @@ from rich.table import Table
 import live_action_aov
 from live_action_aov.cli.models_cmd import models_app
 from live_action_aov.core.cancel import CancelledError, CancelToken
+from live_action_aov.core.earlier_run import EarlierRun, EarlierRunError, open_run
 from live_action_aov.core.job import Job, PassConfig, Shot
-from live_action_aov.core.output_layout import next_version_dir, plate_sibling_dir
+from live_action_aov.core.output_layout import (
+    latest_version_dir,
+    next_version_dir,
+    plate_sibling_dir,
+)
 from live_action_aov.core.pass_base import License
 from live_action_aov.core.registry import get_registry
 from live_action_aov.core.work_dir import set_work_root
@@ -105,8 +110,9 @@ def main_callback(
 
 # Commercial-safe default set a typical run uses - what `prefetch` warms
 # when no explicit list is given, and what the portable build carries.
-# Not in it on purpose: DSINE (non-commercial licence) and RVM (GPL-3.0 code:
-# fetched from its repository at first use, never bundled).
+# Not in it on purpose: DSINE (research-only licence), NormalCrafter (paid work
+# has conditions) and RVM (GPL-3.0 code: fetched from its repository at first
+# use, never bundled).
 _DEFAULT_PREFETCH = [
     "depth_anything_v2",
     "video_depth_anything",
@@ -154,7 +160,7 @@ def _warn_uncovered_passes(covered: list[str]) -> None:
             continue
         cls = registry.get_pass(name)
         has_weights = any("_load_model" in c.__dict__ for c in cls.__mro__ if c is not UtilityPass)
-        if has_weights and cls.declared_license().commercial_use:
+        if has_weights and cls.declared_license().level == "free":
             missing.append(name)
     if missing:
         console.print(
@@ -166,9 +172,37 @@ def _warn_uncovered_passes(covered: list[str]) -> None:
 
 
 def _restricted_licence(cls: type) -> bool:
-    """Non-commercial or GPL: never fetched by `prefetch --all` without an explicit yes."""
+    """Research-only or GPL: never fetched by `prefetch --all` without an explicit yes."""
     lic: License = cls.declared_license()  # type: ignore[attr-defined]
     return (not lic.commercial_use) or lic.spdx.upper().startswith(("GPL", "AGPL", "LGPL"))
+
+
+def _print_conditions(names: list[str]) -> None:
+    """One line per pass whose licence has conditions for paid work."""
+    for name in dict.fromkeys(names):
+        lic = get_registry().get_pass(name).declared_license()
+        if lic.level == "conditions":
+            console.print(f"{name} - {lic.conditions} ({lic.terms_url})", highlight=False)
+
+
+def _licence_gate(pass_names: list[str], allow_noncommercial: bool) -> None:
+    """Stop (exit 2) on a research-only pass without the flag; print the
+    conditions of the passes that have some."""
+    registry = get_registry()
+    blocked = []
+    for name in pass_names:
+        lic = registry.get_pass(name).declared_license()
+        if lic.level == "research" and not allow_noncommercial:
+            blocked.append(f"  - {name} ({lic.spdx})")
+    if blocked:
+        console.print(
+            "[red]These passes are for research only, not for paid work:[/red]\n"
+            + "\n".join(blocked)
+            + "\nTo run them for that, add --allow-noncommercial. For paid work, pick another "
+            "pass: `liveaov plugins list` shows them."
+        )
+        raise typer.Exit(code=2)
+    _print_conditions(pass_names)
 
 
 @app.command("prefetch")
@@ -187,14 +221,22 @@ def prefetch(
         typer.Option(
             "--all",
             help="Prefetch every registered pass (incl. heavy backends), except the "
-            "non-commercial and GPL ones unless --include-restricted.",
+            "research-only and GPL ones unless --include-restricted.",
+        ),
+    ] = False,
+    free_only: Annotated[
+        bool,
+        typer.Option(
+            "--free-only",
+            help="With --all: also leave out the passes whose licence has conditions for "
+            "paid work (used by the portable build).",
         ),
     ] = False,
     include_restricted: Annotated[
         bool,
         typer.Option(
             "--include-restricted",
-            help="With --all: also fetch the non-commercial and GPL passes (their "
+            help="With --all: also fetch the research-only and GPL passes (their "
             "licences are printed first).",
         ),
     ] = False,
@@ -220,7 +262,7 @@ def prefetch(
         if restricted and not include_restricted:
             names = [n for n in names if n not in restricted]
             console.print(
-                "[yellow]Not fetched (non-commercial or GPL licence):[/yellow] "
+                "Not fetched (research-only or GPL licence): "
                 f"{', '.join(restricted)}.\nRead their licences with `liveaov models list`, "
                 "then fetch them with `liveaov models download <id> --accept-licence <id>` "
                 "or `liveaov prefetch --all --include-restricted`."
@@ -231,6 +273,10 @@ def prefetch(
                 console.print(
                     f"[yellow]{n}[/yellow]: {lic.spdx} - {lic.notes or 'see its licence'}"
                 )
+        if free_only:
+            names = [
+                n for n in names if registry.get_pass(n).declared_license().level != "conditions"
+            ]
     elif passes:
         names = [p.strip() for p in passes.split(",") if p.strip()]
     else:
@@ -240,6 +286,7 @@ def prefetch(
         # offline. (Only for the default set - explicit --passes/--all are
         # the user's own selection.)
         _warn_uncovered_passes(names)
+    _print_conditions([n for n in names if n in registry.list_passes()])
 
     ok: list[str] = []
     failed: list[tuple[str, str]] = []
@@ -296,7 +343,7 @@ def plugins_list(
         try:
             lic: License = cls.declared_license()
             lic_str = lic.spdx
-            commercial = "yes" if lic.commercial_use else "no"
+            commercial = {"free": "yes", "conditions": "terms", "research": "no"}[lic.level]
         except Exception:
             lic_str = "?"
             commercial = "?"
@@ -304,6 +351,7 @@ def plugins_list(
         pt_str = str(pt.value) if pt is not None and hasattr(pt, "value") else str(pt or "?")
         table.add_row(name, pt_str, lic_str, commercial)
     console.print(table)
+    _print_conditions(names)
 
 
 # ---------------------------------------------------------------------------
@@ -372,7 +420,10 @@ def run_shot(
         typer.Option(
             "--normals-backend",
             help="Backend for the semantic `normals` pass. Default: moge3 (MIT, "
-            "sharp, per frame). `dsine` is lighter but non-commercial.",
+            "sharp, per frame). `normalcrafter` (MIT+Apache-2.0+SVD-Community) works on the "
+            "whole clip and wants a big card (32 GB class); paid work has conditions, printed "
+            "when it runs. `dsine` is lighter, "
+            "for research only.",
         ),
     ] = "moge3",
     matte_detector: Annotated[
@@ -390,18 +441,18 @@ def run_shot(
             help="Refiner for the semantic `matte` pass. Default: vitmatte_refiner "
             "(MIT+Apache-2.0, commercial OK). `rvm_refiner` (GPL-3.0-only; its "
             "mattes are fine for paid work, the model is fetched from its own "
-            "repository). `matanyone2` (NTU-S-Lab-1.0) is non-commercial.",
+            "repository). `matanyone2` (NTU-S-Lab-1.0) is for research only.",
         ),
     ] = "vitmatte_refiner",
     allow_noncommercial: Annotated[
         bool,
         typer.Option(
             "--allow-noncommercial",
-            help="Permit passes whose license disallows commercial use.",
+            help="Allow passes that are for research only.",
         ),
     ] = False,
     display_transform: Annotated[
-        bool,
+        bool | None,
         typer.Option(
             "--display-transform/--no-display-transform",
             help="Apply a clip-uniform display transform (auto-exposure + "
@@ -411,7 +462,7 @@ def run_shot(
             "unchanged. Exposure is analysed once per clip so there "
             "is no temporal flicker.",
         ),
-    ] = False,
+    ] = None,
     colorspace: Annotated[
         str | None,
         typer.Option(
@@ -543,6 +594,16 @@ def run_shot(
             "(numbers, true/false, lists), else kept as text.",
         ),
     ] = None,
+    add_to: Annotated[
+        str | None,
+        typer.Option(
+            "--add-to",
+            help="Add the passes to an earlier run of this shot: `v003`, `latest` or its "
+            "folder. The run gets its own version with only the new passes, and its comp "
+            "reads both. Frames, crop, proxy and colour come from the earlier run. "
+            "For now: `splat_gsplat` (the 3D background).",
+        ),
+    ] = None,
 ) -> None:
     """Run passes on a plate (a sequence folder or a movie) and write sidecar EXRs."""
     fb_mode = flow_confidence.strip().lower()
@@ -562,22 +623,9 @@ def run_shot(
         matte_detector=matte_detector,
         refiner=refiner,
     )
-    registry = get_registry()
 
     # License gate - check before any I/O.
-    blocked: list[tuple[str, str]] = []
-    for name in pass_names:
-        cls = registry.get_pass(name)
-        lic = cls.declared_license()
-        if not lic.commercial_use and not allow_noncommercial:
-            blocked.append((name, lic.spdx))
-    if blocked:
-        lines = [f"  - {n} ({spdx})" for n, spdx in blocked]
-        console.print(
-            "[red]Refusing to run non-commercial passes without "
-            "--allow-noncommercial:[/red]\n" + "\n".join(lines)
-        )
-        raise typer.Exit(code=2)
+    _licence_gate(pass_names, allow_noncommercial)
 
     # A movie: decode it once into its shot folder, then run on the frames.
     shot_name = folder.name
@@ -596,7 +644,7 @@ def run_shot(
             raise typer.Exit(code=2)
         shot_name = folder.stem
         shot_root = out / shot_name if out is not None else movie_shot_root(folder)
-        console.print(f"[cyan]Movie[/cyan] {folder.name}: frames in {shot_root / SOURCE_DIR}")
+        console.print(f"[cyan]Movie[/cyan] {folder.name}: converting to frames")
         try:
             converted = convert_movie(folder, shot_root / SOURCE_DIR)
         except MovieError as e:
@@ -604,10 +652,38 @@ def run_shot(
             raise typer.Exit(code=2) from None
         if converted.reused:
             console.print("  frames already converted, reusing them")
+        console.print(f"  frames in {converted.folder}")
+        console.print(f"  levels: {converted.levels}")
+        if converted.outdated_folder is not None:
+            console.print(
+                "[yellow]  An earlier version converted this movie with wrong levels or colours. Those "
+                f"frames are kept in {converted.outdated_folder}; this run does not use "
+                "them.[/yellow]"
+            )
         folder = converted.folder
 
     # Discover the sequence - find one plate frame, derive a `####` pattern.
     pattern, frame_range, resolution, pixel_aspect = _sniff_sequence(folder)
+    if shot_root is None:
+        shot_root = out / folder.name if out is not None else plate_sibling_dir(folder)
+    earlier: EarlierRun | None = None
+    if add_to:
+        try:
+            earlier = _earlier_run(add_to, shot_root)
+        except EarlierRunError as e:
+            console.print(f"[red]{e}[/red]")
+            raise typer.Exit(code=2) from None
+        # What is not asked for on the command line comes from that run.
+        shot_root = earlier.folder.parent
+        was = earlier.report.shot
+        first = was.frame_range[0] if first is None else first
+        last = was.frame_range[1] if last is None else last
+        inp = earlier.report.input
+        if display_transform is None and inp is not None:
+            display_transform = inp.display_transform
+        # The aspect may have been typed in the app over a file that says 1.0.
+        if inp is not None and inp.pixel_aspect is not None:
+            pixel_aspect = inp.pixel_aspect
     plate_first, plate_last = frame_range
     work_first = plate_first if first is None else int(first)
     work_last = plate_last if last is None else int(last)
@@ -627,6 +703,8 @@ def run_shot(
         except ValueError:
             console.print("[red]--crop wants four integers: x,y,w,h (plate pixels).[/red]")
             raise typer.Exit(code=2) from None
+    elif earlier is not None:
+        crop_box = earlier.report.shot.crop
     proxy_long_edge: int | None = None
     if proxy:
         if proxy.strip().lower() == "auto":
@@ -649,6 +727,8 @@ def run_shot(
             except ValueError:
                 console.print("[red]--proxy wants `auto` or a long edge in pixels.[/red]")
                 raise typer.Exit(code=2) from None
+    elif earlier is not None:
+        proxy_long_edge = earlier.report.shot.proxy_long_edge
     try:
         shot = Shot(
             name=shot_name,
@@ -656,18 +736,15 @@ def run_shot(
             proxy_long_edge=proxy_long_edge,
             window_frames=window,
             stability_qc=stability_qc,
-            apply_display_transform=display_transform,
+            apply_display_transform=bool(display_transform),
             colorspace=colorspace or "auto",
             sequence_pattern=pattern,
             frame_range=(work_first, work_last),
             resolution=resolution,
             pixel_aspect=pixel_aspect,
             passes_enabled=pass_names,
-            output_dir=next_version_dir(
-                shot_root
-                if shot_root is not None
-                else (out / folder.name if out is not None else plate_sibling_dir(folder))
-            ),
+            output_dir=next_version_dir(shot_root),
+            add_to=earlier.folder if earlier is not None else None,
             naming=naming or "",
             crop=crop_box,
             tracker_proxy=tracker_proxy,
@@ -769,6 +846,9 @@ def run_shot(
         # (128 + signal number). Lets shell scripts distinguish
         # user-cancelled runs from real failures.
         raise typer.Exit(code=130) from None
+    except EarlierRunError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=2) from None
     except Exception as e:
         console.print(f"[red]FAILED:[/red] {e}")
         _print_run_report(shot)
@@ -778,6 +858,19 @@ def run_shot(
 
     console.print(f"[green]Done.[/green] {shot.sidecars.get('comp') or shot.output_dir}")
     _print_run_report(shot)
+
+
+def _earlier_run(add_to: str, shot_root: Path) -> EarlierRun:
+    """`--add-to`: `v003`, `latest`, or the version folder itself."""
+    want = add_to.strip()
+    if want.lower() == "latest":
+        newest = latest_version_dir(shot_root)
+        if newest is None:
+            raise EarlierRunError("This shot has no earlier run to add to.")
+        return open_run(newest)
+    if re.fullmatch(r"v\d+", want, re.IGNORECASE):
+        return open_run(shot_root / want.lower())
+    return open_run(Path(want).resolve())
 
 
 def _print_run_report(shot: Shot) -> None:
@@ -847,6 +940,50 @@ def inspect_cmd(
         typer.echo(_inspect.format_json_str(report))
     else:
         typer.echo(_inspect.format_text(report))
+
+
+@app.command("suggest-names")
+def suggest_names_cmd(
+    folder: Annotated[
+        Path,
+        typer.Argument(exists=True, file_okay=False, help="A plate folder (EXR, PNG, JPG, TIFF)."),
+    ],
+    colorspace: Annotated[
+        str | None,
+        typer.Option("--colorspace", help="The plate's colourspace. Default: detected."),
+    ] = None,
+) -> None:
+    """Print what is on screen, as names for the matte pass. Runs nothing else."""
+    import threading
+
+    from live_action_aov.core import suggest_names as sn
+    from live_action_aov.io.colorspace_detect import detect_colorspace
+    from live_action_aov.io.readers.oiio_sequence import reader_for
+    from live_action_aov.passes.matte.sam31_names import check_names
+
+    pattern, frames, _size, aspect = _sniff_sequence(folder)
+    if colorspace is None:
+        px, attrs = reader_for(folder, pattern).read_frame(frames[0])
+        ext = Path(pattern).suffix.lower().lstrip(".")
+        found = detect_colorspace(
+            attrs, px, image_format=None if ext == "exr" else ext, names=(pattern, folder.name)
+        )
+        colorspace = found.detected
+        typer.echo(f"Colourspace: {colorspace} ({found.reason})", err=True)
+    plate = sn.Plate(folder.name, folder, pattern, frames, colorspace, pixel_aspect=aspect)
+    try:
+        (got,) = sn.suggest(
+            [plate], sn.OllamaNamer(), check_names, threading.Event(), lambda *_: None
+        )
+    except sn.CannotNameError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(code=1) from e
+    if got.note:
+        typer.echo(got.note, err=True)
+    for s in got.names:
+        typer.echo(f"{s.name}\tfound on {s.found} of {s.seen} frames" if s.seen else s.name)
+    if got.state == "failed":
+        raise typer.Exit(code=1)
 
 
 # ---------------------------------------------------------------------------

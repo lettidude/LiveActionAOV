@@ -27,6 +27,10 @@ Algorithm (vectorised numpy hemisphere SSAO):
          convention.
     AO = clip(1 - (occluded_fraction * intensity), 0, 1).
 
+Only made when a job asks for it by name, and only on relative depth
+("Z=1 is near"). On depth in metres bigger means farther, so step 6 would
+darken the wrong side: that is refused.
+
 Parameters mirror the spec:
     radius    (0.5)   : world-space sample radius (Z units — normalized
                        for relative-depth backends, metres for Depth Pro)
@@ -56,6 +60,11 @@ from live_action_aov.io.channels import CH_AO, CH_N_X, CH_N_Y, CH_N_Z, CH_Z
 # which is confusing.
 _AO_CHANNEL = CH_AO
 
+NO_AO_ON_METRES = (
+    "AO (ssao) cannot be made from depth in metres. Take 'ssao' out of the job, "
+    "or pick a relative depth such as depth_anything_v2."
+)
+
 
 class SSAOPost:
     """Pure-numpy hemisphere SSAO. Reads Z + N, writes `ao`."""
@@ -74,6 +83,10 @@ class SSAOPost:
         self.params: dict[str, Any] = dict(self.DEFAULT_PARAMS)
         if params:
             self.params.update(params)
+
+    def ingest_artifacts(self, artifacts: dict[str, dict[int, Any]]) -> None:
+        if artifacts.get("depth_metric"):
+            raise ValueError(NO_AO_ON_METRES)
 
     def apply(
         self,
@@ -189,4 +202,4 @@ def _compute_ssao(
     return np.clip(ao, 0.0, 1.0).astype(np.float32)
 
 
-__all__ = ["SSAOPost"]
+__all__ = ["NO_AO_ON_METRES", "SSAOPost"]

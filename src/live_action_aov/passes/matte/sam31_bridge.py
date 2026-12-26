@@ -36,6 +36,7 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import child
 from live_action_aov.core.work_dir import make_work_dir
 
 _log = logging.getLogger(__name__)
@@ -168,7 +169,7 @@ def run_sam31(
             f", device {device}" if device else "",
         )
         try:
-            proc = subprocess.run(
+            proc = child.run(
                 cmd, capture_output=True, text=True, timeout=timeout_s, env=env, check=False
             )
         except subprocess.TimeoutExpired as e:
@@ -453,7 +454,7 @@ def _call_worker(
     cmd += device_args
     env.update(device_env)
     try:
-        proc = subprocess.run(
+        proc = child.run(
             cmd, capture_output=True, text=True, timeout=timeout_s, env=env, check=False
         )
     except subprocess.TimeoutExpired as e:

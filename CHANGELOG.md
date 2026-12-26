@@ -20,17 +20,17 @@ uses [semantic versioning](https://semver.org/).
 - Set it up once with `liveaov setup-head`, then get its models in the Models window. Nothing is
   downloaded without your click.
 
-## [0.13.0] — 2026-12-23
+## [0.13.0] — 2026-12-25
 
-Mattes that keep the small and late people, depth in metres that holds still, part of a shot
-instead of the whole plate, and PNG, JPG, TIFF and movie plates. If you update from 0.12, read the
-first list: those are the defaults that changed.
+Mattes that keep the small and late people, a steadier depth in metres, part of a shot instead of the
+whole plate, PNG, JPG, TIFF and movie plates, and a batch you can steer while it runs.
+If you update from 0.12, read the first list: those are the defaults that changed.
 
 ### Changed: what looks different after the update
-- **Depth is now steady and in metres by default** (`video_depth_steady`, MIT / Apache-2.0): it holds
-  still from frame to frame, and `P` stays in metres and matches `Z`. It is softer than MoGe-3: thin
-  and distant detail is lost, so mattes stay the holdout. For the previous depth pick *MoGe-3* in the
-  app, or `--depth-backend depth_anything_v2` on the command line. Saved sessions keep their depth.
+- **Depth is now steadier, and in metres, by default** (`video_depth_steady`, MIT / Apache-2.0): it moves
+  less from frame to frame, and `P` stays in metres and matches `Z`. It is softer than MoGe-3: thin and
+  distant detail is lost, so mattes stay the holdout. For the previous depth pick *MoGe-3* in the app, or
+  `--depth-backend depth_anything_v2` on the command line. Saved sessions keep their depth.
 - **Nuke vectors point the right way.** `forward.u/v` and `backward.u/v` now use Nuke's axes (v points
   up), so VectorBlur blurs along the motion. If a script of yours negates `forward.v` to compensate,
   remove that for new renders (new EXRs carry `liveaov/flow/nuke_aliases_v = up`). `motion.x/y` and
@@ -52,11 +52,24 @@ first list: those are the defaults that changed.
 - **Scenery no longer takes a hero slot.** `matte.r/g/b/a` go to people, animals, vehicles and your
   clicks first; sky, buildings and trees only fill what is left (`scenery_labels`). They keep their
   `mask.<label>` and their Cryptomatte ID.
-- **MoGe-3 depth holds its scale on locked-off shots**, with no camera needed: it is measured on the
-  still background, so people walking close to camera no longer pump the depth. It needs mattes or
-  Motion in the run. `scale_ref: frame` gives the previous behaviour.
+- **MoGe-3 depth keeps its scale better on locked-off shots**, with no camera needed: it is measured on
+  the still background, not on people walking close to camera. It needs mattes or Motion in the run. `scale_ref: frame` gives the previous behaviour.
 - **Depth no longer takes its lens from a camera marked FAILED or NODAL**; it estimates the lens itself
   and the run report says why. `camera_fov_from: any` gives the previous behaviour.
+- **The position pass `P` is now called what it is: camera-space position.** The README, the app, the
+  Nuke script and UtilityRelight called it world position. Only the name changes, the data is the same.
+- **AO is not made automatically any more.** With depth in metres it darkened the wrong places: if you
+  used it from such a render, check that comp. It is gone from new runs and from their Nuke script; the
+  old files stay. A job file can still ask for it by name (`ssao`) with a relative depth; with depth in
+  metres it is refused, with the reason.
+- **Motion (RAFT) is more accurate**: it looks at a larger picture of the plate. Every motion output
+  changes a little (vectors, confidence, occlusion), and so does whatever follows the motion, such as
+  the smoothed passes. The user guide says how to go back to the previous size, to match older renders.
+  MegaFlow is unchanged.
+- **RAFT never enlarges a plate any more**: a small plate or proxy is used at its own size. Only the very
+  small ones were enlarged before; for those, the previous setting does not bring the old motion back.
+- **Normals are steadier by default in the app** (*Steady normals*, under *Normals*), and picking MoGe-3
+  normals turns Motion on. Untick it for the normals of 0.12.
 - **Lossless EXRs are written one scanline at a time** (`zips`, was `zip`): same size, much faster to
   write. `zip` can still be picked by name.
 - With a lossy delivery the lossless Cryptomatte file is now `<shot>_v001.crypto.####.exr`, so it
@@ -67,8 +80,14 @@ first list: those are the defaults that changed.
 ### Plates and shots
 - **PNG, JPG, TIFF and movie plates**, next to EXR. A movie (`.mov`, `.mp4`, `.mxf` and other common
   containers) is converted once to a 16-bit PNG sequence inside its shot folder; its timecode and
-  frame rate are kept. `liveaov run-shot` takes a movie file too. Movies are read at 8 bit and
-  without alpha for now. Colour is never changed on import: check the guess in the Colour tab.
+  frame rate are kept. `liveaov run-shot` takes a movie file too. Alpha is not read. Colour is never
+  changed on import: check the guess in the Colour tab.
+- **Movies keep their own levels, colours and bit depth.** Full or video range and the colour matrix
+  follow the movie's tags, and 10-bit stays 10-bit. Without tags a movie is read as video range,
+  BT.709 for HD and larger, BT.601 below. The log says what was found and what was used.
+- **Sony clips: the colourspace guess comes from the camera's own file.** When a movie has no colour
+  tags and its `...M01.XML` sits next to it, the Colour tab suggests the log curve written there, with
+  a question mark: check it, or override it.
 - **Choose what to import from a folder.** Drop a folder, or use *Add shot...*: every sequence and
   movie in it is listed with frame range, size and format. Tick what you want, each becomes a shot.
   A movie that looks like a preview of a sequence starts unticked.
@@ -107,6 +126,18 @@ first list: those are the defaults that changed.
 - **ComfyUI status for LTX Alpha.** A light in the status bar says whether ComfyUI is ready. When it is
   not, a banner and a question at **Run** let you start it, continue with ViTMatte, or cancel. Choose
   once how to start it in *Models > ComfyUI for LTX Alpha*. The app never closes a ComfyUI.
+- **Skip**, next to Cancel while a batch runs. *Skip this step* leaves out the step that is running (and
+  what needs it) and still writes the rest. *Skip this shot* goes on with the next one (only files
+  already written stay). *Do it later* puts the shot at the end of the batch, where it starts again in a
+  new version folder. Untick a waiting shot to take it out of the batch, tick it again to put it back.
+- **The shot list always shows how each shot is doing**, as a sign in front of its name. A long name is
+  shortened in the middle and nothing scrolls sideways; point at the shot for the whole text.
+- The camera step shows how long it has been running and which try it is on, and says when a shot is slow.
+- **Preview output: plain layer names.** Depth, normals, position and motion are called that; the copies
+  and the confidence layers are at the end of the list. Only masks, mattes and the foreground are drawn
+  in red over the plate, everything else is grey or in colour.
+- **A run report for every run** (`logs/<shot>_v###.run_report.json`): what ran, which engine and licence
+  made each pass, how the plate was read (colourspace, exposure, pixel aspect) and which files were written.
 - **A notice at the end of a run** lists every pass that used another engine, failed or was skipped,
   with the reason, and the shot list marks those shots.
 - **Passes that are not installed say so before Run**, and Run offers to go on without them.
@@ -117,6 +148,12 @@ first list: those are the defaults that changed.
 - **Masks tab rebuilt.** *Found by name* (the names SAM looks for, with presets) and *Your own objects*
   (clicks and boxes). Every click or box previews by itself with *Auto* on, and a **matte slot** pins
   an object to `matte.r/g/b/a`.
+- **Suggest names** (Masks tab, optional). SAM only finds the names it is given: this button looks at the
+  shot and suggests them, for one shot or for all the loaded ones. It then tries each name on a few
+  frames and shows on how many SAM finds it. You tick what you want; names you typed stay, and nothing
+  runs by itself. It needs [Ollama](https://ollama.com), which you install yourself, and your plates stay
+  on your machine: see *Suggest names* in docs/install.md. On the command line:
+  `liveaov suggest-names <folder>` prints the names.
 - **Small people, in three steps** (*Small objects*, SAM 3.1). On by default for far and late people;
   `max` looks on several frames and holds each person as one track (slower); **Crowd mode** (Passes tab
   > Advanced, CLI `--crowd`) also searches zoomed tiles for one ID per person in a dense crowd. Crowd
@@ -138,12 +175,25 @@ first list: those are the defaults that changed.
 - **LTX Alpha: no more soft, doubled-looking frames in the middle of a long call.** Each call is decoded
   in one piece, which needs a little more GPU memory; `decode_temporal_size: 64` brings back the old
   decode. The run report also warns when two LTX calls do not agree where they join.
+- **LTX Alpha: a second try for the main person.** When LTX leaves out the main person on a part of the
+  shot, that part is run once more. If they still get the simpler matte, the shot has a flag that says on
+  which frames.
 - **SAM 3.1 out of GPU memory: a plain message**, and with the automatic detector a shot too big for the
   card goes to SAM 3 instead of spilling into system RAM (`sam31_no_spill: false` for the old
   behaviour). On Windows, memory held by other programs is not counted: close them for a heavy shot.
+- **SAM 3.1 finishes long shots more reliably**: fewer shots fall back to SAM 3 for lack of memory.
 - **`liveaov setup-sam31`** installs the SAM 3.1 environment in a folder the matte pass finds by itself.
 
-### Steadier passes over time
+### Normals, and steadier passes over time
+- **Steady normals** (Passes tab > *Normals*, on by default in the app): blends each frame with its
+  neighbours, following the motion, to calm small wobble in MoGe-3 and DSINE normals. It is not a cure for
+  flicker that comes from the model. It needs the Motion pass and turns it on; untick it for the normals
+  frame by frame. Saved sessions keep what they had. NormalCrafter is already steady, so the box is greyed
+  out there. Depth is not touched. On the command line it stays an option (`--stabilise`).
+- **NormalCrafter for paid work.** It is free under US$1M of yearly revenue, after a free registration
+  with Stability AI: a line under the pass says so, with the link, and a note explains it once. On the
+  command line it no longer needs `--allow-noncommercial`. The run report and the EXR header keep the
+  conditions. It wants a big card, and it now runs on very short clips too. MoGe-3 stays the default.
 - **Steady any pass with the run's own motion** (opt-in, command line for now):
   `--stabilise PASS[=MODE[:WINDOW]]` with `median`, `mean` or `blend`, e.g. `--stabilise normals=blend:5`.
   It needs the Motion pass.
@@ -157,6 +207,10 @@ first list: those are the defaults that changed.
 - **Every camera gets a GOOD / WEAK / FAILED verdict**, in the app, in the Nuke camera's label and in
   `liveaov qc`; a camera that only rotates is flagged NODAL. `quality.frames` in the camera `.json`
   gives the check frame by frame.
+- **A second try when the camera solve finds nothing to start from.** The app then tries again before it falls
+  back to the depth-based camera, and keeps the better of the two. Shots that already solve, and cameras
+  that only turn, stay as they were.
+- The run says which frames have no 3D background, when the camera could not be solved there.
 - **Camera as USD** (`camera/<shot>_v###.camera.usda`) with a coloured point cloud. Checked in Nuke; made
   for Houdini, Maya, Blender and Unreal too.
 - **A point cloud you can read.** With a depth pass in the run, the Nuke script gets a dense, coloured
@@ -164,6 +218,10 @@ first list: those are the defaults that changed.
 - **Camera in a real-world frame** (`world_frame: auto`, off by default): metric scale, ground at Y = 0,
   +Y up, so cameras of the same set land in the same space. Lock the scale with `world_known_distance`
   or `world_scale`. Each part says how far to trust it.
+- **Add the 3D background to a run you already have.** In the Passes tab pick *Start from: v003*: the
+  camera and the mattes of that version are used again, the new version only holds the background, and
+  its comp script reads both. Keep the version folders next to each other. On the command line:
+  `--add-to v003` (or `latest`). It needs the run report, so runs made with 0.12 or earlier do not work.
 - **Three more opt-in camera options**: `mask_moving_objects` leaves out whatever moves on its own,
   `focal_from_metadata` starts from the lens in the plate header, and `split_step` / `masks_dir` run the
   solve later on the CPU, so the GPU is free.
@@ -179,12 +237,14 @@ first list: those are the defaults that changed.
 ### Models and licences
 - **Models window and `liveaov models`**: every model with its size, licence and whether it is on this
   machine. Verify, download, and export or import a pack for a machine without internet.
-- **Non-commercial models stay out of the way**: hidden until you ask for them, and never downloaded
-  without an explicit yes. *Download all models* and `prefetch --all` now skip them and the GPL ones
+- **Research-only models stay out of the way** (DSINE, DepthCrafter, DepthPro): hidden until you turn on
+  *Show research-only models*, and never downloaded without an explicit yes. *Download all models* and `prefetch --all` now skip them and the GPL ones
   (`--include-restricted` to get them).
 - **Help > Licence** shows whether this install runs under the free terms or a commercial licence. It
   only reports: nothing is blocked, nothing is sent anywhere. LiveActionAOV is under the Business Source
   License 1.1, free for individuals, freelancers and studios under 10 people.
+- **Clearer licence words** in the app, on the command line and in the docs: what you can do, what to do
+  first, and where the terms are.
 - **Wrong model licences corrected.** DSINE is non-commercial and now asks for `--allow-noncommercial`.
   Robust Video Matting is GPL-3.0. Depth Anything V2 Base and Video Depth Anything Base / Large are
   non-commercial: only the Apache-2.0 Small models are loaded. DepthCrafter, Depth Pro, RAFT,
@@ -192,6 +252,8 @@ first list: those are the defaults that changed.
 - LiveActionAOV's own passes are stamped `BUSL-1.1` in the EXR header, was `MIT`.
 
 ### Nuke, command line and the rest
+- **UtilityRelight: a new Directional or Spot light shines into the picture.** It used to start turned towards
+  the camera, and the result was black. Lights in saved scripts keep their direction.
 - The comp script's matte nodes say which engine made them.
 - **The comp script's plate Read has the shot's colourspace**, so display and log plates open right in
   Nuke: in the app the one in the Colour tab, on the command line the one given with `--colorspace`.
@@ -211,10 +273,19 @@ first list: those are the defaults that changed.
 - **An object LTX does not see as foreground no longer gets an empty matte** (a car, a prop): it falls
   back to ViTMatte or SAM's edge, with a warning.
 - **LTX per-object crops no longer grow to the whole frame** on plates with a lot of tracked scenery.
+- **Preview output: every mask shows under its own name on every frame.** When an object came in or left
+  during the shot, the names moved to the wrong mask. The files were always right. An object that is not
+  on a frame is black there, and one that comes in later is in the list from the start.
+- **Trees and buildings stay in the 3D background and in the camera solve.** With a tree or a building in
+  the names, they were cut out like a moving object and left holes. They still get their mask and
+  Cryptomatte ID, but no matte slot. People, animals, vehicles, sky, water and everything you draw
+  yourself are cut out as before. On the command line this is `keep_labels: auto` of the camera and
+  background passes.
 - **Undo point and Clear points refresh the matte preview** instead of leaving the old one on screen.
 - **Gaussian splat: one frame could come out washed out** while the others were fine. Areas the camera
   never saw are still a guess: check `splat.A`.
 - With SAM 3.1, a name with nothing to track gives an empty result instead of stopping the run.
+- Output tab: a long output path wraps, the tab no longer scrolls sideways.
 
 ## [0.12.0] — 2026-11-08
 

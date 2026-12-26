@@ -27,7 +27,8 @@ Artifacts emitted to downstream consumers (FlowCache + smoother):
 Implementation notes (spec §11.3 traps):
 - **Trap 1**: RAFT infers at a downscaled resolution; we scale flow vectors
   by the plate/inference ratio on upscale. Otherwise Nuke VectorBlur breaks.
-- Inference resolution rounds to a multiple of 8 (RAFT internal stride).
+- Inference resolution rounds to a multiple of 8 (RAFT internal stride) and is
+  never larger than the plate: a small plate or proxy runs at its own size.
 - `input_colorspace = "srgb_display"` — we assume the executor hands us
   display-referred sRGB frames. For Phase 1's linear fixture we apply a
   cheap gamma-2.2 + clamp in `preprocess`; v2 wires through the proper
@@ -40,6 +41,7 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import cancel
 from live_action_aov.core.device import pick_device
 from live_action_aov.core.pass_base import (
     ChannelSpec,
@@ -135,7 +137,9 @@ class RAFTPass(UtilityPass):
         "fb_threshold_px": 1.0,
         "fb_alpha1": DEFAULT_FB_ALPHA1,
         "fb_alpha2_px": DEFAULT_FB_ALPHA2_PX,
-        "inference_resolution": 520,  # target max-side in px (multiple of 8)
+        # Target long edge in px (multiple of 8); a smaller plate runs at its own
+        # size. 520 = the size used up to v0.12.
+        "inference_resolution": 1024,
         "num_flow_updates": 12,  # RAFT iters; raft_large default
         # Also write the raw forward-backward error of both directions
         # (`motion_fb.*`, `back_fb.*`, plate pixels) for trackers.
@@ -213,12 +217,7 @@ class RAFTPass(UtilityPass):
         assert self._transforms is not None and self._device is not None
 
         plate_h, plate_w = int(frames.shape[1]), int(frames.shape[2])
-        inf_target = int(self.params["inference_resolution"])
-        ratio = inf_target / max(plate_h, plate_w)
-        # RAFT's correlation pyramid needs feature maps ≥ 16 on both axes,
-        # which means inference input ≥ 128 px on each side (8× downsample).
-        inf_h = max(128, int(round(plate_h * ratio / 8)) * 8)
-        inf_w = max(128, int(round(plate_w * ratio / 8)) * 8)
+        inf_h, inf_w = _inference_size(plate_h, plate_w, int(self.params["inference_resolution"]))
 
         # Linear scene-referred → display-referred approximation (trap 4's
         # poor cousin; the proper DisplayTransform wires through in v2).
@@ -333,6 +332,7 @@ class RAFTPass(UtilityPass):
         plate_h: int | None = None
         plate_w: int | None = None
         for f in range(first, last):
+            cancel.stop_point()
             frame_a, _ = reader.read_frame(f)
             frame_b, _ = reader.read_frame(f + 1)
             pair = np.stack([frame_a, frame_b], axis=0)
@@ -434,6 +434,19 @@ class RAFTPass(UtilityPass):
 # ----------------------------------------------------------------------
 # Helpers
 # ----------------------------------------------------------------------
+
+
+def _inference_size(plate_h: int, plate_w: int, target: int) -> tuple[int, int]:
+    """(h, w) RAFT runs at: long edge `target`, multiples of 8, never larger
+    than the plate. RAFT's correlation pyramid needs feature maps >= 16 on both
+    axes, so 128 px per side (8x downsample) is the floor, even for a tiny plate.
+    """
+    ratio = target / max(plate_h, plate_w)
+
+    def side(px: int) -> int:
+        return max(128, min(int(round(px * ratio / 8)) * 8, px // 8 * 8))
+
+    return side(plate_h), side(plate_w)
 
 
 def _nuke_aliases(

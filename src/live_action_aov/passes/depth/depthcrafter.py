@@ -33,6 +33,7 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import cancel
 from live_action_aov.core.device import pick_device
 from live_action_aov.core.pass_base import (
     ChannelSpec,
@@ -62,8 +63,7 @@ class DepthCrafterPass(UtilityPass):
             "DepthCrafter (Tencent) code and weights are under Tencent's own "
             "DepthCrafter licence: academic, research and education use only, "
             "no commercial or production use. It is also fine-tuned from Stable "
-            "Video Diffusion. Declared Apache-2.0 here until 2026-11-12, which "
-            "was wrong. Gated behind --allow-noncommercial."
+            "Video Diffusion. Runs with --allow-noncommercial."
         ),
     )
     device_support = DeviceSupport(mac=MacSupport.UNAVAILABLE, mac_notes="fp16 video diffusion.")
@@ -195,6 +195,7 @@ class DepthCrafterPass(UtilityPass):
             # xFormers optional — attention runs in PyTorch native if absent.
             pass
         self._pipeline = pipe
+        cancel.stops_in(pipe.unet)
 
     # ------------------------------------------------------------------
     # Per-window lifecycle. `preprocess`/`infer`/`postprocess` operate on a
@@ -350,6 +351,7 @@ class DepthCrafterPass(UtilityPass):
         starts = plan_window_starts(n_frames, window, overlap)
         predictions: list[np.ndarray] = []
         for s in starts:
+            cancel.stop_point()
             clip = frames[s : s + window]
             model_in = self.preprocess(clip)
             model_out = self.infer(model_in)

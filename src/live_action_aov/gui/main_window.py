@@ -17,6 +17,7 @@ to `LocalExecutor` lands in M2.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, QTimer
@@ -43,12 +44,12 @@ from PySide6.QtWidgets import (
 from live_action_aov.core import device
 from live_action_aov.core.output_layout import latest_version_dir
 from live_action_aov.core.work_dir import set_work_root, work_root
-from live_action_aov.gui import comfy_dialog, comfy_status
+from live_action_aov.gui import comfy_dialog, comfy_status, terms_note
 from live_action_aov.gui.comfy_status import ComfyMonitor, ltx_is_the_choice, wants_ltx
 from live_action_aov.gui.cuda_check import CudaState, cuda_state
 from live_action_aov.gui.inspector import InspectorPanel
 from live_action_aov.gui.log_panel import LogPanel
-from live_action_aov.gui.pass_catalog import expand_models, has_noncommercial
+from live_action_aov.gui.pass_catalog import expand_models, has_noncommercial, pass_label
 from live_action_aov.gui.preflight import (
     ask_colorspace,
     ask_ltx,
@@ -65,6 +66,7 @@ from live_action_aov.gui.session_io import (
 )
 from live_action_aov.gui.shot_list import ShotListPanel, choose_colorspace
 from live_action_aov.gui.shot_state import ShotRegistry, ShotState
+from live_action_aov.gui.start_from import add_problem
 from live_action_aov.gui.submit_worker import (
     PassIssue,
     SubmitResult,
@@ -114,6 +116,7 @@ class MainWindow(QMainWindow):
         # back when the box is set so the button pops out.
         self._inspector.crop_mode_changed.connect(self._viewport.set_crop_mode)
         self._viewport.crop_mode_ended.connect(self._inspector.crop_mode_finished)
+        self._inspector.suggest_names.starting.connect(self._viewport.release_mask_preview)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.addWidget(self._shot_list)
@@ -149,6 +152,10 @@ class MainWindow(QMainWindow):
         # _start_next_in_queue() honours this and short-circuits the
         # remaining batch instead of starting the next shot.
         self._batch_cancelled: bool = False
+        # Waiting shots unticked during the batch (id() -> shot): ticked
+        # again, they are back. And what each shot's status was before Run.
+        self._taken_out: dict[int, ShotState] = {}
+        self._status_before: dict[int, str] = {}
         # Plugins this batch leaves out: not installed here, and the artist
         # chose to run without them.
         self._skip_passes: frozenset[str] = frozenset()
@@ -169,19 +176,26 @@ class MainWindow(QMainWindow):
         # starts. We deliberately keep it OUT of the layout slot the
         # Submit button occupies so the user can't accidentally click
         # the wrong action — Submit is "start", Cancel is "stop", and
-        # they're mutually exclusive. Cancel only signals at the
-        # executor's next checkpoint (between passes / before each
-        # sidecar write); a torch inference mid-call still has to
-        # complete. Tooltip spells that out so the user isn't
-        # confused by the lag between click and abort.
+        # they're mutually exclusive. A model that is computing still has
+        # to finish its frames first: the tooltip says so, so the user
+        # isn't confused by the lag between click and abort.
         self._cancel_btn = QPushButton("Cancel")
         self._cancel_btn.setVisible(False)
         self._cancel_btn.setToolTip(
-            "Stop the current run. Takes effect at the next safe "
-            "checkpoint (between passes / before each sidecar write). "
-            "Heavy passes already mid-inference must finish first."
+            "Stop the whole batch. Only files already written stay. To keep what is done "
+            "in this shot, skip the step instead. The camera solve, SAM 3.1 and LTX end "
+            "at once, other steps after the frames they are on."
         )
         self._cancel_btn.clicked.connect(self._on_cancel_clicked)
+        self._build_skip_button()
+        self._progress_text = ""
+        # Once a second while a shot runs: how long the camera has been at it.
+        self._alive_timer = QTimer(self)
+        self._alive_timer.setInterval(1000)
+        self._alive_timer.timeout.connect(self._show_alive)
+        self._slow_hint = QLabel("This shot is slow, you can skip this step")
+        self._slow_hint.setStyleSheet("color: #9a9a9a; padding-right: 8px;")
+        self._slow_hint.setVisible(False)
 
         self._reveal_btn = QPushButton("Reveal output")
         self._reveal_btn.setEnabled(False)
@@ -208,11 +222,18 @@ class MainWindow(QMainWindow):
         # Run on the left, progress in the middle, the quiet buttons packed
         # on the right (they stay their natural width instead of sharing
         # the row equally).
-        for b in (self._log_toggle_btn, self._reveal_btn, self._preview_btn, self._cancel_btn):
+        for b in (
+            self._log_toggle_btn,
+            self._reveal_btn,
+            self._preview_btn,
+            self._skip_btn,
+            self._cancel_btn,
+        ):
             b.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self._submit_btn.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         bottom_row.addWidget(self._submit_btn)
         bottom_row.addWidget(self._progress, stretch=3)
+        bottom_row.addWidget(self._skip_btn)
         bottom_row.addWidget(self._cancel_btn)
         bottom_row.addStretch(1)
         bottom_row.addWidget(self._log_toggle_btn)
@@ -247,6 +268,7 @@ class MainWindow(QMainWindow):
         status.showMessage("Drop a plate folder on the left, or File → Add shot.")
         self.setStatusBar(status)
         self._comfy_light = self._build_comfy_light()
+        status.addPermanentWidget(self._slow_hint)
         status.addPermanentWidget(self._comfy_light)
         self._comfy = ComfyMonitor(self)
         self._comfy.changed.connect(self._on_comfy_changed)
@@ -267,6 +289,7 @@ class MainWindow(QMainWindow):
         # enabled pass is selected.
         self._registry.current_changed.connect(self._refresh_submit_button)
         self._registry.shot_updated.connect(lambda s: self._refresh_submit_button(s))
+        self._registry.shot_updated.connect(self._follow_tick)
 
         # --- Session autosave (crash insurance) ---
         # Debounced: any registry change arms a 2 s timer; quiet typing /
@@ -332,7 +355,7 @@ class MainWindow(QMainWindow):
         models_menu.addAction(manage_action)
         prefetch_action = QAction("&Download all models (prefetch)", self)
         prefetch_action.setToolTip(
-            "Warm the model cache while online (background, CPU only). Non-commercial "
+            "Warm the model cache while online (background, CPU only). Research-only "
             "and GPL models are skipped: get them from Models... after reading their "
             "licence. Afterwards the tool can run fully offline."
         )
@@ -596,6 +619,7 @@ class MainWindow(QMainWindow):
         import subprocess
         import sys
 
+        terms_note.show_once(self, terms_note.all_entries_with_terms())
         try:
             proc = subprocess.Popen(
                 [
@@ -732,13 +756,18 @@ class MainWindow(QMainWindow):
         LicenceDialog(self).exec()
 
     def _show_about(self) -> None:
+        powered = "\n".join(
+            f"{e.label.split(' - ')[0]}: {e.terms.attribution}"
+            for e in terms_note.all_entries_with_terms()
+            if e.terms is not None
+        )
         QMessageBox.about(
             self,
             "About Live Action AOV",
             "Live Action AOV — Shot Prep GUI.\n\n"
             "Submit runs the pipeline locally via LocalExecutor.\n"
             "Sessions autosave continuously; File → Save/Open session for "
-            "explicit files. Deadline submit lands in a later milestone.",
+            "explicit files. Deadline submit lands in a later milestone.\n\n" + powered,
         )
 
     # --- Submit lifecycle ---
@@ -765,6 +794,7 @@ class MainWindow(QMainWindow):
         # Free the resident mask-preview model (if any) so the executor's
         # passes get the whole GPU — same VRAM-hygiene rule as between passes.
         self._viewport.release_mask_preview()
+        self._inspector.suggest_names.release()
         # Environment precheck — every pass in the catalog is a neural
         # model that needs CUDA. Don't let the user wait 20 minutes for
         # a CPU-fp16 failure they could have been warned about in 2s.
@@ -783,7 +813,7 @@ class MainWindow(QMainWindow):
                 return
         # SAM 3.1 runs in its own environment: check it now, not after
         # the first shot's depth pass.
-        if any(s.detector == "sam3.1" and "sam3_matte_on" in s.enabled_models for s in queue):
+        if any(s.detector == "sam3.1" and "sam3_matte_on" in s.run_models for s in queue):
             from live_action_aov.passes.matte.sam31_bridge import find_python
 
             try:
@@ -806,6 +836,10 @@ class MainWindow(QMainWindow):
             if outside:
                 QMessageBox.warning(self, "Object outside the frames to process", outside)
                 return
+            problem = add_problem(shot)
+            if problem:
+                QMessageBox.warning(self, f"Cannot add to {shot.add_to}", problem)
+                return
 
         if not self._check_colorspace(queue):
             return
@@ -818,17 +852,23 @@ class MainWindow(QMainWindow):
         if not self._check_ltx([s for s in queue if "sam3_matte" not in skip]):
             return
 
-        # Non-commercial consent — one dialog for the whole batch,
-        # listing every NC model the user has enabled across all
-        # queued shots. We can't enforce the license; we confirm the
-        # user knows what they've selected and takes responsibility.
+        # Research-only models: one question for the whole batch, listing
+        # every one enabled across the queued shots. We can't enforce the
+        # license; we confirm the user knows what they've selected.
         nc_summary = _collect_nc_entries(queue)
         if nc_summary:
             if not _confirm_nc_consent(self, nc_summary):
                 return
+        # Models with conditions for paid work: a note the first time only.
+        terms_note.show_once(
+            self, terms_note.entries_with_terms(k for s in queue for k in s.run_models)
+        )
         # Passed validation — mark queued shots as 'queued' state, then
         # kick the first one.
+        self._taken_out = {}
+        self._status_before = {id(s): s.status for s in queue}
         for shot in queue:
+            shot.put_off = False
             shot.status = "queued"
             shot.last_error = ""
             self._registry.notify_updated(shot)
@@ -847,6 +887,9 @@ class MainWindow(QMainWindow):
         self._cancel_btn.setVisible(True)
         self._cancel_btn.setEnabled(True)
         self._cancel_btn.setText("Cancel")
+        self._skip_btn.setVisible(True)
+        self._skip_btn.setEnabled(True)
+        self._alive_timer.start()
         self._start_next_in_queue()
 
     def _start_next_in_queue(self) -> None:
@@ -858,6 +901,7 @@ class MainWindow(QMainWindow):
         if self._batch_cancelled and self._queue:
             for shot in self._queue:
                 shot.status = "queued"
+                shot.put_off = False
                 self._registry.notify_updated(shot)
             self._queue.clear()
         if not self._queue and not self._batch_cancelled:
@@ -866,6 +910,10 @@ class MainWindow(QMainWindow):
             # Done with the whole batch (or batch was cancelled).
             self._progress.setVisible(False)
             self._cancel_btn.setVisible(False)
+            self._skip_btn.setVisible(False)
+            self._slow_hint.setVisible(False)
+            self._alive_timer.stop()
+            self._taken_out = {}
             if self._batch_cancelled:
                 self.statusBar().showMessage("Batch cancelled.", 8_000)
                 self._log_panel.append_lifecycle("===== Batch cancelled =====")
@@ -878,20 +926,27 @@ class MainWindow(QMainWindow):
             return
         shot = self._queue[0]
         shot.status = "running"
+        shot.put_off = False
+        self._slow_hint.setVisible(False)
+        self._progress_text = ""
+        self._skip_btn.setEnabled(True)
         self._registry.notify_updated(shot)
         self._progress.setValue(0)
         self._progress.setFormat("Starting…")
         self._progress.setVisible(True)
+        self._say_running()
+        self._log_panel.append_lifecycle(
+            f"===== Submit start: {shot.name} "
+            f"({len(shot.run_models)} model{'s' if len(shot.run_models) != 1 else ''}) ====="
+        )
+        self._submit_worker.submit(shot, skip=self._skip_passes)
+
+    def _say_running(self) -> None:
         remaining = len(self._queue)
-        msg = f"Running {shot.name} …"
+        msg = f"Running {self._queue[0].name} …"
         if remaining > 1:
             msg += f"   ({remaining} shots left in batch)"
         self.statusBar().showMessage(msg)
-        self._log_panel.append_lifecycle(
-            f"===== Submit start: {shot.name} "
-            f"({len(shot.enabled_models)} model{'s' if len(shot.enabled_models) != 1 else ''}) ====="
-        )
-        self._submit_worker.submit(shot, skip=self._skip_passes)
 
     def _check_colorspace(self, queue: list[ShotState]) -> bool:
         """Ask for the colourspace Auto cannot tell. False: do not run."""
@@ -943,6 +998,10 @@ class MainWindow(QMainWindow):
             if outside:
                 self._log_panel.append_error(f"{outside} Skipped.")
                 continue
+            problem = add_problem(shot)
+            if problem:
+                self._log_panel.append_error(f"'{shot.name}': {problem} Skipped.")
+                continue
             if shot.colorspace_choices():
                 self._log_panel.append_error(
                     f"'{shot.name}' was ticked during the batch and its colourspace is not clear - "
@@ -951,11 +1010,18 @@ class MainWindow(QMainWindow):
                 continue
             if _collect_nc_entries([shot]):
                 self._log_panel.append_error(
-                    f"'{shot.name}' was ticked during the batch and uses non-commercial models - "
-                    "skipped; press Submit to confirm them."
+                    f"'{shot.name}' was ticked during the batch and uses models for "
+                    "research only - skipped; press Run to confirm them."
                 )
                 continue
+            for entry in terms_note.entries_with_terms(shot.run_models):
+                if entry.terms is not None and not terms_note.is_seen(entry.terms):
+                    self._log_panel.append_lifecycle(
+                        f"{entry.label.split(' - ')[0]} - {entry.terms.line} ({entry.terms.url})"
+                    )
+            self._status_before[id(shot)] = shot.status
             shot.status = "queued"
+            shot.put_off = False
             shot.last_error = ""
             self._registry.notify_updated(shot)
             out.append(shot)
@@ -985,14 +1051,118 @@ class MainWindow(QMainWindow):
         self._submit_worker.cancel()
         self._cancel_btn.setEnabled(False)
         self._cancel_btn.setText("Cancelling…")
-        self.statusBar().showMessage("Cancelling — finishing current step…", 0)
+        self._skip_btn.setEnabled(False)
+        self.statusBar().showMessage("Cancelling…", 0)
         self._log_panel.append_lifecycle("===== User cancel requested =====")
+
+    # --- Skip: this step, this shot, or later ---
+
+    def _build_skip_button(self) -> None:
+        self._skip_btn = QPushButton("Skip")
+        self._skip_btn.setVisible(False)
+        self._skip_btn.setToolTip("Skip the step or the shot that is running. The batch goes on.")
+        menu = QMenu(self._skip_btn)
+        menu.setToolTipsVisible(True)
+        self._skip_step_act = menu.addAction("Skip this step")
+        self._skip_shot_act = menu.addAction("Skip this shot")
+        self._skip_shot_act.setToolTip(
+            "Go on with the next shot. Only files already written stay. "
+            "To keep what is done, skip the step."
+        )
+        self._later_act = menu.addAction("Do it later")
+        self._skip_step_act.triggered.connect(self._on_skip_step)
+        self._skip_shot_act.triggered.connect(lambda: self._on_skip_shot(later=False))
+        self._later_act.triggered.connect(lambda: self._on_skip_shot(later=True))
+        menu.aboutToShow.connect(self._refresh_skip_menu)
+        self._skip_btn.setMenu(menu)
+        # The step the menu was opened on: a click must not hit the next one.
+        self._skip_step_name = ""
+
+    def _refresh_skip_menu(self) -> None:
+        step = self._submit_worker.step_info()
+        self._skip_step_name = step.name if step is not None else ""
+        self._skip_step_act.setEnabled(step is not None)
+        if step is not None:
+            self._skip_step_act.setText(f"Skip this step: {pass_label(step.name)}")
+            self._skip_step_act.setToolTip(
+                "Leave this step out, and what needs it. Everything else is still written."
+            )
+        else:
+            self._skip_step_act.setText("Skip this step")
+            self._skip_step_act.setToolTip("No step is running right now.")
+        others = len(self._queue) > 1 or bool(
+            late_queued_shots(self._registry.shots(), self._batch_seen)
+        )
+        self._later_act.setEnabled(others)
+        self._later_act.setToolTip(
+            "Put this shot at the end of the batch. It starts again from zero there, "
+            "in a new version folder."
+            if others
+            else "This is the last shot of the batch."
+        )
+
+    def _on_skip_step(self) -> None:
+        name = self._skip_step_name
+        if not name or not self._submit_worker.skip_step(name):
+            self.statusBar().showMessage("That step had just finished: nothing skipped.", 8_000)
+            return
+        self.statusBar().showMessage(f"Skipping {pass_label(name)}…", 0)
+        self._log_panel.append_lifecycle(f"===== Skipped by you: {pass_label(name)} =====")
+
+    def _on_skip_shot(self, later: bool) -> None:
+        if self._batch_cancelled or not self._queue:
+            return
+        self._submit_worker.skip_shot(later=later)
+        self._skip_btn.setEnabled(False)
+        name = self._queue[0].name
+        self.statusBar().showMessage(
+            f"{name}: goes to the end of the batch…" if later else f"Skipping {name}…", 0
+        )
+
+    def _follow_tick(self, shot: ShotState) -> None:
+        """A waiting shot unticked while the batch runs leaves it; ticked
+        again, it goes back to its place."""
+        if not self._queue or self._batch_cancelled:
+            return
+        if not shot.queued and any(s is shot for s in self._queue[1:]):
+            self._queue = [s for s in self._queue if s is not shot]
+            self._taken_out[id(shot)] = shot
+            shot.status = self._status_before.get(id(shot), "new")
+            self._log_panel.append_lifecycle(f"Taken out of the batch: {shot.name}")
+            self._say_running()
+            self._registry.notify_updated(shot)
+        elif shot.queued and shot.enabled_passes and id(shot) in self._taken_out:
+            del self._taken_out[id(shot)]
+            order = {id(s): i for i, s in enumerate(self._registry.shots())}
+            at = len(self._queue)
+            for i, s in enumerate(self._queue[1:], start=1):
+                if not shot.put_off and (s.put_off or order.get(id(s), 0) > order[id(shot)]):
+                    at = i
+                    break
+            self._queue.insert(at, shot)
+            shot.status = "queued"
+            self._log_panel.append_lifecycle(f"Back in the batch: {shot.name}")
+            self._say_running()
+            self._registry.notify_updated(shot)
+
+    def _show_alive(self) -> None:
+        """Time so far and which try, for a step that says so (the camera)."""
+        step = self._submit_worker.step_info()
+        self._slow_hint.setVisible(step is not None and step.slow)
+        if step is None or not step.stage or not self._progress_text:
+            return
+        m, s = divmod(int(step.seconds), 60)
+        clock = f"{m // 60}:{m % 60:02d}:{s:02d}" if m >= 60 else f"{m}:{s:02d}"
+        self._progress.setFormat(f"{self._progress_text}  —  {clock}, {step.stage}")
 
     def _on_submit_progress(self, fraction: float, label: str) -> None:
         self._progress.setValue(int(fraction * 1000))
         # Keep the percentage visible AND the stage label — compositors
-        # want to see "Pass 2/3: depth_anything_v2" not just 67%.
-        self._progress.setFormat(f"{int(fraction * 100)}%  —  {label}")
+        # want to see "Pass 2/3: Depth Anything v2" not just 67%.
+        # In the words of the app, like the Skip menu ("Camera + point cloud").
+        plain = re.sub(r"\w+", _plain_name, label)
+        self._progress_text = f"{int(fraction * 100)}%  —  {plain}"
+        self._progress.setFormat(self._progress_text)
         # Mirror to the log panel so a hidden progress bar still leaves
         # a paper trail.
         self._log_panel.append_progress(fraction, label)
@@ -1013,7 +1183,8 @@ class MainWindow(QMainWindow):
 
         target.last_report_summary = result.report_summary
         target.last_needs_human = list(result.needs_human)
-        target.last_pass_issues = [i.line() for i in result.issues if not i.expected]
+        target.last_pass_issues = [i.line() for i in result.issues if not (i.expected or i.by_user)]
+        target.last_skipped = [i.line() for i in result.issues if i.by_user]
         target.last_run_mark = run_mark(result.issues)
         if not result.cancelled:
             self._outcomes.append(
@@ -1023,18 +1194,31 @@ class MainWindow(QMainWindow):
                     "" if result.success else (result.error or "unknown error"),
                 )
             )
+        put_off = False
         if result.report_summary:
             self._log_panel.append_lifecycle(f"Run report: {result.report_summary}")
             for line in result.needs_human:
                 self._log_panel.append_error(f"Needs a human: {line}")
         if result.success:
             target.status = "done"
+            if target.last_run_mark != "failed":
+                target.add_to = ""  # back to a run of its own, with the artist's ticks
             target.last_sidecar_dir = result.sidecar_dir
             self._log_panel.append_lifecycle(
                 f"===== Submit done: {target.name} → {result.sidecar_dir} ====="
             )
             if result.report_summary:
                 self.statusBar().showMessage(result.report_summary, 15_000)
+        elif result.skipped:
+            target.status = "skipped"
+            target.last_error = ""
+            self._status_before[id(target)] = "skipped"
+            put_off = result.later and target.queued and not self._batch_cancelled
+            self._log_panel.append_lifecycle(
+                f"===== Put off until the end of the batch: {target.name} ====="
+                if put_off
+                else f"===== Skipped by you: {target.name} ====="
+            )
         elif result.cancelled:
             # User-initiated abort. Mark the shot as cancelled (not
             # failed) — partial sidecars on disk are expected and the
@@ -1053,6 +1237,8 @@ class MainWindow(QMainWindow):
             # at the end.
             if len(self._queue) > 1 or late_queued_shots(self._registry.shots(), self._batch_seen):
                 self.statusBar().showMessage(f"'{target.name}' failed — continuing batch", 8_000)
+        if put_off:
+            target.status, target.put_off = "queued", True
         self._registry.notify_updated(target)
 
         # Pop the head of the queue (whichever shot just finished) and
@@ -1060,6 +1246,9 @@ class MainWindow(QMainWindow):
         # (user un-queues it, or we add cancellation later).
         if self._queue and self._queue[0] is target:
             self._queue.pop(0)
+        if put_off:
+            # After everything else, the shots ticked meanwhile included.
+            self._queue += [*self._pick_up_late_shots(), target]
         self._start_next_in_queue()
 
     def _on_reveal_clicked(self) -> None:
@@ -1080,10 +1269,16 @@ class MainWindow(QMainWindow):
 
 def run_mark(issues: tuple[PassIssue, ...]) -> str:
     """The mark a finished shot gets in the list (ShotState.last_run_mark)."""
-    states = {i.status for i in issues if not i.expected}
+    states = {i.status for i in issues if not (i.expected or i.by_user)}
     if states & {"failed", "skipped"}:
         return "failed"
-    return "fallback" if states else ""
+    if states:
+        return "fallback"
+    return "skipped" if any(i.by_user for i in issues) else ""
+
+
+def _plain_name(word: re.Match[str]) -> str:
+    return pass_label(word[0])
 
 
 def _swap_ltx_for_vitmatte(shot: ShotState) -> bool:
@@ -1121,7 +1316,7 @@ def _mac_check(shots: list[ShotState]) -> tuple[list[str], list[str]]:
     reg = get_registry()
     names: dict[str, object] = {}
     for shot in shots:
-        for name in expand_models(list(shot.enabled_models)):
+        for name in expand_models(list(shot.run_models)):
             try:
                 names[name] = reg.get_pass(name)
             except KeyError:
@@ -1205,35 +1400,31 @@ def _build_cuda_banner(
 
 def _collect_nc_entries(shots: list[ShotState]) -> list[tuple[str, str, str]]:
     """Return `(shot_name, model_label, license_tag)` tuples for every
-    enabled non-commercial model across the batch. Stable order so the
+    enabled research-only model across the batch. Stable order so the
     confirmation dialog reads deterministically."""
     entries: list[tuple[str, str, str]] = []
     for shot in shots:
-        for entry in has_noncommercial(shot.enabled_models):
+        for entry in has_noncommercial(shot.run_models):
             entries.append((shot.name, entry.label, entry.license_tag))
     return entries
 
 
 def _confirm_nc_consent(parent: QMainWindow, entries: list[tuple[str, str, str]]) -> bool:
-    """Single per-submit confirmation dialog for non-commercial use.
+    """The question before a run that uses research-only models.
 
-    We can't enforce the non-commercial terms technically — they govern
-    the *outputs* of the model. The dialog makes the legal implication
-    visible so the user explicitly takes responsibility before the
-    pipeline starts producing deliverables.
+    We can't enforce those terms technically — they govern the *outputs* of
+    the model. The user says what the run is for before it starts.
     """
     lines = [f"  • {shot} — {label}  ({tag})" for shot, label, tag in entries]
     msg = (
-        "The following model(s) you've enabled are distributed under "
-        "non-commercial licences (licence next to each name). Outputs from "
-        "these models cannot be used for commercial work regardless "
-        "of what licence this tool itself ships under.\n\n"
+        "These models are for research only (licence in brackets):\n\n"
         + "\n".join(lines)
-        + "\n\nProceed with non-commercial use only?"
+        + "\n\nTheir results are not for paid work. For a paid job, press Cancel and "
+        "pick another model.\n\nRun them for research?"
     )
     reply = QMessageBox.question(
         parent,
-        "Non-commercial models — confirm",
+        "Research only",
         msg,
         QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
         QMessageBox.StandardButton.Cancel,

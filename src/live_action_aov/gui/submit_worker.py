@@ -9,9 +9,13 @@ without freezing.
 Cancellation: each `submit()` call constructs a fresh `CancelToken`
 and stashes it on the worker. The main window's Cancel button calls
 `worker.cancel()`, which flips the token; the executor then raises
-`CancelledError` at its next safe checkpoint (between passes / before
-each sidecar write). The result comes back with `cancelled=True` so
+`CancelledError` at its next safe checkpoint (inside the running pass,
+between passes, before each sidecar write). The result comes back with `cancelled=True` so
 the UI can render "Cancelled" rather than a generic failure dialog.
+
+Skip: `skip_step()` drops the running step only, `skip_shot()` ends this
+run as "skipped" (or, with `later`, as "put off": the main window runs the
+shot again at the end of the batch).
 
 M2 progress is indeterminate (a busy spinner while `submit` runs).
 Per-frame progress wants the executor to gain a `progress_callback`
@@ -20,19 +24,26 @@ hook; that lands with M3's polish pass alongside the histogram.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 
-from live_action_aov.core.cancel import CancelledError, CancelToken
+from live_action_aov.core.cancel import CancelledError, CancelToken, StepInfo
 from live_action_aov.core.job import Job, PassConfig, Shot
 from live_action_aov.core.output_layout import next_version_dir, run_dir
 from live_action_aov.core.pass_base import DisplayTransformParams
+from live_action_aov.core.run_report import SKIPPED_BY_YOU, skipped_by_user
 from live_action_aov.executors.local import LocalExecutor
-from live_action_aov.gui.pass_catalog import entry_params, expand_models, pass_label
+from live_action_aov.gui.pass_catalog import (
+    STEADY_NORMALS,
+    entry_params,
+    expand_models,
+    pass_label,
+)
 from live_action_aov.gui.shot_state import ClickInstance, ShotState
+from live_action_aov.io.channels import CH_N_X, CH_N_Y, CH_N_Z
 
 
 @dataclass(frozen=True)
@@ -45,6 +56,8 @@ class PassIssue:
     reason: str = ""
     #: A designed route (camera SfM -> rotation-only ...): said, not alarming.
     expected: bool = False
+    #: The artist skipped it, or a pass it needs: said, never an alarm.
+    by_user: bool = False
 
     @property
     def label(self) -> str:
@@ -65,6 +78,9 @@ class SubmitResult:
     # branch on cancellation vs a real failure — partial sidecars on
     # disk after a cancel are expected, not an error condition.
     cancelled: bool = False
+    #: It ended because the artist skipped this shot; `later`: "Do it later".
+    skipped: bool = False
+    later: bool = False
     # From the run's `logs/<shot>_v###.run_report.json` ("" when none).
     report_summary: str = ""
     needs_human: tuple[str, ...] = ()
@@ -93,9 +109,20 @@ def read_pass_issues(shot: Shot) -> tuple[PassIssue, ...]:
                         p.name, "fell_back", f"used {f.used}, not {f.wanted}", f.reason, f.expected
                     )
                 )
+        elif skipped_by_user(p):
+            # "skipped by you", or "skipped" with what it needed as the reason.
+            own = p.reason.startswith(SKIPPED_BY_YOU)
+            what, why = (p.reason, "") if own else (p.status, _needs_label(p.reason))
+            out.append(PassIssue(p.name, p.status, what, why, by_user=True))
         elif p.status in ("failed", "skipped"):
             out.append(PassIssue(p.name, p.status, p.status, p.reason))
     return tuple(out)
+
+
+def _needs_label(reason: str) -> str:
+    """ "needs camera_pycolmap, skipped by you" in the words of the app."""
+    names, sep, rest = reason.removeprefix("needs ").rpartition(", ")
+    return f"needs {', '.join(pass_label(n) for n in names.split(', '))}{sep}{rest}"
 
 
 def read_run_report(shot: Shot) -> tuple[str, tuple[str, ...]]:
@@ -136,6 +163,7 @@ class SubmitWorker(QObject):
         # at submit() entry, cleared by the task on finish so a stale
         # cancel() call after a clean finish is a harmless no-op.
         self._cancel: CancelToken | None = None
+        self._later = False
 
     def submit(self, shot_state: ShotState, skip: frozenset[str] = frozenset()) -> None:
         """`skip`: plugins to leave out (not installed on this machine)."""
@@ -148,6 +176,7 @@ class SubmitWorker(QObject):
         )
         cancel = CancelToken()
         self._cancel = cancel
+        self._later = False
         task = _SubmitTask(
             job=job,
             shot_state_id=id(shot_state),
@@ -163,14 +192,32 @@ class SubmitWorker(QObject):
 
         Safe to call multiple times — `CancelToken.cancel()` is
         idempotent. Safe to call when nothing is running — no-op.
-        Cancellation takes effect at the executor's next safe
-        checkpoint (between passes, before each sidecar write); a
-        torch inference call that's mid-flight has to complete first.
+        The running pass stops at its next safe point, its child
+        processes and our own ComfyUI job end at once; a torch
+        inference call that's mid-flight has to complete first.
         """
         if self._cancel is not None:
-            self._cancel.cancel("Cancelled by user")
+            self._cancel.cancel("Cancelled by you")
+
+    def step_info(self) -> StepInfo | None:
+        """The step that is running now, None between steps and when idle."""
+        return self._cancel.step_info() if self._cancel is not None else None
+
+    def skip_step(self, name: str) -> bool:
+        """Drop the running step `name`. False: it was over already."""
+        return self._cancel is not None and self._cancel.skip_step(name)
+
+    def skip_shot(self, later: bool = False) -> None:
+        """End this run and leave the rest of the batch alone."""
+        if self._cancel is not None and not self._cancel.is_cancelled():
+            self._later = later
+            self._cancel.skip_shot(
+                "put off until the end of the batch" if later else SKIPPED_BY_YOU
+            )
 
     def _emit_result(self, result: SubmitResult) -> None:
+        if result.skipped and self._later:
+            result = replace(result, later=True)
         self.finished.emit(result)
 
     def _emit_progress(self, fraction: float, label: str) -> None:
@@ -239,6 +286,7 @@ class _SubmitTask(QRunnable):
                     sidecar_dir=None,
                     error=str(e) or "Cancelled",
                     cancelled=True,
+                    skipped=self.job.shot.status == "skipped",
                     report_summary=summary,
                     needs_human=human,
                     issues=read_pass_issues(self.job.shot),
@@ -314,8 +362,9 @@ def _shot_state_to_core_shot(state: ShotState) -> Shot:
         colorspace=state.effective_colorspace(),
         transform=transform,
         apply_display_transform=True,
-        passes_enabled=list(state.enabled_models),
+        passes_enabled=list(state.run_models),
         output_dir=output_dir,
+        add_to=shot_root / state.add_to if state.add_to else None,
         proxy_long_edge=state.proxy_long_edge,
         desqueeze=bool(state.desqueeze),
         tracker_proxy=bool(state.tracker_proxy),
@@ -390,7 +439,7 @@ def objects_outside_range(state: ShotState) -> list[tuple[str, int]]:
     not process. The tracker can only start from a frame it reads: seeded on
     another one, the points sit on the wrong image and the mask is wrong for
     the whole range."""
-    if "sam3_matte_on" not in state.enabled_models:
+    if "sam3_matte_on" not in state.run_models:
         return []
     first, last = state.effective_frame_range()
     return [
@@ -418,7 +467,7 @@ def _sam3_matte_params(state: ShotState) -> dict[str, Any]:
     """Assemble the `sam3_matte` param dict from the GUI: text concepts and/or
     interactive click prompts. Both may be present (named clicks alongside
     concept categories). An empty dict means the pass uses its own defaults."""
-    params: dict[str, Any] = {}
+    params: dict[str, Any] = {"scenery_slots": False}  # trees and doors take no matte slot
     if (state.small_objects or "auto") != "auto":  # "auto" is the pass default
         params["small_objects"] = state.small_objects
     if state.crowd_mode:
@@ -460,7 +509,9 @@ def _build_pass_configs(state: ShotState) -> list[PassConfig]:
     SAM 3 `concepts` (text) and `prompt_instances` (interactive clicks) are
     injected onto the `sam3_matte` pass when set; empty falls back to defaults.
     """
-    plugin_names = expand_models(state.enabled_models)
+    plugin_names = expand_models(state.run_models)
+    if state.add_to:
+        return [PassConfig(name=n) for n in plugin_names]
     # New single Matte switch: the catalog expands it to the detector only;
     # append the run's DEFAULT engine here so the refiner branch below
     # configures it exactly like a legacy combo would have.
@@ -517,8 +568,14 @@ def _build_pass_configs(state: ShotState) -> list[PassConfig]:
                 if whole and assigned.get(n):
                     rp["crop_labels"] = list(assigned[n])
             out.append(PassConfig(name=n, params=rp) if rp else PassConfig(name=n))
-        elif n == "camera_pycolmap" and not state.camera_pnp_fallback:
-            out.append(PassConfig(name=n, params={"pnp_fallback": False}))
+        elif n in ("camera_pycolmap", "splat_gsplat"):
+            # Trees and buildings get a mask, but stay in the 3D background.
+            sp: dict[str, object] = {"keep_labels": "auto"}
+            if n == "camera_pycolmap":
+                sp["small_start_angle_deg"] = 4.0  # a second try, when no start is found
+                if not state.camera_pnp_fallback:
+                    sp["pnp_fallback"] = False
+            out.append(PassConfig(name=n, params=sp))
         elif n == "moge3":
             out.append(PassConfig(name=n, params=_moge3_params(state.enabled_models)))
         elif extra := entry_params(state.enabled_models, n):
@@ -545,7 +602,21 @@ def _build_pass_configs(state: ShotState) -> list[PassConfig]:
             params["comfy_url"] = comfy_url()
             params["mode"] = "per_object"
         out.append(PassConfig(name=eng_plugin, params=params))
+    if state.steady_normals:
+        steady = {p for key, p in STEADY_NORMALS.items() if key in state.enabled_models}
+        for pc in out:
+            if pc.name in steady:
+                pc.params = {**pc.params, **_STEADY_NORMALS_PARAMS}
     return out
+
+
+#: "Steady normals": only N, so a depth from the same pass is left alone.
+_STEADY_NORMALS_PARAMS: dict[str, Any] = {
+    "stabilise": "blend",
+    "stabilise_window": 5,
+    "stabilise_soft_edges": True,
+    "stabilise_channels": [CH_N_X, CH_N_Y, CH_N_Z],
+}
 
 
 def _moge3_params(enabled: list[str]) -> dict[str, object]:

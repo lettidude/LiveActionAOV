@@ -1064,3 +1064,137 @@ def test_the_colmap_child_loads_neither_torch_nor_pycolmap_up_front():
         "sys.exit(1 if 'torch' in sys.modules or 'pycolmap' in sys.modules else 0)\n"
     )
     assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
+
+
+# ---------------------------------------------------------------------------
+# small_start_angle_deg: COLMAP again when it found no two frames to start from
+# ---------------------------------------------------------------------------
+
+
+def _second_try(
+    monkeypatch: pytest.MonkeyPatch,
+    params: dict[str, Any],
+    *,
+    first: str = "none",
+    second: str = "GOOD",
+    pnp_solve: CameraSolve | None = None,
+    nodal: CameraSolve | None = None,
+) -> tuple[PyColmapCameraPass, list[str]]:
+    """The pass with COLMAP, its referee and both fallbacks replaced; the
+    order in which they were asked."""
+    pytest.importorskip("pycolmap")
+    asked: list[str] = []
+
+    def solve(self, workdir, image_dir, mask_dir, frame_list, extra=None):
+        again = bool(extra and extra.get("map_only"))
+        asked.append(f"second {extra['start_angle_deg']:g}" if again else "colmap")
+        if not again and first == "none":
+            mod._no_reconstruction()
+        if not again and first == "crash":
+            raise RuntimeError("Camera track: COLMAP crashed (exit code 5)")
+        if again and second == "none":
+            mod._no_reconstruction()
+        names = [n for _, n in frame_list]
+        return _Rec(names[:1] if again and second == "short" else names, cam_w=192, cam_h=108)
+
+    def referee(self, *a: Any) -> pnp.PnPVerdict:
+        return _verdict(second if second in ("GOOD", "WEAK", "FAILED") else "GOOD")
+
+    def ask(name: str, out: CameraSolve | None) -> Any:
+        return lambda self, *a: (asked.append(name), out)[1]
+
+    monkeypatch.setattr(PyColmapCameraPass, "_solve_colmap", solve)
+    monkeypatch.setattr(PyColmapCameraPass, "_referee_sfm", referee)
+    monkeypatch.setattr(PyColmapCameraPass, "_solve_nodal", ask("nodal", nodal))
+    monkeypatch.setattr(PyColmapCameraPass, "_solve_pnp", ask("pnp", pnp_solve))
+    return PyColmapCameraPass(params), asked
+
+
+_SMALL = {"small_start_angle_deg": 4.0}
+
+
+def test_second_try_is_off_by_default(monkeypatch: pytest.MonkeyPatch):
+    p, asked = _second_try(monkeypatch, {})
+    with pytest.raises(RuntimeError, match="no reconstruction"):
+        p.run_shot(_Reader(4), (1001, 1004))
+    assert asked == ["colmap", "nodal", "pnp"]
+
+
+def test_second_try_gives_the_camera_when_colmap_found_no_start(monkeypatch: pytest.MonkeyPatch):
+    p, asked = _second_try(monkeypatch, _SMALL)
+    assert p.run_shot(_Reader(4), (1001, 1004)) == {}
+    assert asked == ["colmap", "nodal", "second 4", "pnp"]
+    assert p._solve is not None and p._solve.backend.mapper == "incremental"
+    q = p._solve.quality
+    assert q.verdict == "GOOD" and q.warnings[0].startswith("GOOD CANDIDATE")
+    assert "second try" in q.warnings[1]
+
+
+@pytest.mark.parametrize("first", ["solves", "crash"])
+def test_second_try_only_when_no_start_was_found(monkeypatch: pytest.MonkeyPatch, first: str):
+    p, asked = _second_try(monkeypatch, _SMALL, first=first)
+    if first == "solves":
+        assert p.run_shot(_Reader(4), (1001, 1004)) == {}
+    else:
+        with pytest.raises(RuntimeError, match="crashed"):
+            p.run_shot(_Reader(4), (1001, 1004))
+    assert not any(a.startswith("second") for a in asked)
+
+
+def test_a_camera_that_only_turns_never_gets_the_second_try(monkeypatch: pytest.MonkeyPatch):
+    """The nodal solve comes first: its camera stands, nothing that moves
+    can take its place."""
+    turning = _build()
+    p, asked = _second_try(monkeypatch, _SMALL, nodal=turning)
+    p.run_shot(_Reader(4), (1001, 1004))
+    assert p._solve is turning and asked == ["colmap", "nodal"]
+
+
+@pytest.mark.parametrize("second", ["none", "short", "FAILED"])
+def test_a_second_try_that_is_no_camera_is_dropped(monkeypatch: pytest.MonkeyPatch, second: str):
+    anchored = _build(_verdict("WEAK", 3.0))
+    p, asked = _second_try(monkeypatch, _SMALL, second=second, pnp_solve=anchored)
+    p.run_shot(_Reader(4), (1001, 1004))
+    assert p._solve is anchored and asked[-2:] == ["second 4", "pnp"]
+
+
+def test_the_better_camera_wins_not_the_first(monkeypatch: pytest.MonkeyPatch):
+    weak, good = _build(_verdict("WEAK", 3.0)), _build(_verdict("GOOD", 0.1))
+    p, _ = _second_try(monkeypatch, _SMALL, second="GOOD", pnp_solve=weak)
+    p.run_shot(_Reader(4), (1001, 1004))
+    assert p._solve is not weak and p._solve is not None and p._solve.quality.verdict == "GOOD"
+    p, _ = _second_try(monkeypatch, _SMALL, second="WEAK", pnp_solve=good)
+    p.run_shot(_Reader(4), (1001, 1004))
+    assert p._solve is good
+
+
+def test_map_only_reuses_the_matches_and_sets_the_start_angle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import types
+
+    calls: list[Any] = []
+
+    class _Opts:
+        def __init__(self) -> None:
+            self.random_seed = -1
+            self.mapper = types.SimpleNamespace(init_min_tri_angle=16.0)
+
+    def incremental_mapping(database_path, image_path, output_path, options):
+        calls.append((options.random_seed, options.mapper.init_min_tri_angle, output_path))
+        return {0: _FakeModel(4)}
+
+    # No feature or matching functions at all: calling one would raise.
+    fake = types.SimpleNamespace(
+        IncrementalPipelineOptions=_Opts, incremental_mapping=incremental_mapping
+    )
+    monkeypatch.setattr(mod.importlib, "import_module", lambda name: fake)
+    params = {
+        **PyColmapCameraPass().params,
+        "map_only": True,
+        "start_angle_deg": 4.0,
+        "sparse_name": "sparse_small_start",
+    }
+    mod.run_colmap(tmp_path, tmp_path, None, ["a.png"] * 4, params)
+    assert calls == [(0, 4.0, tmp_path / "sparse_small_start" / "seed0")]
+    assert {"map_only", "start_angle_deg"} <= set(mod._COLMAP_PARAMS)  # they reach the child

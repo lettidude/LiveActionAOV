@@ -277,3 +277,71 @@ def test_refiners_stabilise_their_soft_masks_too() -> None:
     assert "mask.*" not in cls.stabilisable_for({})
     chans = cls.stabilisable_for({"refine_all_masks": True})
     assert "mask.*" in chans and "matte.a" in chans
+
+
+# --- soft_edges: fade a neighbour out instead of switching it off ---------
+
+
+def _tilted(angle_deg: np.ndarray) -> dict[str, np.ndarray]:
+    a = np.radians(np.broadcast_to(angle_deg, (H, W))).astype(np.float32)
+    return {"N.x": np.sin(a), "N.y": np.zeros_like(a), "N.z": np.cos(a)}
+
+
+def _tilt(channels: dict[str, np.ndarray]) -> np.ndarray:
+    return np.degrees(np.arctan2(channels["N.x"], channels["N.z"]))
+
+
+def test_soft_edges_leave_no_step_where_the_hard_switch_tears() -> None:
+    """Neighbours drift away from the frame along x: the hard switch drops
+    them between two touching pixels, the soft one fades them out."""
+    frames = [1, 2, 3, 4, 5]
+    ramp = np.linspace(0.0, 45.0, W, dtype=np.float32)
+    per_frame = {f: _tilted(np.zeros(W) if f == 3 else ramp) for f in frames}
+    kw = {"applied_to": ["N.*"], "window": 5, "mode": "blend"}
+    # One side only, so the hard filter keeps the frame as its reference.
+    for f in (1, 2):
+        per_frame[f] = _tilted(np.zeros(W))
+    hard = _tilt(_run(per_frame, _cache(frames), **kw)[3])[H // 2]
+    soft = _tilt(_run(per_frame, _cache(frames), soft_edges=True, **kw)[3])[H // 2]
+    assert np.abs(np.diff(soft)).max() < 0.6 * np.abs(np.diff(hard)).max()
+    assert np.allclose(soft[-1], 0.0, atol=1e-3)  # far away: the frame's own value
+
+
+def test_soft_edges_still_calm_noise_and_keep_unit_length() -> None:
+    rng = np.random.default_rng(3)
+    frames = list(range(1, 8))
+    per_frame = {f: _tilted(4.0 * rng.standard_normal((H, W))) for f in frames}
+    out = _run(
+        per_frame, _cache(frames), applied_to=["N.*"], window=5, mode="blend", soft_edges=True
+    )
+    core = (slice(5, -5), slice(5, -5))  # it fades towards the frame border
+    raw_std = np.std([_tilt(per_frame[f])[core] for f in frames])
+    assert np.std([_tilt(out[f])[core] for f in frames[2:-2]]) < 0.7 * raw_std
+    n = np.stack([out[4][c] for c in ("N.x", "N.y", "N.z")])
+    assert np.allclose(np.linalg.norm(n, axis=0), 1.0, atol=1e-5)
+
+
+def test_soft_edges_keep_the_frame_where_the_motion_is_wrong() -> None:
+    frames = list(range(1, 6))
+    per_frame = {f: {"Z": np.full((H, W), 1.0 + 0.01 * f, np.float32)} for f in frames}
+    per_frame[3]["Z"][0, 0] = 0.0  # a hole passes through
+    c = FlowCache()
+    bad = np.full((2, H, W), 3.0, np.float32)
+    for f in frames:
+        c.put("s", f, "forward", bad)
+        c.put("s", f, "backward", bad)
+    out = _run(per_frame, c, applied_to=["Z"], window=5, mode="blend", soft_edges=True)
+    for f in frames:
+        assert np.allclose(out[f]["Z"], per_frame[f]["Z"], atol=1e-6)
+
+
+def test_soft_edges_only_change_blend() -> None:
+    rng = np.random.default_rng(5)
+    frames = list(range(1, 8))
+    per_frame = {f: {"Z": (4 + rng.random((H, W))).astype(np.float32)} for f in frames}
+    for mode in ("median", "mean", "blend"):
+        kw = {"applied_to": ["Z"], "window": 5, "mode": mode}
+        a = _run(per_frame, _cache(frames), **kw)
+        b = _run(per_frame, _cache(frames), soft_edges=True, **kw)
+        same = all(np.array_equal(a[f]["Z"], b[f]["Z"]) for f in frames)
+        assert same == (mode != "blend")

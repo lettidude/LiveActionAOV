@@ -13,6 +13,8 @@ depend on the OS theme. Widgets opt into the accent colour with
 
 from __future__ import annotations
 
+import re
+
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
@@ -121,4 +123,11 @@ def apply_theme(app: QApplication) -> None:
     app.setStyleSheet(STYLESHEET)
 
 
-__all__ = ["ACCENT", "STYLESHEET", "apply_theme"]
+def wrapping(text: object) -> str:
+    """A path (or a sentence with one) that a label can wrap: Qt only breaks
+    lines at spaces, so a long path made the tab wider than the panel. For
+    showing only: it adds invisible characters."""
+    return re.sub(r"([\\/_])", "\\1\u200b", str(text))
+
+
+__all__ = ["ACCENT", "STYLESHEET", "apply_theme", "wrapping"]

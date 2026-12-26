@@ -65,9 +65,8 @@ class DSINEPass(UtilityPass):
         notes=(
             "DSINE (Bae & Davison, Imperial College London, 2024) is under Imperial "
             "College's DSINE software licence: non-commercial, internal or academic "
-            "research only; commercial use needs an agreement with Imperial. It was "
-            "declared MIT here until 2026-11-10, which was wrong. For paid work use "
-            "MoGe-3 normals."
+            "research only; commercial use needs an agreement with Imperial. For paid "
+            "work use MoGe-3 normals."
         ),
     )
     device_support = DeviceSupport(

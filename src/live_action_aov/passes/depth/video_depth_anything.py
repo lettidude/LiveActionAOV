@@ -62,6 +62,7 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import cancel
 from live_action_aov.core.device import pick_device
 from live_action_aov.core.pass_base import (
     ChannelSpec,
@@ -147,6 +148,10 @@ class VideoDepthAnythingPass(UtilityPass):
         "metric": False,  # True: the separate metric Small weights, Z in metres
     }
 
+    @classmethod
+    def depth_in_metres(cls, params: dict[str, Any]) -> bool:
+        return bool(params.get("metric"))
+
     def __init__(self, params: dict[str, Any] | None = None) -> None:
         super().__init__(params)
         for k, v in self.DEFAULT_PARAMS.items():
@@ -212,6 +217,7 @@ class VideoDepthAnythingPass(UtilityPass):
         self._device = pick_device(self.device_support)
         model = model.to(self._device).eval()
         self._model = model
+        cancel.stops_in(model.head)  # called once per window of the clip
 
     # ------------------------------------------------------------------
     # Single-frame lifecycle (stubs — this pass is VIDEO_CLIP, driven by
@@ -253,6 +259,7 @@ class VideoDepthAnythingPass(UtilityPass):
 
         frames_list: list[np.ndarray] = []
         for f in range(first, last + 1):
+            cancel.stop_point()
             arr, _ = reader.read_frame(f)
             # Model expects uint8 [0, 255] (its internal transform does
             # `/255.0` then ImageNet-normalises). Our input is float32

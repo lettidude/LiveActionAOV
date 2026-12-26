@@ -72,6 +72,17 @@ def test_sam3_objects_are_excluded_from_training():
     )
 
 
+def test_scenery_stays_in_training_when_asked():
+    stack = np.ones((1, 4, 4), np.uint8)
+    masks = {
+        1: {"label": "person", "frames": [7], "stack": stack, "from_click": False},
+        2: {"label": "tree", "frames": [7], "stack": stack, "from_click": False},
+    }
+    assert len(_object_masks(masks, {})) == 2 == len(_object_masks(masks, {"keep_labels": []}))
+    assert len(_object_masks(masks, {"keep_labels": "auto"})) == 1
+    assert len(_object_masks(masks, {"keep_labels": "auto", "mask_labels": ["tree"]})) == 1
+
+
 def test_3dgs_ply_layout(tmp_path: Path):
     n = 5
     splats = {
@@ -144,3 +155,14 @@ def test_contract():
     assert GsplatSplatPass.optional_artifacts == ["sam3_hard_masks"]
     assert GsplatSplatPass.input_colorspace == "scene_linear"
     assert GsplatSplatPass.declared_license().commercial_use is True
+
+
+def test_frames_without_a_camera_are_named_as_frames_without_background():
+    p = GsplatSplatPass({})
+    p.report = {"gaussians": 1}
+    assert p.report_fields()["needs_human"] == []
+    p._empty_frames = [1001, 1002, 1003, 1015]
+    fields = p.report_fields()
+    assert [n["frames"] for n in fields["needs_human"]] == [[1001, 1003], [1015, 1015]]
+    assert "no 3D background on these frames" in fields["needs_human"][0]["reason"]
+    assert fields["summary"]["empty_frames"] == [[1001, 1003], [1015, 1015]]

@@ -24,12 +24,22 @@ from typing import Any, Literal
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
+from live_action_aov.core import cancel
+
+LicenceLevel = Literal["free", "conditions", "research"]
+
 
 class License(BaseModel):
     """Per-plugin license declaration.
 
-    The CLI license gate reads `commercial_use`; non-commercial passes require
-    `--allow-noncommercial` to run (design §17).
+    Three levels, see `level`:
+
+    - ``free``: paid work is fine (`commercial_use=True`);
+    - ``conditions``: paid work is fine once `conditions` are met
+      (`commercial_use=True`): one line for the artist, with `terms_url`. Shown
+      once in the app, printed by the CLI, written in the header and the report;
+    - ``research``: `commercial_use=False`. The CLI needs `--allow-noncommercial`
+      (design §17) and the app asks before each run.
 
     `commercial_tool_resale` is used to distinguish models like CorridorKey
     where outputs are commercially OK but the tool/inference itself cannot be
@@ -40,6 +50,14 @@ class License(BaseModel):
     commercial_use: bool
     commercial_tool_resale: bool = True
     notes: str = ""
+    conditions: str = ""
+    terms_url: str = ""
+
+    @property
+    def level(self) -> LicenceLevel:
+        if not self.commercial_use:
+            return "research"
+        return "conditions" if self.conditions else "free"
 
 
 class MacSupport(str, Enum):
@@ -183,6 +201,12 @@ class UtilityPass(ABC):
     # to window (a generative matte levelled per call): its channels are
     # cross-faded over the first frames after each cut.
     window_crossfade: bool = False
+    # Set by the executor before `run_shot`. `run_notes`: one dict per pass
+    # and run, the same in every window, for what a later window should know
+    # of the earlier ones. `core_range`: the frames this window writes
+    # (without its frames of context); None = all it is given.
+    run_notes: dict[str, Any] | None = None
+    core_range: tuple[int, int] | None = None
 
     # --- Temporal behavior ---
     temporal_mode: TemporalMode = TemporalMode.PER_FRAME
@@ -219,6 +243,12 @@ class UtilityPass(ABC):
         switch outputs off narrows it, so it never smooths a channel another
         pass wrote (MoGe-3 serving only normals next to VDA's Z)."""
         return list(cls.smoothable_channels)
+
+    @classmethod
+    def depth_in_metres(cls, params: dict[str, Any]) -> bool:
+        """True if this configuration writes Z in metres (bigger = farther),
+        not a relative 0 to 1 depth (bigger = nearer)."""
+        return "depth_metric" in cls.provides_artifacts and bool(params.get("emit_depth", True))
 
     @classmethod
     def stabilisable_for(cls, params: dict[str, Any]) -> list[str]:
@@ -280,6 +310,7 @@ class UtilityPass(ABC):
         """
         out: dict[int, dict[str, np.ndarray]] = {}
         for f in range(frame_range[0], frame_range[1] + 1):
+            cancel.stop_point()
             frame, _ = reader.read_frame(f)
             model_in = self.preprocess(frame[None, ...])
             model_out = self.infer(model_in)

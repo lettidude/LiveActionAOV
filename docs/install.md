@@ -41,6 +41,8 @@ uv run liveaov-gui          # three-panel prep GUI
 - **GPU**: NVIDIA with CUDA 12-capable driver. RTX 20-series and newer
   all work; RTX 30 / 40 / 50-series are covered by the `cu128` wheel.
   RTX 50-series (Blackwell) users: driver must be >= 560.x.
+  NormalCrafter wants a big card (32 GB class); it has not been tested on
+  smaller ones.
 - **macOS (Apple Silicon)**: experimental, not yet tested on a real
   Mac. See [Apple Silicon](#apple-silicon-m1-to-m4-experimental). CPU
   is not a supported configuration — fp16 kernels don't exist there.
@@ -54,8 +56,8 @@ stored once. Total size depends on which passes you use:
 - Default commercial-safe set (MoGe-3, Depth Anything V2 Small, SAM 3,
   ViTMatte, BiRefNet): a few GB.
 - Everything commercial-safe (`liveaov prefetch --all`): more, depending on
-  the backends. Non-commercial and GPL models (DepthCrafter, NormalCrafter,
-  DSINE, RVM) are never fetched by `--all`: see *Models window* below.
+  the backends. Research-only and GPL models (DepthCrafter, DepthPro, DSINE,
+  RVM) are never fetched by `--all`: see *Models window* below.
 
 `liveaov models list` shows every model file with its size, licence and
 whether it is on this machine; the GUI shows the same in *Models > Models...*.
@@ -140,7 +142,7 @@ uv tool install "git+https://github.com/lettidude/LiveActionAOV@v0.5.1" --torch-
 
 # EVERY PASS — adds the optional backends (DepthCrafter, NormalCrafter,
 # Video Depth Anything, DepthPro, MatAnyone2). ~4 GB more for diffusers +
-# accelerate. Some of these are non-commercial (see licensing below).
+# accelerate. Some are for research only (see licensing below).
 uv tool install "live-action-aov[all] @ git+https://github.com/lettidude/LiveActionAOV@v0.5.1" --torch-backend=auto
 ```
 
@@ -185,12 +187,12 @@ what you use:
 
 ```bash
 uv sync --extra dev                                      # core only
-uv pip install 'live-action-aov[depthcrafter]'           # non-commercial (Tencent licence)
-uv pip install 'live-action-aov[normalcrafter]'          # non-commercial in the app (built on SVD)
+uv pip install 'live-action-aov[depthcrafter]'           # research only (Tencent licence)
+uv pip install 'live-action-aov[normalcrafter]'          # paid work: free registration (Stability AI terms)
 uv pip install 'live-action-aov[video_depth_anything]'   # Apache-2.0
-uv pip install 'live-action-aov[depthpro]'               # non-commercial (Apple ML Research licence)
+uv pip install 'live-action-aov[depthpro]'               # research only (Apple ML Research licence)
 uv pip install 'live-action-aov[birefnet]'               # MIT (soft-edge matte refiner)
-uv pip install 'live-action-aov[matanyone2]'             # non-commercial (NTU S-Lab licence)
+uv pip install 'live-action-aov[matanyone2]'             # research only (NTU S-Lab licence)
 ```
 
 Combine later with the `all` meta if you want everything:
@@ -331,6 +333,37 @@ LiveActionAOV's own environment and no graphics memory is used.
 
 `uv run liveaov doctor` says whether it is ready.
 
+### Suggest names (optional)
+
+*Suggest names* in the Masks tab looks at a few frames and proposes names for
+the mattes. It uses a small vision model, **Qwen3.5 4B** (Apache-2.0, paid work
+OK), that runs in **Ollama** on your own machine. Neither comes with
+LiveActionAOV; without them the button is off and everything else works.
+
+1. Install Ollama from [ollama.com/download](https://ollama.com/download) and
+   start it. Its code is MIT; its website and app have their own
+   [terms](https://ollama.com/terms).
+2. Get the model once (3.4 GB):
+
+   ```powershell
+   ollama pull qwen3.5:4b
+   ```
+
+3. Open the Masks tab: the button turns on by itself.
+
+- **Your plates stay on the machine.** LiveActionAOV only talks to the Ollama
+  on the same computer, never to one on another address, and does not use
+  Ollama's cloud models. To switch those off in Ollama altogether, set
+  `OLLAMA_NO_CLOUD=1` and restart it.
+- The check "found on 4 of 5 frames" needs SAM 3.1 (above). Without it you get
+  the names, not the counts.
+- Both models are unloaded before a run starts. If memory or the graphics card
+  is too full, the app says so instead of trying.
+- Tried on an RTX 5090 so far, not on smaller cards.
+- A machine without internet: Ollama keeps its models in
+  `C:\Users\<you>\.ollama\models` (`OLLAMA_MODELS` changes that). Get the model
+  on another machine and copy that folder. We have not tried this ourselves.
+
 ## Alternate GPU configurations
 
 The default pin (cu128 via `[tool.uv.sources]` in `pyproject.toml`)
@@ -420,19 +453,30 @@ which makes the tool impractical. If you only have CPU, use the CLI
 for now and expect multi-hour runs on trivial plates, or wait until
 you have GPU access.
 
-## Non-commercial model licensing
+## Model licences and paid work
 
-Some models are not for paid work: DepthCrafter (Tencent's research-only
-licence), DepthPro (Apple ML Research licence), MatAnyone2 (NTU S-Lab
-licence), DSINE (Imperial College licence) and NormalCrafter (built on
-Stable Video Diffusion; kept non-commercial here until cleared). Their
-outputs are not for commercial work, regardless of what licence this
-tool itself ships under.
+Each model has its own licence. There are three cases:
 
-The GUI flags these with a warning marker in the Passes tab and pops
-a per-submit consent dialog before running a batch that uses them.
-The CLI's license gate mirrors the same policy. See individual model
-cards on Hugging Face for the exact terms.
+- **licence OK**: fine for paid work. This is most of them, and all the
+  defaults. (LTX in your ComfyUI is free under USD 10M of yearly revenue.)
+- **terms**: fine for paid work once you meet the conditions. Today that is
+  NormalCrafter. Its own page is labelled Apache-2.0; its base model, Stable
+  Video Diffusion, follows the
+  [Stability AI Community License](https://stability.ai/community-license).
+  Paid work is free up to US$1M of yearly revenue (yours and your affiliates'
+  together), after a free registration with Stability AI. Above that, ask
+  Stability AI for a licence. The app tells you once; the command line prints
+  the line at each run, and the run report keeps it.
+- **research only**: for research, not for paid work.
+  DepthCrafter (Tencent licence), DepthPro (Apple ML Research licence),
+  MatAnyone2 (NTU S-Lab licence) and DSINE (Imperial College licence). They
+  are hidden until you turn on *Show research-only models* in the Models
+  window, and the app asks before each run. On the command line add
+  `--allow-noncommercial`.
+
+The exact terms are on each model's own page. NormalCrafter is Powered by
+Stability AI; a copy of the licence and its notice are in
+`live_action_aov/licences/stability_ai_community/`.
 
 ## Troubleshooting
 
@@ -479,8 +523,8 @@ already on disk**. Two mitigations:
   liveaov prefetch                 # download every default model (CPU-only,
                                    # no VRAM) — incl. secondary repos like
                                    # NormalCrafter/DepthCrafter -> SVD
-  liveaov prefetch --all           # or: every commercial-safe backend
-                                   # (--include-restricted adds NC + GPL)
+  liveaov prefetch --all           # or: every backend you can use in paid work
+                                   # (--include-restricted adds research-only + GPL)
   liveaov --offline run-shot <folder> --passes ...   # never touches the network
   ```
 
@@ -496,7 +540,7 @@ already on disk**. Two mitigations:
 liveaov models list                       # every model: size, licence, here or not
 liveaov models verify                     # checksum of every file that is here
 liveaov models download sam3              # one model, at a fixed revision; licence first
-liveaov models download dsine --accept-licence dsine   # non-commercial / GPL: explicit yes
+liveaov models download dsine --accept-licence dsine   # research-only / GPL: say yes to the licence
 liveaov models export D:\pack            # default set -> a pack folder
 liveaov models import D:\pack            # pack -> this machine's cache, every file checked
 ```
@@ -508,9 +552,9 @@ Import never overwrites a file that differs. To use another folder instead
 of the usual cache, add `--root <folder>` and run with
 `HF_HOME=<folder>\huggingface` and `TORCH_HOME=<folder>	orch`.
 
-**Show non-commercial models** (Models window, off by default): while off,
-non-commercial models are hidden from the Passes list and the Models window.
-Non-commercial and GPL models always need a tick (GUI) or `--accept-licence`
+**Show research-only models** (Models window, off by default): while off,
+they are hidden from the Passes list and the Models window.
+Research-only and GPL models always need a tick (GUI) or `--accept-licence`
 (CLI) before they are downloaded, exported or imported.
 
 ## Portable build for studios without internet (TPN)
@@ -523,7 +567,8 @@ online, put it on the file server, and let each artist copy it locally:
 # on the online machine, in the repo (after install.bat):
 uv run python scripts/build_portable.py --out D:\deploy\LiveActionAOV
 #   --models default   commercial-safe set (default)
-#   --models all       every commercial-safe backend (NC and GPL ones are skipped)
+#   --models all       every backend free for paid work (research-only, GPL and
+#                      NormalCrafter are skipped)
 #   --models none      code only (update without touching models\)
 ```
 

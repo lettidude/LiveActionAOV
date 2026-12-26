@@ -58,6 +58,7 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import cancel
 from live_action_aov.core.device import pick_device
 from live_action_aov.core.hardware import WINDOW_OVERLAP
 from live_action_aov.core.pass_base import (
@@ -303,6 +304,7 @@ class MoGe3Pass(UtilityPass):
         out: dict[int, dict[str, np.ndarray]] = {}
         medians: list[float] = []
         for f in frames:
+            cancel.stop_point()
             img = sample_imgs.pop(f, None)
             if img is None:
                 img, _ = reader.read_frame(f)
@@ -415,6 +417,7 @@ class MoGe3Pass(UtilityPass):
         sample_imgs, run = self._shot_runner(reader, list(range(first, last + 1)))
         out: dict[int, tuple[np.ndarray, np.ndarray]] = {}
         for f in frames:
+            cancel.stop_point()
             img = sample_imgs.get(f)
             if img is None:
                 img, _ = reader.read_frame(f)

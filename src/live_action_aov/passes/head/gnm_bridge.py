@@ -29,6 +29,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from live_action_aov.core import child
+
 _log = logging.getLogger(__name__)
 
 WORKER = Path(__file__).with_name("gnm_worker.py")
@@ -174,7 +176,8 @@ class Worker:
         for r in readers:
             r.start()
         try:
-            code = proc.wait(timeout=timeout_s if timeout_s > 0 else None)
+            with child.guarded(proc):  # Skip and Cancel end it at once
+                code = proc.wait(timeout=timeout_s if timeout_s > 0 else None)
         except subprocess.TimeoutExpired as e:
             raise RuntimeError(f"Head track took over {timeout_s:.0f} s") from e
         finally:

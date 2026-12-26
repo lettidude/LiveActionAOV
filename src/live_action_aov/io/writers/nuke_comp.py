@@ -97,7 +97,7 @@ _PRETTY_LABEL = {
     "moge Z": "MoGe-3 Z (per frame)",
     "depth_extra confidence": "depth confidence",
     "N": "N (normals)",
-    "P": "P (world position)",
+    "P": "P (position, camera space)",
     "ao": "ao (SSAO)",
     "motion_extra": "motion x,y (px)",
     "back": "back x,y (px)",
@@ -369,6 +369,7 @@ def render_comp_script(
     matte_info: MatteInfo | None = None,
     plate_colorspace: str | None = None,
     head_geo: HeadGeo | None = None,
+    note: str = "",
 ) -> str:
     info = matte_info or MatteInfo()
     first, last = int(frame_range[0]), int(frame_range[1])
@@ -507,8 +508,8 @@ def render_comp_script(
                     s.push(rvar)
                 k += 1
                 expr = masks[0]
-                note = info.mask_note()
-                all_label = f"every mask (max)\n{note}" if note else "every mask (max)"
+                mask_label = info.mask_note()
+                all_label = f"every mask (max)\n{mask_label}" if mask_label else "every mask (max)"
                 for m in masks[1:]:
                     expr = f"max({expr}, {m})"
                 s.node(
@@ -695,6 +696,19 @@ def render_comp_script(
             inputs=3,
         )
         backdrops.append(("head_track 3D", hx - 20, -460, 340, 400))
+
+    if note:
+        s.node(
+            "StickyNote",
+            [
+                "name Note_versions",
+                f'label "{_q(note).replace(chr(10), chr(92) + "n")}"',
+                "note_font_size 24",
+                "xpos 0",
+                "ypos -620",
+            ],
+            inputs=0,
+        )
 
     bd_lines: list[str] = []
     for i, (label, bx, by, bw, bh) in enumerate(backdrops):
