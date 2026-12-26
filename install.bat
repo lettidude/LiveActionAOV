@@ -61,6 +61,7 @@ if errorlevel 1 (
     call :log "        If you have an NVIDIA GPU, install drivers from https://www.nvidia.com/Download/index.aspx"
 ) else (
     call :probe_driver
+    call :probe_cards
 )
 
 REM 3. Provision Python 3.11
@@ -81,7 +82,8 @@ REM    downgrading to the CPU wheel.
 REM    `--python 3.11` is explicit belt-and-suspenders alongside the
 REM    `.python-version` pin: never build the venv against a newer system
 REM    Python (3.13+) that NumPy <2.0 doesn't support.
-call :log "Installing dependencies (this may take several minutes)..."
+call :log "Installing dependencies. The first time this downloads about 3.5 GB and can take"
+call :log "10 minutes or more. Nothing moves here meanwhile, that is normal."
 set "STEP_LOG=%LOG_FILE%"
 "%UV_EXE%" sync --python 3.11 --extra dev --extra all >> %LOG_FILE% 2>&1
 if errorlevel 1 call :again_with_windows_certificates sync --python 3.11 --extra dev --extra all
@@ -121,7 +123,7 @@ if errorlevel 1 (
     exit /b 1
 )
 set VERSION_OUTPUT=
-for /f "tokens=*" %%O in ('"%UV_EXE%" run liveaov --version 2^>nul') do set VERSION_OUTPUT=%%O
+for /f "tokens=*" %%O in ('"%UV_EXE%" run liveaov --version 2^>nul') do if not defined VERSION_OUTPUT set "VERSION_OUTPUT=%%O"
 call :log "[OK] Smoke test: !VERSION_OUTPUT!"
 
 call :log ""
@@ -172,6 +174,28 @@ REM unknown so step 5's CUDA self-test still runs.
 set "DRIVER_VER=unknown"
 call :log "[OK] NVIDIA driver detected (version probe returned unexpected output; see %LOG_FILE%)"
 nvidia-smi >> %LOG_FILE% 2>&1
+goto :eof
+
+:probe_cards
+REM Name and memory of each card. The note is only a note: the install goes on.
+set BIG_CARD=
+set CARD_READ=
+for /f "tokens=1,2 delims=," %%A in ('nvidia-smi --query-gpu^=name^,memory.total --format^=csv^,noheader^,nounits 2^>nul') do (
+    set "CARD_MB=%%B"
+    set "CARD_MB=!CARD_MB: =!"
+    set "NOT_DIGITS=x!CARD_MB!"
+    for /l %%d in (0,1,9) do set "NOT_DIGITS=!NOT_DIGITS:%%d=!"
+    if defined CARD_MB if "!NOT_DIGITS!"=="x" (
+        set CARD_READ=1
+        set /a "CARD_GB=(CARD_MB+512)/1024"
+        call :log "[OK] Graphics card: %%A, !CARD_GB! GB"
+        if !CARD_MB! GEQ 15000 set BIG_CARD=1
+    )
+)
+if defined CARD_READ if not defined BIG_CARD (
+    call :log "[NOTE] The README asks for a card with 16 GB. On this one some models can be slow or"
+    call :log "       not fit. The install goes on."
+)
 goto :eof
 
 :_validate_driver_var
