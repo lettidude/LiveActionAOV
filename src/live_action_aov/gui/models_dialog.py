@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from live_action_aov.core.downloads import DownloadError
 from live_action_aov.core.suggest_names import OllamaNamer
 from live_action_aov.gui import terms_note
 from live_action_aov.models import manager as mm
@@ -82,6 +83,8 @@ class _Worker(QObject):
         try:
             result = self._fn(self.progress.emit)
             self.done.emit(result, "")
+        except DownloadError as e:  # one plain sentence already
+            self.done.emit(None, str(e))
         except Exception as e:
             self.done.emit(None, f"{type(e).__name__}: {e}")
 
@@ -381,11 +384,7 @@ class ModelsDialog(QDialog):
 
         def after(sts: list[mm.ModelStatus]) -> None:
             self._fill(sts)
-            bad = [s.spec.id for s in sts if s.bad]
-            self._say(
-                f"Verify: {len(sts)} checked"
-                + (f", damaged: {', '.join(bad)}" if bad else ", all files match.")
-            )
+            self._say(mm.verify_summary(sts))
 
         self._run(work, after)
 

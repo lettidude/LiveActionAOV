@@ -136,6 +136,8 @@ class DSINEPass(UtilityPass):
 
         import torch
 
+        from live_action_aov.core.downloads import named_reason
+
         # Upstream DSINE's `hubconf.py` does `from models import dsine;
         # dsine.DSINE()` — but the repo currently ships `models/dsine/` as a
         # package WITHOUT an `__init__.py` and the class is named
@@ -145,13 +147,14 @@ class DSINEPass(UtilityPass):
         # and cache the repo, (b) adding its path to `sys.path`, and (c)
         # instantiating `DSINE_v02` directly with a minimal args namespace
         # (values mirror `projects/dsine/config.py` defaults).
-        repo_dir = torch.hub._get_cache_or_reload(
-            "baegwangbin/DSINE",
-            force_reload=False,
-            trust_repo=True,
-            verbose=False,
-            skip_validation=True,
-        )
+        with named_reason("DSINE"):
+            repo_dir = torch.hub._get_cache_or_reload(
+                "baegwangbin/DSINE",
+                force_reload=False,
+                trust_repo=True,
+                verbose=False,
+                skip_validation=True,
+            )
         if repo_dir not in sys.path:
             sys.path.insert(0, repo_dir)
         # The DSINE repo uses a bare `from models import dsine` import path,
@@ -185,11 +188,12 @@ class DSINEPass(UtilityPass):
         os.makedirs(ckpt_dir, exist_ok=True)
         ckpt_path = os.path.join(ckpt_dir, "dsine.pt")
         if not os.path.exists(ckpt_path):
-            torch.hub.download_url_to_file(
-                "https://huggingface.co/camenduru/DSINE/resolve/main/dsine.pt",
-                ckpt_path,
-                progress=True,
-            )
+            with named_reason("DSINE"):
+                torch.hub.download_url_to_file(
+                    "https://huggingface.co/camenduru/DSINE/resolve/main/dsine.pt",
+                    ckpt_path,
+                    progress=True,
+                )
         state = torch.load(ckpt_path, map_location="cpu", weights_only=False)
         model.load_state_dict(state["model"], strict=True)
 

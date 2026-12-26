@@ -274,6 +274,11 @@ If you update from 0.12, read the first list: those are the defaults that change
 - Output tab: a long output path wraps, the tab no longer scrolls sideways.
 - **`install.bat` and `update.bat` work behind an antivirus or a company proxy that checks secure
   connections**, with certificate checks on. They also say so when Git for Windows is missing.
+- **Model downloads work there too**, on Windows. When a download fails, the Models window and the run
+  now say why: certificate, login or no connection.
+- **Models window: Verify counts what is here, missing and damaged.** With nothing downloaded it said
+  that all files match.
+- `install.bat` shows the graphics card and its memory, and how big the download is.
 
 ## [0.12.0] — 2026-11-08
 

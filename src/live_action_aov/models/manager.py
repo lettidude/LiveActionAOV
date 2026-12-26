@@ -38,6 +38,8 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from live_action_aov.core.downloads import named_reason, prepare_hub
+
 MANIFEST_NAME = "models_manifest.json"
 PACK_MANIFEST = "MANIFEST.json"
 PACK_FORMAT = "laov.models_pack/1"
@@ -433,6 +435,24 @@ def statuses(
     return out
 
 
+def verify_summary(sts: Iterable[ModelStatus]) -> str:
+    """One line after a check: how many are here, missing, damaged."""
+    groups = (
+        ("here and OK", ("verified", "installed"), False),
+        ("incomplete", ("partial",), True),
+        ("missing", ("missing",), True),
+        ("damaged", ("broken",), True),
+        ("not checked from here", ("external", "not pinned"), True),
+    )
+    sts = list(sts)
+    parts = []
+    for word, states, names in groups:
+        ids = [s.spec.id for s in sts if s.state in states]
+        if ids or word == "here and OK":
+            parts.append(f"{len(ids)} {word}" + (f" ({', '.join(ids)})" if names else ""))
+    return f"Verify: {', '.join(parts)}."
+
+
 def human_bytes(n: int | None) -> str:
     if not n:
         return "-"
@@ -589,29 +609,25 @@ def download(
     if spec.kind == "hf":
         from huggingface_hub import hf_hub_download
 
+        prepare_hub()
         for f in need:
             progress(f"  downloading {spec.repo}/{f.path} ({human_bytes(f.bytes)})")
-            try:
+            with named_reason(spec.repo):
                 hf_hub_download(
                     spec.repo,
                     f.path,
                     revision=spec.revision,
                     cache_dir=str(dirs.hf_hub),
                 )
-            except Exception as e:
-                if spec.gated and ("401" in str(e) or "403" in str(e) or "gated" in str(e).lower()):
-                    raise RuntimeError(
-                        f"{spec.id}: the page asks for a login. Log in and agree on "
-                        f"{spec.page} yourself, run `hf auth login`, then try again."
-                    ) from e
-                raise
         _write_ref_main(dirs, spec)
     else:
         url = str(spec.source["url"])
         for f in need:
             progress(f"  downloading {f.path} ({human_bytes(f.bytes)})")
-            _download_url(url, local_path(spec, f, dirs), f.sha256, progress)
-        _ensure_hub_code(spec, dirs, progress)
+            with named_reason(spec.id):
+                _download_url(url, local_path(spec, f, dirs), f.sha256, progress)
+        with named_reason(spec.id):
+            _ensure_hub_code(spec, dirs, progress)
     st = model_status(spec, dirs, deep=True)
     progress(f"  {spec.id}: {st.state}")
     return st

@@ -436,6 +436,10 @@ certificate. Git and `uv` keep their own lists and may refuse, with a line like
   [open an issue](https://github.com/lettidude/LiveActionAOV/issues) with the
   error lines from `install.log`.
 
+The app does the same for its models: on Windows it accepts the certificates
+Windows trusts, from the first download on. When a download still fails, the
+Models window and the run say why: certificate, login or no connection.
+
 Please don't turn certificate checks off (`http.sslVerify=false`): then nobody
 checks who sends you the files.
 

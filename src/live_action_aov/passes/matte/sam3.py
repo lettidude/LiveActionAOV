@@ -246,7 +246,7 @@ def _wrap_if_gated_repo(repo: str, exc: BaseException) -> RuntimeError | None:
     transformers path. The substring fallback is what handles real-world
     cases. The typed check still helps for direct ``huggingface_hub`` calls.
     """
-    is_gated = False
+    is_gated = getattr(exc, "kind", "") in ("login", "access")  # core.downloads.DownloadError
     try:
         from huggingface_hub.errors import GatedRepoError
 
