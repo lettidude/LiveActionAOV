@@ -276,6 +276,9 @@ If you update from 0.12, read the first list: those are the defaults that change
   connections**, with certificate checks on. They also say so when Git for Windows is missing.
 - **Model downloads work there too**, on Windows. When a download fails, the Models window and the run
   now say why: certificate, login or no connection.
+- **Models window: a download you can follow.** One bar with the model, the speed and the time left, the
+  state of each model in the list, and Cancel. The next try goes on from there. One model that fails no
+  longer stops the others.
 - **Models window: Verify counts what is here, missing and damaged.** With nothing downloaded it said
   that all files match.
 - `install.bat` shows the graphics card and its memory, and how big the download is.

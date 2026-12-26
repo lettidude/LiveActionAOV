@@ -10,6 +10,7 @@ pytest.importorskip("PySide6")
 
 from PySide6.QtWidgets import QApplication, QLabel
 
+from live_action_aov.core.downloads import DownloadError
 from live_action_aov.gui import models_dialog as md
 from live_action_aov.gui.pass_catalog import PASS_CATALOG
 from live_action_aov.models import manager as mm
@@ -118,7 +119,7 @@ def test_a_failed_download_shows_one_plain_sentence() -> None:
     got: list[str] = []
 
     def fail(say: object) -> None:
-        raise md.DownloadError("network", "No connection.")
+        raise DownloadError("network", "No connection.")
 
     worker = md._Worker(fail)
     worker.done.connect(lambda result, err: got.append(err))

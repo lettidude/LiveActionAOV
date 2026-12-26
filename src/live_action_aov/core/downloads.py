@@ -15,22 +15,30 @@ Windows.)
 Reasons. After a refused connection the Hugging Face library retries with a
 client it has just closed, so all it reports is "the client has been closed".
 `named_reason` turns that, and the other usual failures, into one sentence.
+
+Following. `Follow` is a download somebody watches: it reports the bytes and can
+be stopped, also while the server says nothing.
 """
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
+import socket
 import ssl
 import sys
+import threading
+import time
 import urllib.error
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
 _log = logging.getLogger(__name__)
 
 CERTIFICATE, LOGIN, ACCESS, NETWORK = "certificate", "login", "access", "network"
+DISK, SERVER = "disk", "server"
 _SERVER_AUTH = "1.3.6.1.5.5.7.3.1"
 _HF = "https://huggingface.co"
 _CERT_WORDS = ("certificate_verify_failed", "certificate verify failed", "invalid peer certificate")
@@ -46,6 +54,121 @@ class DownloadError(RuntimeError):
     def __init__(self, kind: str, message: str) -> None:
         super().__init__(message)
         self.kind = kind
+
+
+class DownloadCancelledError(RuntimeError):
+    """The person stopped the download. What was fetched so far is kept."""
+
+
+# ------------------------------------------------------------------- following
+_here = threading.local()  # .follow = the Follow this thread downloads for
+
+
+class Follow:
+    """One followed download. `watch(done, total)` hears the bytes of the model
+    being fetched, at most ten times a second. `cancel()` may come from any thread.
+
+    While followed, the Hugging Face library uses its ordinary transfer: the fast
+    one (hf_xet) cannot be stopped and starts a half file from zero."""
+
+    CHUNK = 256 * 1024
+
+    def __init__(self, watch: Callable[[int, int], None] = lambda done, total: None) -> None:
+        self._watch = watch
+        self._stop = threading.Event()
+        self._socket: Any = None
+        self._done = self._total = 0
+        self._last = 0.0
+
+    @property
+    def cancelled(self) -> bool:
+        return self._stop.is_set()
+
+    def cancel(self) -> None:
+        self._stop.set()
+        sock = self._socket
+        if sock is None:
+            return
+        try:  # wakes a read that waits for a silent server: Linux ...
+            socket.socket.shutdown(sock, socket.SHUT_RDWR)
+        except (OSError, TypeError, ValueError):
+            pass
+        try:  # ... and Windows, which only notices a closed socket
+            fd = socket.socket.detach(sock)
+            if fd >= 0:
+                socket.close(fd)
+        except (OSError, TypeError, ValueError):
+            pass
+
+    def check(self) -> None:
+        if self._stop.is_set():
+            raise DownloadCancelledError("stopped")
+
+    def use_socket(self, sock: Any) -> None:
+        self._socket = sock
+        self.check()
+
+    def begin(self, total: int) -> None:
+        self._done, self._total, self._last = 0, total, 0.0
+        self.add(0)
+
+    def add(self, n: int) -> None:
+        self.check()
+        self._done += n
+        now = time.monotonic()
+        if now - self._last >= 0.1 or self._done >= self._total:
+            self._last = now
+            self._watch(min(self._done, self._total), self._total)
+
+    def set_done(self, n: int) -> None:
+        self._done = n
+        self._last = 0.0
+        self.add(0)
+
+    @property
+    def done(self) -> int:
+        return self._done
+
+    @contextmanager
+    def active(self) -> Iterator[None]:
+        """This thread's downloads are followed inside the block."""
+        from huggingface_hub import constants
+
+        before = constants.HF_HUB_DISABLE_XET, constants.DOWNLOAD_CHUNK_SIZE
+        _here.follow = self
+        constants.HF_HUB_DISABLE_XET, constants.DOWNLOAD_CHUNK_SIZE = True, self.CHUNK
+        try:
+            yield
+        except Exception as e:
+            if self.cancelled and not isinstance(e, DownloadCancelledError):
+                raise DownloadCancelledError("stopped") from e
+            raise
+        finally:
+            constants.HF_HUB_DISABLE_XET, constants.DOWNLOAD_CHUNK_SIZE = before
+            _here.follow = None
+            self._socket = None
+
+    def bar(self) -> type:
+        """The "progress bar" class the Hugging Face library calls."""
+        follow, start = self, self._done
+
+        class Bar:
+            def __init__(self, *a: Any, initial: int = 0, **kw: Any) -> None:
+                follow.set_done(start + int(initial or 0))
+
+            def update(self, n: float | None = 1) -> None:
+                follow.add(int(n or 0))
+
+            def close(self) -> None:
+                pass
+
+            def __enter__(self) -> Bar:
+                return self
+
+            def __exit__(self, *exc: object) -> None:
+                pass
+
+        return Bar
 
 
 # ---------------------------------------------------------------- certificates
@@ -101,12 +224,18 @@ def prepare_hub() -> None:
     class _Client(httpx.Client):
         def send(self, request: httpx.Request, **kw: Any) -> httpx.Response:
             global _last_failure
+            follow: Follow | None = getattr(_here, "follow", None)
+            if follow is not None:
+                follow.check()
             try:
                 response = super().send(request, **kw)
             except httpx.TransportError as e:
                 _last_failure = e
                 raise
             _last_failure = None
+            if follow is not None:
+                stream = response.extensions.get("network_stream")
+                follow.use_socket(stream.get_extra_info("socket") if stream else None)
             return response
 
     def client() -> httpx.Client:
@@ -137,7 +266,10 @@ def _chain(exc: BaseException | None) -> Iterator[BaseException]:
 
 
 def _status(e: BaseException) -> int | None:
-    """The HTTP answer of a Hugging Face error (other sites use 403 for other things)."""
+    """The HTTP answer of a Hugging Face error (other sites use 403 for other things),
+    or of any server that has a problem itself."""
+    if isinstance(e, urllib.error.HTTPError) and e.code >= 500:
+        return e.code
     if not type(e).__module__.startswith("huggingface_hub"):
         return None
     code = getattr(getattr(e, "response", None), "status_code", None)
@@ -166,9 +298,13 @@ def kind_of(exc: BaseException) -> str | None:
         c in w for w in words for c in _CERT_WORDS
     ):
         return CERTIFICATE
+    if any(isinstance(e, OSError) and e.errno == errno.ENOSPC for e in errors):
+        return DISK
     names = {type(e).__name__ for e in errors}
     if "GatedRepoError" in names or any("gated repo" in w for w in words):
         return ACCESS if 403 in map(_status, errors) else LOGIN
+    if any((_status(e) or 0) >= 500 for e in errors):
+        return SERVER
     if any(_is_network(e) for e in errors) or any(_CLOSED in w for w in words):
         return NETWORK
     return None
@@ -189,6 +325,9 @@ def explain(exc: BaseException, what: str = "") -> DownloadError | None:
         f"{page}, then try again.",
         NETWORK: f"{item} could not be downloaded: no connection to the server. Check the "
         "internet connection, then try again.",
+        SERVER: f"{item} could not be downloaded: the server has a problem at the moment. Try "
+        "again later.",
+        DISK: f"{item} could not be downloaded: the disk is full.",
     }
     return DownloadError(kind, text[kind]) if kind else None
 
@@ -201,7 +340,7 @@ def named_reason(what: str = "") -> Iterator[None]:
     _last_failure = None
     try:
         yield
-    except DownloadError:
+    except (DownloadError, DownloadCancelledError):
         raise
     except Exception as e:
         named = explain(e, what)
@@ -210,4 +349,18 @@ def named_reason(what: str = "") -> Iterator[None]:
         raise named from e
 
 
-__all__ = ["DownloadError", "explain", "kind_of", "named_reason", "prepare_hub"]
+def reason_text(exc: Exception) -> str:
+    """What to show for a failure: our own sentence, or the raw error with its type."""
+    return str(exc) if isinstance(exc, DownloadError) else f"{type(exc).__name__}: {exc}"
+
+
+__all__ = [
+    "DownloadCancelledError",
+    "DownloadError",
+    "Follow",
+    "explain",
+    "kind_of",
+    "named_reason",
+    "prepare_hub",
+    "reason_text",
+]

@@ -179,6 +179,8 @@ def _gated(status: int) -> Exception:
         (urllib.error.URLError(ssl.SSLCertVerificationError(1, "x")), dl.CERTIFICATE),
         (urllib.error.URLError(OSError("getaddrinfo failed")), dl.NETWORK),
         (urllib.error.HTTPError("https://github.com", 403, "rate limit", None, None), None),  # type: ignore[arg-type]
+        (urllib.error.HTTPError("https://x.org", 503, "busy", None, None), dl.SERVER),  # type: ignore[arg-type]
+        (OSError(28, "No space left on device"), dl.DISK),
         (ValueError("a bug"), None),
         (RuntimeError("CUDA out of memory"), None),
     ],
