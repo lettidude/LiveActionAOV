@@ -111,7 +111,8 @@ If you update from 0.12, read the first list: those are the defaults that change
   be judged.
 - **ComfyUI status for LTX Alpha.** A light in the status bar says whether ComfyUI is ready. When it is
   not, a banner and a question at **Run** let you start it, continue with ViTMatte, or cancel. Choose
-  once how to start it in *Models > ComfyUI for LTX Alpha*. The app never closes a ComfyUI.
+  once how to start it in *Models > ComfyUI for LTX Alpha*. The app never closes a ComfyUI. The banner
+  sits under the picture, so no control moves when it comes or goes.
 - **Skip**, next to Cancel while a batch runs. *Skip this step* leaves out the step that is running (and
   what needs it) and still writes the rest. *Skip this shot* goes on with the next one (only files
   already written stay). *Do it later* puts the shot at the end of the batch, where it starts again in a
