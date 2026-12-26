@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -69,3 +70,45 @@ def test_custom_folder_is_remembered_default_is_not(
         sam31_bridge.env_python(tmp_path / "custom"), echo=said.append, runner=runner
     )
     assert said and sam31_bridge.ENV_PYTHON in said[0]
+
+
+@pytest.mark.parametrize("windows_knows_it", [True, False])
+def test_a_refused_certificate_gets_one_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, windows_knows_it: bool
+) -> None:
+    for name in ("UV_SYSTEM_CERTS", "UV_NATIVE_TLS", "GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")  # the user's own setting stays
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "laov.own")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "kept")
+    monkeypatch.setattr(sam31_setup, "missing_tools", lambda: [])
+    monkeypatch.setattr(sam31_setup, "_on_windows", lambda: True)
+    monkeypatch.setattr(sam31_setup, "certificate_refused", lambda tool: tool == "git")
+    clones: list[tuple[str | None, str | None, str | None]] = []
+
+    def runner(cmd: list[str]) -> int:
+        if cmd[:2] != ["git", "clone"]:
+            return 0
+        env = os.environ.get
+        clones.append((env("GIT_CONFIG_COUNT"), env("GIT_CONFIG_KEY_0"), env("GIT_CONFIG_VALUE_1")))
+        return 0 if windows_knows_it and env("GIT_CONFIG_VALUE_1") == "schannel" else 1
+
+    if windows_knows_it:
+        sam31_setup.setup(tmp_path, echo=lambda s: None, runner=runner)
+    else:
+        with pytest.raises(RuntimeError, match="antivirus or a company proxy"):
+            sam31_setup.setup(tmp_path, echo=lambda s: None, runner=runner)
+    assert clones == [("1", "laov.own", None), ("2", "laov.own", "schannel")]
+    assert os.environ["GIT_CONFIG_COUNT"] == "1" and "UV_SYSTEM_CERTS" not in os.environ
+
+
+def test_another_failure_is_not_tried_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sam31_setup, "missing_tools", lambda: [])
+    monkeypatch.setattr(sam31_setup, "_on_windows", lambda: True)
+    monkeypatch.setattr(sam31_setup, "certificate_refused", lambda tool: False)
+    ran: list[list[str]] = []
+    with pytest.raises(RuntimeError, match="again: finished steps are skipped"):
+        sam31_setup.setup(tmp_path, echo=lambda s: None, runner=lambda c: ran.append(c) or 1)
+    assert len(ran) == 1

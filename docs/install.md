@@ -428,9 +428,10 @@ certificate. Git and `uv` keep their own lists and may refuse, with a line like
   git -c http.sslBackend=schannel clone https://github.com/lettidude/LiveActionAOV
   ```
 
-- **`install.bat` and `update.bat`** do the same by themselves: when the
-  certificate is refused, they try once more with the certificates of Windows.
-  This counts for that run only, your settings stay as they are.
+- **`install.bat`, `update.bat`** and `liveaov setup-sam31` do the same by
+  themselves: when the certificate is refused, they try once more with the
+  certificates of Windows. This counts for that run only, your settings stay as
+  they are.
 - **Still refused?** Then Windows does not know the certificate either. On a
   company network, ask IT to install it on this machine. At home,
   [open an issue](https://github.com/lettidude/LiveActionAOV/issues) with the

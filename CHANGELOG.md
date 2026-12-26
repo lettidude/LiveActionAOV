@@ -272,8 +272,8 @@ If you update from 0.12, read the first list: those are the defaults that change
   never saw are still a guess: check `splat.A`.
 - With SAM 3.1, a name with nothing to track gives an empty result instead of stopping the run.
 - Output tab: a long output path wraps, the tab no longer scrolls sideways.
-- **`install.bat` and `update.bat` work behind an antivirus or a company proxy that checks secure
-  connections**, with certificate checks on. They also say so when Git for Windows is missing.
+- **`install.bat`, `update.bat` and `liveaov setup-sam31` work behind an antivirus or a company proxy
+  that checks secure connections**, with certificate checks on. They also say so when Git for Windows is missing.
 - **Model downloads work there too**, on Windows. When a download fails, the Models window and the run
   now say why: certificate, login or no connection.
 - **Models window: a download you can follow.** One bar with the model, the speed and the time left, the
