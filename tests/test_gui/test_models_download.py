@@ -185,6 +185,18 @@ def test_a_finished_download_leaves_no_cycle(
         gc.enable()
 
 
+def test_the_part_already_here_is_no_speed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [100.0]
+    monkeypatch.setattr(md.time, "monotonic", lambda: now[0])
+    d = md._Download([], [], mm.CacheDirs.from_root(tmp_path))
+    d.start_model("alpha")
+    d.follow.resumed_at = 500 * MB  # set in the other thread, before the window hears of it
+    for done in (0, 500 * MB, 501 * MB, 502 * MB):
+        d.note(done, 1000 * MB)
+        now[0] += 1.0
+    assert d.speed() == pytest.approx(MB)
+
+
 def test_time_left_in_words() -> None:
     assert md._time_left(20) == "less than a minute left"
     assert md._time_left(170) == "about 3 min left"

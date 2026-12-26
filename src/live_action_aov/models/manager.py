@@ -576,7 +576,7 @@ def _download_url(
         if follow:
             raw = getattr(getattr(r, "fp", None), "raw", None)
             follow.use_socket(getattr(raw, "_sock", None))
-            follow.set_done(start + have)
+            follow.set_done(start + have, resumed=have > 0)
         done = last = have
         with open(tmp, "ab" if have else "wb") as out:
             while chunk := r.read1(256 * 1024):

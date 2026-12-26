@@ -30,6 +30,7 @@ from typing import Any
 from live_action_aov.core import earlier_run, hardware
 from live_action_aov.core.cancel import CancelledError, CancelToken, StepStopped, running
 from live_action_aov.core.dag import PassNode, topological_sort
+from live_action_aov.core.downloads import reason_text
 from live_action_aov.core.job import Job, PassConfig, PostConfig, Shot
 from live_action_aov.core.logging_setup import RunLoggingSession
 from live_action_aov.core.output_layout import LOGS_DIR, file_name, frame_template
@@ -476,7 +477,7 @@ class LocalExecutor(Executor):
             except Exception as e:
                 rr.pass_failed(
                     node.name,
-                    f"{type(e).__name__}: {e}" if not cls.footage_dependent else str(e),
+                    reason_text(e) if not cls.footage_dependent else str(e),
                     frame_range=frame_range,
                     vram_gb=_vram_peak_gib(),
                     instance=instance,
@@ -495,9 +496,7 @@ class LocalExecutor(Executor):
                     node.name,
                     exc_info=True,
                 )
-                failed_passes[node.name] = (
-                    str(e) if cls.footage_dependent else f"{type(e).__name__}: {e}"
-                )
+                failed_passes[node.name] = str(e) if cls.footage_dependent else reason_text(e)
                 return set()
             finally:
                 # Free this pass's GPU model before the next one loads. Peak
@@ -553,7 +552,7 @@ class LocalExecutor(Executor):
                     raise
                 _log.error("%s failed, the rest of the run is kept: %s", node.name, e)
                 _log.error("%s traceback", node.name, exc_info=True)
-                failed_passes[node.name] = f"{type(e).__name__}: {e}"
+                failed_passes[node.name] = reason_text(e)
                 rr.pass_failed(node.name, failed_passes[node.name])
                 return {}
 

@@ -114,6 +114,7 @@ class _Download(QObject):
         # thread; Qt objects must go in the window's own.
         self.follow = Follow()
         self._seen: deque[tuple[float, int]] = deque()
+        self._resumed_at = 0
 
     def run_all(self, say: Callable[[str], None]) -> list[mm.DownloadResult]:
         self.follow.watch(self.bytes_done.emit)
@@ -137,6 +138,12 @@ class _Download(QObject):
     def note(self, done: int, total: int) -> None:
         self.done, self.sizes[self.current] = done, total
         now = time.monotonic()
+        # What was here already did not come in now: it is no part of the speed. (This
+        # hears the bytes a little late: only from that point on.)
+        resumed = self.follow.resumed_at
+        if resumed != self._resumed_at and done >= resumed:
+            self._resumed_at = resumed
+            self._seen.clear()
         if self._seen and done < self._seen[-1][1]:
             self._seen.clear()
         self._seen.append((now, done))

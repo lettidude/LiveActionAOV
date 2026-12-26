@@ -568,7 +568,13 @@ class RunReportBuilder:
                         reason=f"{pr.name} is non-commercial ({pr.license}): not for paid work",
                     )
                 )
-        human.extend(self.extra_human)
+        # A pass that failed never looked: "matched no object" would blame the name.
+        failed = {p.name for p in self.passes.values() if p.status == "failed"}
+        human.extend(
+            n
+            for n in self.extra_human
+            if not (n.kind == "concept_not_found" and n.source in failed)
+        )
         if pol.get("simpler_matte_needs_human", True):
             human[:0] = [n for pr in self.passes.values() for n in _simpler_mattes(pr)]
         if status == "failed":

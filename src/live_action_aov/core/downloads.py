@@ -78,6 +78,7 @@ class Follow:
         self._stop = threading.Event()
         self._socket: Any = None
         self._done = self._total = 0
+        self.resumed_at = 0  # where the bytes stood when a half file was picked up again
         self._last = 0.0
 
     def watch(self, watch: Callable[[int, int], None] | None) -> None:
@@ -114,6 +115,7 @@ class Follow:
 
     def begin(self, total: int) -> None:
         self._done, self._total, self._last = 0, total, 0.0
+        self.resumed_at = 0
         self.add(0)
 
     def add(self, n: int) -> None:
@@ -124,8 +126,10 @@ class Follow:
             self._last = now
             self._watch(min(self._done, self._total), self._total)
 
-    def set_done(self, n: int) -> None:
+    def set_done(self, n: int, resumed: bool = False) -> None:
         self._done = n
+        if resumed:
+            self.resumed_at = n
         self._last = 0.0
         self.add(0)
 
@@ -158,7 +162,7 @@ class Follow:
 
         class Bar:
             def __init__(self, *a: Any, initial: int = 0, **kw: Any) -> None:
-                follow.set_done(start + int(initial or 0))
+                follow.set_done(start + int(initial or 0), resumed=bool(initial))
 
             def update(self, n: float | None = 1) -> None:
                 follow.add(int(n or 0))

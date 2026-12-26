@@ -212,6 +212,15 @@ def test_partial_and_expected_fallbacks_need_no_human(tmp_path: Path) -> None:
     assert rep.needs_human == []
 
 
+@pytest.mark.parametrize(("how", "said"), [("ok", True), ("fail", False)])
+def test_no_object_matched_is_only_said_when_it_looked(
+    tmp_path: Path, how: str, said: bool
+) -> None:
+    miss = {"source": "", "kind": "concept_not_found", "reason": "concept 'person' matched none"}
+    _, rep = _run(tmp_path, [("sam3_matte", _Cls(), how, {"needs_human": [miss]})])
+    assert ("concept_not_found" in {n.kind for n in rep.needs_human}) is said
+
+
 def test_metric_verdicts_and_pass_verdict_wins(tmp_path: Path) -> None:
     _, rep = _run(
         tmp_path,

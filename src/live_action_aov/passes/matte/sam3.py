@@ -55,6 +55,7 @@ import numpy as np
 
 from live_action_aov.core import cancel
 from live_action_aov.core.device import cuda_index, forced_device, pick_device
+from live_action_aov.core.downloads import LOGIN, DownloadError
 from live_action_aov.core.pass_base import (
     DeviceSupport,
     License,
@@ -233,10 +234,10 @@ def _warn_unmatched_concepts(concepts: list[str], found_labels: set[str]) -> Non
             )
 
 
-def _wrap_if_gated_repo(repo: str, exc: BaseException) -> RuntimeError | None:
+def _wrap_if_gated_repo(repo: str, exc: BaseException) -> DownloadError | None:
     """Translate a Hugging Face gated-repo / 401 error into actionable guidance.
 
-    Returns a ``RuntimeError`` with setup steps if ``exc`` is recognisable
+    Returns a ``DownloadError`` with setup steps if ``exc`` is recognisable
     as an HF gated-repo failure, or ``None`` if it's some other exception
     (network blip, bad model_id, torch issue) that should propagate unchanged.
 
@@ -264,18 +265,18 @@ def _wrap_if_gated_repo(repo: str, exc: BaseException) -> RuntimeError | None:
             is_gated = True
     if not is_gated:
         return None
-    return RuntimeError(
-        f"Hugging Face model '{repo}' is gated — you need to request access "
-        "and authenticate before it can download.\n\n"
-        f"  1. Request access at https://huggingface.co/{repo}\n"
+    return DownloadError(
+        str(getattr(exc, "kind", "") or LOGIN),
+        f"{repo} needs a Hugging Face login: accept its terms, log in once, then run again.\n\n"
+        f"  1. Accept the terms at https://huggingface.co/{repo}\n"
         "  2. Create a token at https://huggingface.co/settings/tokens "
         "('Read' scope is sufficient).\n"
-        "  3. Authenticate locally:\n"
+        "  3. Log in, in a terminal in the LiveActionAOV folder:\n"
         "         uv run hf auth login\n"
         "     (or `uv run huggingface-cli login` on older huggingface_hub).\n"
         "     Paste your token when prompted.\n\n"
         "Full instructions: docs/install.md → "
-        "'Hugging Face authentication for gated models'."
+        "'Hugging Face authentication for gated models'.",
     )
 
 
