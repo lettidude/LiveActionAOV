@@ -112,7 +112,7 @@ if defined DRIVER_VER (
         call :log "[OK] torch.cuda.is_available() confirmed"
     )
 ) else (
-    call :log "[WARN] No NVIDIA driver detected — neural passes will refuse to run."
+    call :log "[WARN] No NVIDIA driver detected - neural passes will refuse to run."
     call :log "       Install drivers then re-run this script."
 )
 

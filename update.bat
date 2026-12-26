@@ -5,7 +5,7 @@ REM Idempotent: if nothing changed, it's a no-op.
 cd /d "%~dp0"
 
 echo ======================================================================
-echo  LiveActionAOV — update
+echo  LiveActionAOV  -  update
 echo ======================================================================
 echo.
 
