@@ -39,6 +39,7 @@ Everything lands in one multi-layer EXR per frame (or one sequence per pass, you
 - **NVIDIA GPU**, RTX 20-series or newer. **16 GB** of VRAM runs the default passes at proxy resolution; **24 GB** runs 4K; NormalCrafter (optional) wants a **32 GB** class card and has not been tested on smaller ones; **8 GB** is not enough for the matte and flow models. Driver 570 or newer for the 50-series.
 - **RAM**: 32 GB for short shots at 2K, 64 GB or more for 4K. A clip that does not fit is run in overlapping windows of frames by itself, so a long shot is slower, not a crash.
 - **Disk**: about 15 GB for the install, about 10 GB of model weights for the default set, up to 40 GB with every optional model.
+- **[Git for Windows](https://git-scm.com/download/win)**: the installer needs it too, not only the clone. The default answers are fine.
 - **Nuke** 11 or newer to open the result (tested on Nuke 16).
 - **Gaussian splat** (the splat background) needs the `gsplat` wheel, which PyPI does not have for this torch/CUDA: download it from the [release](https://github.com/lettidude/LiveActionAOV/releases/latest) into `wheels\` and run `update.bat`, or build it with `scripts\build_gsplat_wheel.bat`. Every other pass works without it.
 
@@ -57,6 +58,8 @@ git clone https://github.com/lettidude/LiveActionAOV
 cd LiveActionAOV
 ./install.sh
 ```
+
+If `git clone` stops with a certificate error, an antivirus or a company proxy is checking your connection. Use `git -c http.sslBackend=schannel clone https://github.com/lettidude/LiveActionAOV` instead: Windows then does the certificate check. More in [docs/install.md](docs/install.md#antivirus-or-company-proxy).
 
 The installer brings its own Python and `uv` (a fast package manager), checks your NVIDIA driver, and installs the CUDA build of torch. Then:
 

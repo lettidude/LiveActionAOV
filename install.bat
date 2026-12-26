@@ -17,6 +17,13 @@ echo. > %LOG_FILE%
 
 call :log "LiveActionAOV installer started"
 
+REM 0. Git: two of the dependencies come straight from their git repository
+where git >nul 2>&1
+if errorlevel 1 (
+    call :fail "Git is not installed" "Get Git for Windows from https://git-scm.com/download/win, open a new window and run install.bat again"
+    exit /b 1
+)
+
 REM 1. Check / install uv
 set "UV_EXE=uv"
 where uv >nul 2>&1
@@ -57,9 +64,11 @@ if errorlevel 1 (
 )
 
 REM 3. Provision Python 3.11
+set "STEP_LOG=%LOG_FILE%"
 "%UV_EXE%" python install 3.11 >> %LOG_FILE% 2>&1
+if errorlevel 1 call :again_with_windows_certificates python install 3.11
 if errorlevel 1 (
-    call :fail "Failed to provision Python 3.11" "Check network connectivity and disk space"
+    call :step_failed "Failed to provision Python 3.11" "Check network connectivity and disk space. The reason is in %LOG_FILE%"
     exit /b 1
 )
 call :log "[OK] Python 3.11 provisioned"
@@ -73,9 +82,11 @@ REM    `--python 3.11` is explicit belt-and-suspenders alongside the
 REM    `.python-version` pin: never build the venv against a newer system
 REM    Python (3.13+) that NumPy <2.0 doesn't support.
 call :log "Installing dependencies (this may take several minutes)..."
+set "STEP_LOG=%LOG_FILE%"
 "%UV_EXE%" sync --python 3.11 --extra dev --extra all >> %LOG_FILE% 2>&1
+if errorlevel 1 call :again_with_windows_certificates sync --python 3.11 --extra dev --extra all
 if errorlevel 1 (
-    call :fail "uv sync failed" "See %LOG_FILE% for details. Common causes: network issues, incompatible torch wheel"
+    call :step_failed "uv sync failed" "See %LOG_FILE% for details. Common causes: network issues, incompatible torch wheel"
     exit /b 1
 )
 call :log "[OK] Dependencies installed"
@@ -171,6 +182,42 @@ if defined DRIVER_VER (
     REM Reject anything with non-numeric leading char (real driver versions
     REM look like `560.94` or `551.86`).
     echo !DRIVER_VER! | findstr /r "^[0-9]" >nul || set DRIVER_VER=
+)
+goto :eof
+
+:again_with_windows_certificates
+REM Runs the uv command in %* once more, when a certificate stopped it. An
+REM antivirus or a company proxy can sign secure connections again with its own
+REM certificate. Windows trusts it; git and uv keep their own lists and may not.
+REM Let both ask Windows instead, for this script only. The check stays on.
+findstr /i /c:"SSL certificate" /c:"issuer certificate" /c:"peer certificate" %LOG_FILE% >nul
+if errorlevel 1 exit /b 1
+call :log "This connection is not trusted. Trying once more with the certificates of Windows..."
+if not defined WINDOWS_CERTS (
+    set "WINDOWS_CERTS=1"
+    set "UV_SYSTEM_CERTS=1"
+    set "UV_NATIVE_TLS=1"
+    call :git_windows_certificates
+)
+set "STEP_LOG=%TEMP%\laov_install_retry.log"
+"%UV_EXE%" %* > "%STEP_LOG%" 2>&1
+set STEP_RESULT=%errorlevel%
+type "%STEP_LOG%" >> %LOG_FILE%
+exit /b %STEP_RESULT%
+
+:git_windows_certificates
+if not defined GIT_CONFIG_COUNT set "GIT_CONFIG_COUNT=0"
+set "GIT_CONFIG_KEY_%GIT_CONFIG_COUNT%=http.sslBackend"
+set "GIT_CONFIG_VALUE_%GIT_CONFIG_COUNT%=schannel"
+set /a GIT_CONFIG_COUNT+=1
+exit /b 0
+
+:step_failed
+findstr /i /c:"SSL certificate" /c:"issuer certificate" /c:"peer certificate" /c:"schannel:" "%STEP_LOG%" >nul
+if errorlevel 1 (
+    call :fail "%~1" "%~2"
+) else (
+    call :fail "An antivirus or a company proxy signs this connection with its own certificate" "See 'Antivirus or company proxy' in docs\install.md. The full message is in %LOG_FILE%"
 )
 goto :eof
 

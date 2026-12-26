@@ -12,7 +12,9 @@
 
 Both scripts will:
 
-1. Install `uv` (the dependency + venv manager) if missing.
+1. Check for Git (Windows): two of the dependencies come straight from their git
+   repository. Get it from [git-scm.com](https://git-scm.com/download/win).
+   Then install `uv` (the dependency + venv manager) if missing.
 2. Check for an NVIDIA driver.
 3. Provision Python 3.11 in a project-local `.venv`.
 4. Install all Python dependencies.
@@ -475,6 +477,30 @@ with `.utility.`, `.hero.`, or `.mask.` in the name (sidecars).
 
 The wheel is ~2 GB. Let it finish, or interrupt and re-run — `uv`
 resumes cleanly. Consistent mid-download failures = network issue.
+
+### Antivirus or company proxy
+
+Some antivirus programs and company networks open secure connections to check
+them, and sign them again with their own certificate. Windows knows that
+certificate. Git and `uv` keep their own lists and may refuse, with a line like
+`SSL certificate problem: unable to get local issuer certificate` or
+`invalid peer certificate: UnknownIssuer`.
+
+- **The clone**: let Windows check the certificate, for this one command:
+
+  ```powershell
+  git -c http.sslBackend=schannel clone https://github.com/lettidude/LiveActionAOV
+  ```
+
+- **`install.bat` and `update.bat`** do the same by themselves: when the
+  certificate is refused, they try once more with the certificates of Windows.
+  This counts for that run only, your settings stay as they are.
+- **Still refused?** Then Windows does not know the certificate either: on a
+  company network, ask IT to install it on this machine. The full message is in
+  `install.log`.
+
+Please don't turn certificate checks off (`http.sslVerify=false`): then nobody
+checks who sends you the files.
 
 ### GUI launches but clicks do nothing
 
