@@ -73,12 +73,16 @@ class Follow:
 
     CHUNK = 256 * 1024
 
-    def __init__(self, watch: Callable[[int, int], None] = lambda done, total: None) -> None:
-        self._watch = watch
+    def __init__(self, watch: Callable[[int, int], None] | None = None) -> None:
+        self.watch(watch)
         self._stop = threading.Event()
         self._socket: Any = None
         self._done = self._total = 0
         self._last = 0.0
+
+    def watch(self, watch: Callable[[int, int], None] | None) -> None:
+        """Who hears the bytes from now on; None = nobody."""
+        self._watch = watch or (lambda done, total: None)
 
     @property
     def cancelled(self) -> bool:

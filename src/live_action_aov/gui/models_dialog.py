@@ -17,6 +17,7 @@ and in the Passes list. Turning it on shows what that means and needs a tick.
 
 from __future__ import annotations
 
+import gc
 import time
 from collections import deque
 from collections.abc import Callable
@@ -108,19 +109,26 @@ class _Download(QObject):
         self.results: list[mm.DownloadResult] = []
         self.current = ""
         self.done = 0
-        self.follow = Follow(self.bytes_done.emit)
+        # `run_all` puts the signal in and takes it out again. Left in, it would
+        # point back here and make this a cycle, which Python may clean up in any
+        # thread; Qt objects must go in the window's own.
+        self.follow = Follow()
         self._seen: deque[tuple[float, int]] = deque()
 
     def run_all(self, say: Callable[[str], None]) -> list[mm.DownloadResult]:
-        return mm.download_all(
-            self.specs,
-            self.dirs,
-            self.accepted,
-            self.follow,
-            say,
-            lambda s: self.starting.emit(s.id),
-            self.finished.emit,
-        )
+        self.follow.watch(self.bytes_done.emit)
+        try:
+            return mm.download_all(
+                self.specs,
+                self.dirs,
+                self.accepted,
+                self.follow,
+                say,
+                lambda s: self.starting.emit(s.id),
+                self.finished.emit,
+            )
+        finally:
+            self.follow.watch(None)
 
     def start_model(self, mid: str) -> None:
         self.current, self.done = mid, 0
@@ -473,6 +481,10 @@ class ModelsDialog(QDialog):
         self, fn: Callable[[Callable[[str], None]], Any], after: Callable[[Any], None]
     ) -> None:
         self._busy(True)
+        # The error of a stopped download can keep the last worker in a cycle. Free it
+        # here: Python might do it in the new thread, and Qt objects must go in this one.
+        self._thread = self._worker = None
+        gc.collect()
         thread = QThread(self)
         worker = _Worker(fn)
         worker.moveToThread(thread)

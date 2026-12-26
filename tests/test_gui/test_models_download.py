@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import gc
 import time
+import weakref
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -164,6 +166,23 @@ def test_a_silent_server_is_said(hub: SlowHub, window: Callable[..., md.ModelsDi
     _until(lambda: "waiting for the server" in dlg._line.text())
     dlg._btn_cancel.click()
     _until(lambda: not dlg._working() and dlg._btn_again.isVisible())
+
+
+def test_a_finished_download_leaves_no_cycle(
+    hub: SlowHub, window: Callable[..., md.ModelsDialog]
+) -> None:
+    """Gone with its last reference, in this thread, and not at some later clean up
+    in the thread of the next download."""
+    dlg = window(hub.spec("alpha", MB))
+    dlg._on_download()
+    _until(lambda: not dlg._working() and dlg._btn_download.isEnabled())
+    old = weakref.ref(dlg._download)
+    gc.disable()
+    try:
+        dlg._download = dlg._worker = None
+        assert old() is None
+    finally:
+        gc.enable()
 
 
 def test_time_left_in_words() -> None:
