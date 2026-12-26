@@ -98,7 +98,8 @@ class NeedsHuman(BaseModel):
 
 
 class Check(BaseModel):
-    """One metric judged against `core.verdicts` limits."""
+    """One metric judged against `core.verdicts` limits. `verdict` is empty when
+    the pass judged itself: then the number is there to read, not to judge."""
 
     metric: str
     value: float
@@ -636,6 +637,7 @@ class RunReportBuilder:
 
     def _judge(self, pr: PassReport) -> None:
         pr.checks = []
+        judged_itself = bool(pr.verdict)
         for metric, raw in pr.metrics.items():
             lim = self.thresholds.limits.get(metric)
             if lim is None:
@@ -650,15 +652,15 @@ class RunReportBuilder:
                 Check(
                     metric=metric,
                     value=float(value),
-                    verdict=lim.judge(float(value)),
+                    verdict="" if judged_itself else lim.judge(float(value)),
                     good=lim.good,
                     weak=lim.weak,
                     higher_is_better=lim.higher_is_better,
                     frames=frames,
                 )
             )
-        if pr.verdict or not pr.checks:
-            return  # the pass judged itself, or nothing to judge
+        if judged_itself or not pr.checks:
+            return
         pr.verdict = worst([c.verdict for c in pr.checks])
         bad = [c for c in pr.checks if c.verdict == pr.verdict and c.verdict != "GOOD"]
         pr.verdict_reason = "; ".join(

@@ -799,7 +799,7 @@ def run_shot(
             pc.params = {**pc.params, **overrides[pc.name]}
 
     console.print(
-        f"[cyan]Running[/cyan] {shot.name} frames {frame_range[0]}..{frame_range[1]} "
+        f"[cyan]Running[/cyan] {shot.name} frames {work_first}..{work_last} "
         f"with passes: {pass_names}"
     )
     # Install a SIGINT handler that flips a CancelToken instead of
