@@ -88,7 +88,8 @@ def render_usd(solve: CameraSolve, cloud: DisplayCloud | None = None, *, fps: fl
         f'    doc = "{doc}"',
         '    defaultPrim = "LiveActionAOV"',
         '    upAxis = "Y"',
-        "    metersPerUnit = 1",
+        # A camera put in a world in centimetres says so (any DCC converts).
+        f"    metersPerUnit = {'0.01' if solve.world is not None and solve.world.units == 'cm' else '1'}",
         f"    startTimeCode = {first}",
         f"    endTimeCode = {last}",
         f"    timeCodesPerSecond = {fps:g}",

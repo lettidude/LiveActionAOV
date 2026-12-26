@@ -19,6 +19,7 @@ lives in the viewport.
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,10 @@ from live_action_aov.core.pass_base import DisplayTransformParams
 from live_action_aov.gui.shot_state import ShotState, ViewMode
 from live_action_aov.io.display_transform import DisplayTransform
 from live_action_aov.io.oiio_io import read_exr
+
+# One decode at a time in the whole GUI (scrubbing, playback, output preview):
+# reads that overlap are what crashed on Windows, see `PreviewLoader`.
+DECODE_LOCK = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -119,7 +124,8 @@ class _PreviewTask(QRunnable):
         if self._is_stale is not None and self._is_stale(self.request_id):
             return  # superseded while queued — skip the decode entirely
         try:
-            result = self._build_result()
+            with DECODE_LOCK:
+                result = self._build_result()
         except Exception as e:  # pragma: no cover — reported via result.error
             result = PreviewResult(
                 request_id=self.request_id,
@@ -132,30 +138,37 @@ class _PreviewTask(QRunnable):
         self._emit(result)
 
     def _build_result(self) -> PreviewResult:
-        path = _resolve_frame_path(self.shot, self.frame)
-        pixels, _attrs = read_exr(path)  # (H, W, C) float32
-        pixels = _to_rgb3(pixels)
-        pixels = _proxy_resize(pixels, self.long_edge)
-
-        colorspace = self.shot.effective_colorspace()
-        original_q = None
-        transformed_q = None
-
-        if self.mode in ("original", "compare"):
-            original_q = _to_qimage_sRGB_via_colorspace(pixels, colorspace)
-        if self.mode in ("transformed", "compare"):
-            transformed_q = _to_qimage_display_transformed(
-                pixels, colorspace, self.shot.exposure_ev
-            )
-
-        return PreviewResult(
-            request_id=self.request_id,
-            frame=self.frame,
-            original_qimage=original_q,
-            transformed_qimage=transformed_q,
-            view_mode=self.mode,
-            error=None,
+        return build_preview(
+            self.shot, self.frame, self.mode, self.long_edge, request_id=self.request_id
         )
+
+
+def build_preview(
+    shot: ShotState, frame: int, mode: ViewMode, long_edge: int, request_id: int = 0
+) -> PreviewResult:
+    """Read one frame and render it the way the viewport shows it."""
+    path = _resolve_frame_path(shot, frame)
+    pixels, _attrs = read_exr(path)  # (H, W, C) float32
+    pixels = _to_rgb3(pixels)
+    pixels = _proxy_resize(pixels, long_edge)
+
+    colorspace = shot.effective_colorspace()
+    original_q = None
+    transformed_q = None
+
+    if mode in ("original", "compare"):
+        original_q = _to_qimage_sRGB_via_colorspace(pixels, colorspace)
+    if mode in ("transformed", "compare"):
+        transformed_q = _to_qimage_display_transformed(pixels, colorspace, shot.exposure_ev)
+
+    return PreviewResult(
+        request_id=request_id,
+        frame=frame,
+        original_qimage=original_q,
+        transformed_qimage=transformed_q,
+        view_mode=mode,
+        error=None,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -435,4 +448,4 @@ def _qimage_from_rgb_float32(rgb: np.ndarray) -> QImage:
 _ = Qt
 
 
-__all__ = ["PreviewLoader", "PreviewResult"]
+__all__ = ["DECODE_LOCK", "PreviewLoader", "PreviewResult", "build_preview"]

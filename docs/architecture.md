@@ -41,7 +41,9 @@ See `docs/developing-plugins.md` for how to write a pass.
 
 Per-pass licenses are declared on each plugin's `License` object. The CLI
 enforces `--allow-noncommercial` before running any pass with
-`commercial_use=False`. The model-licence table users read is in the README
+`commercial_use=False`. A licence that allows paid work on conditions sets
+`conditions` (one line) and `terms_url`: the app shows them once, the CLI
+prints them, and the sidecar header and run report keep them. The model-licence table users read is in the README
 ("Models, licences and thanks"); keep the two in step, and check a model's
 own repository (code and weights) before declaring its licence.
 

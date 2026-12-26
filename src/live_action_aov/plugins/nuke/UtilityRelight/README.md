@@ -3,7 +3,7 @@
 **Nuke node for physically-motivated relighting from AOV passes.**
 Six layered light contributions, live 3D axis placement, single BlinkScript kernel on the GPU.
 
-Part of the [LiveActionAOV](https://github.com/lettidude/LiveActionAOV) toolkit — an open-source pipeline that produces AI-estimated utility passes (depth, normals, position, AO, mattes) from real footage as sidecar EXRs. UtilityRelight consumes those sidecars to let comp artists relight footage in Nuke.
+Part of the [LiveActionAOV](https://github.com/lettidude/LiveActionAOV) toolkit (Business Source License 1.1, free for individuals, freelancers and studios under 10 people), a pipeline that produces AI-estimated utility passes (depth, normals, position, AO, mattes) from real footage as sidecar EXRs. UtilityRelight consumes those sidecars to let comp artists relight footage in Nuke.
 
 ---
 
@@ -48,7 +48,7 @@ Part of the [LiveActionAOV](https://github.com/lettidude/LiveActionAOV) toolkit 
 | # | Name | Content |
 |---|------|---------|
 | 0 | `src` | beauty plate (RGB) |
-| 1 | `aov` | LiveActionAOV sidecar EXR (`N`, `P`, `Z`, optional `ao`) |
+| 1 | `aov` | LiveActionAOV sidecar EXR (`N`, `P`, `Z`); an `ao` layer of your own is optional |
 
 The node is layer-agnostic — pick which layer is which from the **Channels** tab. Defaults assume LiveActionAOV naming.
 
@@ -96,9 +96,10 @@ The **Output Mode** dropdown on the Output tab lets you preview any single layer
 
 **Sidecar data conventions** (every LiveActionAOV normals engine: MoGe-3, DSINE, NormalCrafter):
 - Normals: camera-space OpenGL (+Y up, +Z toward camera), unit length
-- Position: image-space (+Y down, +Z away from camera), normalized or metric (MoGe-3: metres, sky at 10000 m flagged in `depth.confidence`; auto-scale skips it)
+- Position: camera space (+X right, +Y down, +Z away from camera), normalized or metric (MoGe-3: metres, sky at 10000 m flagged in `depth.confidence`; auto-scale skips it)
 - AO: 0 = exposed, 1 = occluded
 - Depth: scalar on `.r` or `.x`, same units as P.z
+- Light: camera space too, so it travels with the camera. On a moving camera, animate the light to keep it on one spot
 
 **Normal convention selector** (Channels tab):
 - **Flip N.x** (default OFF) — enable if left/right lighting reads swapped

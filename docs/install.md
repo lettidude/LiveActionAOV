@@ -12,7 +12,9 @@
 
 Both scripts will:
 
-1. Install `uv` (the dependency + venv manager) if missing.
+1. Check for Git (Windows): two of the dependencies come straight from their git
+   repository. Get it from [git-scm.com](https://git-scm.com/download/win).
+   Then install `uv` (the dependency + venv manager) if missing.
 2. Check for an NVIDIA driver.
 3. Provision Python 3.11 in a project-local `.venv`.
 4. Install all Python dependencies.
@@ -23,8 +25,10 @@ Both scripts will:
    on Blackwell so we standardised on cu128.
 6. Run a smoke test and verify `torch.cuda.is_available()`.
 
-When the script is done you should see `Installation complete.` and
-be able to launch:
+When the script is done you should see `Installation complete.` On
+Windows, double-click `launch.bat` to start the app. For the commands,
+open a **new** terminal in this folder first (one that was already open
+does not know `uv` yet):
 
 ```
 uv run liveaov --help       # CLI
@@ -40,8 +44,11 @@ uv run liveaov-gui          # three-panel prep GUI
   passes you run.
 - **GPU**: NVIDIA with CUDA 12-capable driver. RTX 20-series and newer
   all work; RTX 30 / 40 / 50-series are covered by the `cu128` wheel.
-  RTX 50-series (Blackwell) users: driver must be >= 560.x.
-- **macOS**: MPS works for some passes but is materially slower. CPU
+  RTX 50-series (Blackwell) users: driver 570 or newer.
+  NormalCrafter wants a big card (32 GB class); it has not been tested on
+  smaller ones.
+- **macOS (Apple Silicon)**: experimental, not yet tested on a real
+  Mac. See [Apple Silicon](#apple-silicon-m1-to-m4-experimental). CPU
   is not a supported configuration — fp16 kernels don't exist there.
 
 ## Model cache (where the weights live, and disk)
@@ -51,10 +58,10 @@ disk — they are **not** re-downloaded on later runs, and each model is
 stored once. Total size depends on which passes you use:
 
 - Default commercial-safe set (MoGe-3, Depth Anything V2 Small, SAM 3,
-  ViTMatte, BiRefNet): a few GB.
+  ViTMatte, BiRefNet, motion): about 10 GB.
 - Everything commercial-safe (`liveaov prefetch --all`): more, depending on
-  the backends. Non-commercial and GPL models (DepthCrafter, NormalCrafter,
-  DSINE, RVM) are never fetched by `--all`: see *Models window* below.
+  the backends. Research-only and GPL models (DepthCrafter, DepthPro, DSINE,
+  RVM) are never fetched by `--all`: see *Models window* below.
 
 `liveaov models list` shows every model file with its size, licence and
 whether it is on this machine; the GUI shows the same in *Models > Models...*.
@@ -100,18 +107,10 @@ If you installed manually or suspect something's off:
 ```
 
 Expect `2.x+cu128 True`. If you see `2.x+cpu` or `False`, reinstall
-torch:
-
-```powershell
-.venv\Scripts\pip.exe install --reinstall torch torchvision `
-    --index-url https://download.pytorch.org/whl/cu128
-```
-
-Linux/macOS:
+torch (Windows and Linux):
 
 ```bash
-.venv/bin/pip install --reinstall torch torchvision \
-    --index-url https://download.pytorch.org/whl/cu128
+uv sync --extra all --reinstall-package torch --reinstall-package torchvision
 ```
 
 The GUI shows an amber banner and refuses to Submit when CUDA isn't
@@ -119,80 +118,26 @@ available — you won't discover the problem 20 minutes into a batch.
 
 ## Choosing an install: core vs. every pass
 
-LiveActionAOV ships its heavy optional models behind **extras** so a
-base install stays lean. Which dependencies you get depends on how you
-install — this is the single most common source of
-`ModuleNotFoundError` for a pass, so pick deliberately.
-
-### End-user install (`uv tool install` from GitHub)
-
-This is the recommended way to run the tool without cloning the repo.
-LiveActionAOV is distributed from its **public GitHub repo** (it is not
-on PyPI), so the install string is a `git+https://…@<tag>` URL.
-
-```bash
-# CORE — the commercial-safe default passes, nothing else:
-#   • Depth   → Depth Anything V2 (Apache-2.0)
-#   • Normals → MoGe-3 (MIT)
-#   • Matte   → SAM 3 + ViTMatte (SAM-License / MIT)
-uv tool install "git+https://github.com/lettidude/LiveActionAOV@v0.5.1" --torch-backend=auto
-
-# EVERY PASS — adds the optional backends (DepthCrafter, NormalCrafter,
-# Video Depth Anything, DepthPro, MatAnyone2). ~4 GB more for diffusers +
-# accelerate. Some of these are CC-BY-NC-4.0 (see licensing below).
-uv tool install "live-action-aov[all] @ git+https://github.com/lettidude/LiveActionAOV@v0.5.1" --torch-backend=auto
-```
-
-Use `@main` instead of `@v0.5.1` to track the latest development tip, or
-omit `--torch-backend=auto` only if you've already set up CUDA torch.
-
-> **`--torch-backend=auto` is not optional on Windows.** Without it the
-> install pulls the **CPU-only** torch wheel from PyPI on Windows
-> (`2.x+cpu`, `cuda False`) — the GUI then refuses to Submit
-> because no GPU is available. `--torch-backend=auto` detects your CUDA
-> driver and fetches the matching wheel (e.g. cu128 for RTX 50-series);
-> you can also pin it explicitly with `--torch-backend=cu128`. On Linux
-> the default PyPI torch already bundles CUDA, so this is a no-op there —
-> but pass it anyway so the same command works everywhere.
-
-After either, launch:
-
-```bash
-liveaov --help       # CLI
-liveaov-gui          # three-panel prep GUI
-```
-
-If you installed **core** and later click an optional pass in the GUI,
-you'll get a clear message telling you which extra it needs (e.g.
-`video_depth_anything`). Add it by reinstalling with that extra:
-
-```bash
-uv tool install "live-action-aov[video_depth_anything] @ git+https://github.com/lettidude/LiveActionAOV@v0.5.1"
-```
-
-> **Note on OpenCV:** the core install already includes
-> `opencv-python-headless` — you do **not** need `--with opencv-python`.
-> On a headless server, adding the full `opencv-python` can drag in GUI
-> libraries (`libGL.so.1` …) that aren't present.
-
-### Developer install (cloned repo)
+LiveActionAOV ships its heavy optional models behind **extras**. The
+installer takes all of them; a smaller set is possible, but then a pass
+can stop with `ModuleNotFoundError`.
 
 The `install.bat` / `install.sh` scripts (see [TL;DR](#tldr)) default to
 the `all` meta-extra, so every pass works immediately after a clean
-checkout. For a slim dev environment, skip `--extra all` and add only
-what you use:
+checkout. For a slim dev environment, skip `--extra all` and name only
+what you use, all in one command (`uv sync` removes what is not named):
 
 ```bash
-uv sync --extra dev                                      # core only
-uv pip install 'live-action-aov[depthcrafter]'           # CC-BY-NC-4.0
-uv pip install 'live-action-aov[normalcrafter]'          # CC-BY-NC-4.0
-uv pip install 'live-action-aov[video_depth_anything]'   # Apache-2.0
-uv pip install 'live-action-aov[depthpro]'               # CC-BY-NC-4.0
-uv pip install 'live-action-aov[birefnet]'               # MIT (soft-edge matte refiner)
-uv pip install 'live-action-aov[matanyone2]'             # CC-BY-NC-4.0
+uv sync --extra dev                                  # core only
+uv sync --extra dev --extra video_depth_anything     # Apache-2.0
+uv sync --extra dev --extra birefnet                 # MIT (soft-edge matte refiner)
+uv sync --extra dev --extra normalcrafter            # paid work: free registration (Stability AI terms)
+uv sync --extra dev --extra depthcrafter             # research only (Tencent licence)
+uv sync --extra dev --extra depthpro                 # research only (Apple ML Research licence)
+uv sync --extra dev --extra matanyone2               # research only (NTU S-Lab licence)
 ```
 
-Combine later with the `all` meta if you want everything:
+Back to everything:
 `uv sync --extra dev --extra all`.
 
 ## Hugging Face authentication for gated models
@@ -306,6 +251,37 @@ By hand, the same steps (PowerShell, one line at a time; any folder):
 The checkpoint (`sam3.1_multiplex.pt`, ~3.5 GB) downloads to the Hugging Face
 cache on the first run.
 
+### Suggest names (optional)
+
+*Suggest names* in the Masks tab looks at a few frames and proposes names for
+the mattes. It uses a small vision model, **Qwen3.5 4B** (Apache-2.0, paid work
+OK), that runs in **Ollama** on your own machine. Neither comes with
+LiveActionAOV; without them the button is off and everything else works.
+
+1. Install Ollama from [ollama.com/download](https://ollama.com/download) and
+   start it. Its code is MIT; its website and app have their own
+   [terms](https://ollama.com/terms).
+2. Get the model once (3.4 GB):
+
+   ```powershell
+   ollama pull qwen3.5:4b
+   ```
+
+3. Open the Masks tab: the button turns on by itself.
+
+- **Your plates stay on the machine.** LiveActionAOV only talks to the Ollama
+  on the same computer, never to one on another address, and does not use
+  Ollama's cloud models. To switch those off in Ollama altogether, set
+  `OLLAMA_NO_CLOUD=1` and restart it.
+- The check "found on 4 of 5 frames" needs SAM 3.1 (above). Without it you get
+  the names, not the counts.
+- Both models are unloaded before a run starts. If memory or the graphics card
+  is too full, the app says so instead of trying.
+- Tried on an RTX 5090 so far, not on smaller cards.
+- A machine without internet: Ollama keeps its models in
+  `C:\Users\<you>\.ollama\models` (`OLLAMA_MODELS` changes that). Get the model
+  on another machine and copy that folder. We have not tried this ourselves.
+
 ## Alternate GPU configurations
 
 The default pin (cu128 via `[tool.uv.sources]` in `pyproject.toml`)
@@ -316,32 +292,57 @@ override.
 ### Older NVIDIA GPUs (Pascal / Volta — GTX 10-series, Tesla P100/V100)
 
 These don't support the cu128 wheel's compiled arches. Use cu121
-instead:
-
-```powershell
-# Windows
-.venv\Scripts\pip.exe install --reinstall torch torchvision ^
-    --index-url https://download.pytorch.org/whl/cu121
-```
+instead, the same command on Windows and Linux:
 
 ```bash
-# Linux
-.venv/bin/pip install --reinstall torch torchvision \
-    --index-url https://download.pytorch.org/whl/cu121
+uv pip install --reinstall torch torchvision --index-url https://download.pytorch.org/whl/cu121
 ```
+
+Then set `UV_NO_SYNC=1` before you start the app, otherwise `uv` puts the
+cu128 wheel back. `update.bat` / `update.sh` put it back too: run the command
+again after an update. We have not tried these cards ourselves.
 
 Note: Pascal/Volta don't have first-class fp16 support. Passes that
 load fp16 by default (DepthCrafter, NormalCrafter) will be slow or
 fall back to fp32. Commercial-safe passes (RAFT, DA-V2, MoGe-3, SAM3,
 ViTMatte) run fine.
 
-### Apple Silicon (M1 / M2 / M3)
+### Apple Silicon (M1 to M4, experimental)
 
-The default PyPI torch wheel includes MPS support. Skip the CUDA
-swap entirely — `install.sh` already does this on macOS. Most
-fp32 passes work via MPS (slower than CUDA but useable). fp16 passes
-are hit-or-miss depending on MPS kernel coverage; the GUI will
-refuse Submit and explain when a pass isn't available.
+**Not yet tested on a real Mac.** What follows is what the code is
+built to do; treat it as a preview until it has been run on Apple
+hardware.
+
+- `install.sh` uses the default PyPI torch wheel on macOS, which
+  includes MPS (the Apple GPU). There is no CUDA swap to do.
+- The passes pick their device in this order: an NVIDIA card, then
+  the Apple GPU, then the CPU. On the Apple GPU they run in fp32
+  (half precision stays NVIDIA-only), so expect them to be slower
+  than on an RTX card.
+- Expected to run on the Apple GPU: depth (Depth Anything v2, Video
+  Depth Anything, Depth Pro), normals (DSINE), the matte refiners
+  (ViTMatte, RVM, BiRefNet, MatAnyone2), motion (RAFT, MegaFlow). The
+  camera solve (COLMAP), Cryptomatte, the chroma key and the screen
+  pull have no GPU model and run on the CPU.
+- SAM 3, which finds and tracks the objects for the mattes, runs on
+  the CPU on a Mac for now: the Apple GPU is off for it, so mattes
+  take longer there.
+- Not on Mac yet: MoGe-3, the default normals (its refiner needs
+  Triton, which has no Mac build), and with it the default steady
+  depth in metres (it takes its metres from MoGe-3) and the
+  camera's PnP fallback; the Gaussian splat background (its
+  rasterizer needs CUDA); DepthCrafter and NormalCrafter (video
+  diffusion); Marigold; the SAM 3.1 detector (its own CUDA
+  environment; SAM 3 is used instead).
+- `liveaov doctor --mac` prints this per pass. In the GUI, Submit
+  stops when a queued shot uses a pass the Mac cannot run, and asks
+  before running passes that have not been checked on a Mac yet.
+- `LAOV_DEVICE` forces a device for every pass: `cpu`, `mps`,
+  `cuda`, `cuda:1`, or `auto` (the default order). A device the
+  machine or the pass does not have falls back to the default order
+  with a warning. The SAM 3.1 detector follows it too: `cuda:1`
+  runs it on that card, and on `cpu` or `mps` the matte pass uses
+  SAM 3 instead (SAM 3.1 needs an NVIDIA card).
 
 ### AMD GPUs (ROCm)
 
@@ -351,8 +352,8 @@ any pass against them. If you want to experiment, install manually
 and expect rough edges:
 
 ```bash
-.venv/bin/pip install --reinstall torch torchvision \
-    --index-url https://download.pytorch.org/whl/rocm6.2
+uv pip install --reinstall torch torchvision --index-url https://download.pytorch.org/whl/rocm6.2
+export UV_NO_SYNC=1   # keeps uv from putting the default wheel back
 ```
 
 File issues with the model + error output; we'll mark tested
@@ -366,17 +367,30 @@ which makes the tool impractical. If you only have CPU, use the CLI
 for now and expect multi-hour runs on trivial plates, or wait until
 you have GPU access.
 
-## Non-commercial model licensing
+## Model licences and paid work
 
-Some models (DepthCrafter, DepthPro, NormalCrafter, MatAnyone2) are
-distributed under **CC-BY-NC-4.0**. This restricts the **model
-outputs** from being used commercially, regardless of what licence
-this tool itself ships under.
+Each model has its own licence. There are three cases:
 
-The GUI flags these with a warning marker in the Passes tab and pops
-a per-submit consent dialog before running a batch that uses them.
-The CLI's license gate mirrors the same policy. See individual model
-cards on Hugging Face for the exact terms.
+- **licence OK**: fine for paid work. This is most of them, and all the
+  defaults. (LTX in your ComfyUI is free under USD 10M of yearly revenue.)
+- **terms**: fine for paid work once you meet the conditions. Today that is
+  NormalCrafter. Its own page is labelled Apache-2.0; its base model, Stable
+  Video Diffusion, follows the
+  [Stability AI Community License](https://stability.ai/community-license).
+  Paid work is free up to US$1M of yearly revenue (yours and your affiliates'
+  together), after a free registration with Stability AI. Above that, ask
+  Stability AI for a licence. The app tells you once; the command line prints
+  the line at each run, and the run report keeps it.
+- **research only**: for research, not for paid work.
+  DepthCrafter (Tencent licence), DepthPro (Apple ML Research licence),
+  MatAnyone2 (NTU S-Lab licence) and DSINE (Imperial College licence). They
+  are hidden until you turn on *Show research-only models* in the Models
+  window, and the app asks before each run. On the command line add
+  `--allow-noncommercial`.
+
+The exact terms are on each model's own page. NormalCrafter is Powered by
+Stability AI; a copy of the licence and its notice are in
+`live_action_aov/licences/stability_ai_community/`.
 
 ## Troubleshooting
 
@@ -397,8 +411,39 @@ with `.utility.`, `.hero.`, or `.mask.` in the name (sidecars).
 
 ### `uv sync` stalls on torch
 
-The wheel is ~2 GB. Let it finish, or interrupt and re-run — `uv`
+The wheel is almost 3 GB. Let it finish, or interrupt and re-run — `uv`
 resumes cleanly. Consistent mid-download failures = network issue.
+
+### Antivirus or company proxy
+
+Some antivirus programs and company networks open secure connections to check
+them, and sign them again with their own certificate. Windows knows that
+certificate. Git and `uv` keep their own lists and may refuse, with a line like
+`SSL certificate problem: unable to get local issuer certificate` or
+`invalid peer certificate: UnknownIssuer`.
+
+- **The clone**: let Windows check the certificate, for this one command:
+
+  ```powershell
+  git -c http.sslBackend=schannel clone https://github.com/lettidude/LiveActionAOV
+  ```
+
+- **`install.bat`, `update.bat`** and `liveaov setup-sam31` do the same by
+  themselves: when the certificate is refused, they try once more with the
+  certificates of Windows. This counts for that run only, your settings stay as
+  they are.
+- **Still refused?** Then Windows does not know the certificate either. On a
+  company network, ask IT to install it on this machine. At home,
+  [open an issue](https://github.com/lettidude/LiveActionAOV/issues) with the
+  error lines from `install.log`.
+
+The app does the same for its models: on Windows it accepts the certificates
+Windows trusts, from the first download on. When a download still fails, the
+Models window and the run say why: certificate, login or no connection. In the
+Models window you can stop a download; the next try goes on from there.
+
+Please don't turn certificate checks off (`http.sslVerify=false`): then nobody
+checks who sends you the files.
 
 ### GUI launches but clicks do nothing
 
@@ -423,8 +468,8 @@ already on disk**. Two mitigations:
   liveaov prefetch                 # download every default model (CPU-only,
                                    # no VRAM) — incl. secondary repos like
                                    # NormalCrafter/DepthCrafter -> SVD
-  liveaov prefetch --all           # or: every commercial-safe backend
-                                   # (--include-restricted adds NC + GPL)
+  liveaov prefetch --all           # or: every backend you can use in paid work
+                                   # (--include-restricted adds research-only + GPL)
   liveaov --offline run-shot <folder> --passes ...   # never touches the network
   ```
 
@@ -440,7 +485,7 @@ already on disk**. Two mitigations:
 liveaov models list                       # every model: size, licence, here or not
 liveaov models verify                     # checksum of every file that is here
 liveaov models download sam3              # one model, at a fixed revision; licence first
-liveaov models download dsine --accept-licence dsine   # non-commercial / GPL: explicit yes
+liveaov models download dsine --accept-licence dsine   # research-only / GPL: say yes to the licence
 liveaov models export D:\pack            # default set -> a pack folder
 liveaov models import D:\pack            # pack -> this machine's cache, every file checked
 ```
@@ -452,9 +497,9 @@ Import never overwrites a file that differs. To use another folder instead
 of the usual cache, add `--root <folder>` and run with
 `HF_HOME=<folder>\huggingface` and `TORCH_HOME=<folder>	orch`.
 
-**Show non-commercial models** (Models window, off by default): while off,
-non-commercial models are hidden from the Passes list and the Models window.
-Non-commercial and GPL models always need a tick (GUI) or `--accept-licence`
+**Show research-only models** (Models window, off by default): while off,
+they are hidden from the Passes list and the Models window.
+Research-only and GPL models always need a tick (GUI) or `--accept-licence`
 (CLI) before they are downloaded, exported or imported.
 
 ## Portable build for studios without internet (TPN)
@@ -467,7 +512,8 @@ online, put it on the file server, and let each artist copy it locally:
 # on the online machine, in the repo (after install.bat):
 uv run python scripts/build_portable.py --out D:\deploy\LiveActionAOV
 #   --models default   commercial-safe set (default)
-#   --models all       every commercial-safe backend (NC and GPL ones are skipped)
+#   --models all       every backend free for paid work (research-only, GPL and
+#                      NormalCrafter are skipped)
 #   --models none      code only (update without touching models\)
 ```
 

@@ -16,8 +16,8 @@ Per-frame models wobble, so the pass fixes the shot-level parts:
 
 - **One FOV per shot.** Per frame MoGe's FOV drifts up to ~10 deg on a
   close-up. Priority: `fov_x_deg` param > the camera track (`camera_solve`,
-  unless its focal was a guess, or the camera check said FAILED or nodal:
-  `camera_fov_from`) > the median of MoGe's own estimate over
+  unless its focal was a guess or no real lens, or the camera check said FAILED
+  or nodal: `camera_fov_from`) > the median of MoGe's own estimate over
   `fov_samples` frames. Every frame then runs with that FOV.
 - **Scale.** The metric scale jitters from frame to frame. `scale_ref`:
   - `static` (default when the run has mattes or motion vectors): each
@@ -35,6 +35,11 @@ Per-frame models wobble, so the pass fixes the shot-level parts:
     rolling median over `scale_window` frames. Moving people near camera
     move that median, so it does little on a locked-off shot.
   `Z_raw` keeps the per-frame values.
+- **Refiner.** It only changes the depth: the normals and the validity mask
+  come from the model before it. A run that writes no depth leaves it out
+  (`refine_steps` "auto") and gets the same normals sooner. So does a run on
+  an NVIDIA card its kernels have no fast path for (`slow_refiner`); the log
+  and the run report say it.
 - **Letterbox.** Black bars confuse the model: they are cropped before
   inference and filled back as invalid.
 
@@ -58,15 +63,20 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import cancel
+from live_action_aov.core.device import pick_device
 from live_action_aov.core.hardware import WINDOW_OVERLAP
 from live_action_aov.core.pass_base import (
     ChannelSpec,
+    DeviceSupport,
     License,
+    MacSupport,
     PassType,
     TemporalMode,
     UtilityPass,
 )
 from live_action_aov.core.runtime_env import load_local_first
+from live_action_aov.io.camera_schema import PLAUSIBLE_FOV_X_DEG, plausible_fov_x
 from live_action_aov.io.channels import (
     CH_BACK_X,
     CH_BACK_Y,
@@ -86,9 +96,29 @@ from live_action_aov.qc.stability import _valid
 _log = logging.getLogger(__name__)
 
 _MISSING_DEPS = (
-    "MoGe-3 needs its extra dependencies (FlexGEMM + Triton). Run update.bat, "
-    "or: uv sync --extra all"
+    "MoGe-3 needs its extra dependencies (FlexGEMM + Triton). "
+    "Close the app and run update.bat (update.sh on Linux): it installs what is missing."
 )
+
+
+#: Refiner steps for depth, the model's own default.
+REFINE_STEPS = 3
+#: Triton builds the refiner's kernels without tensor cores below this.
+REFINER_CAPABILITY = (8, 0)
+_NO_REFINER = (
+    "MoGe-3: this card has no fast path for the edge refiner, so it is left out: "
+    "MoGe-3's depth edges are a little softer. For sharper ones set refine_steps to 3; "
+    "the first run then prepares the card and can take long"
+)
+
+
+def slow_refiner(device: Any) -> bool:
+    """Is `device` an NVIDIA card older than the refiner's kernels are made for?"""
+    import torch
+
+    if getattr(device, "type", "") != "cuda":
+        return False
+    return tuple(torch.cuda.get_device_capability(device)) < REFINER_CAPABILITY
 
 
 class MoGe3Pass(UtilityPass):
@@ -99,6 +129,10 @@ class MoGe3Pass(UtilityPass):
         commercial_use=True,
         commercial_tool_resale=True,
         notes="MoGe-3 (Microsoft, 2026). MIT code + weights; DINOv2 backbone Apache-2.0.",
+    )
+    device_support = DeviceSupport(
+        mac=MacSupport.UNAVAILABLE,
+        mac_notes="Its sparse refiner (FlexGEMM) needs Triton, which has no Mac build.",
     )
     pass_type = PassType.GEOMETRIC
     temporal_mode = TemporalMode.PER_FRAME
@@ -131,7 +165,10 @@ class MoGe3Pass(UtilityPass):
         # Explicit letterbox box (x, y, w, h); None = detect (`crop_letterbox`).
         "letterbox_box": None,
         "fov_samples": 8,
-        "refine_steps": 3,
+        # Steps of the depth refiner. "auto" = `REFINE_STEPS` for depth, 0 when
+        # only the normals are written or the card is too old (`slow_refiner`).
+        # A number is used as it is.
+        "refine_steps": "auto",
         "resolution_level": 9,
         "precision": "fp16",
         "scale_window": 9,  # frames; 0 = no scale stabilisation
@@ -169,6 +206,7 @@ class MoGe3Pass(UtilityPass):
         # Letterbox box (x, y, w, h) of the last shot setup, in full-frame pixels.
         self.letterbox: tuple[int, int, int, int] | None = None
         self.fov_source = ""
+        self._depth_wanted = bool(self.params["emit_depth"])
 
     # ------------------------------------------------------------------
     # Model lifecycle
@@ -184,14 +222,13 @@ class MoGe3Pass(UtilityPass):
     def _load_model(self) -> None:
         if self._model is not None:
             return
-        import torch
 
         try:
             from live_action_aov.vendored.moge.model.v3 import MoGeModel
         except ImportError as e:
             raise RuntimeError(f"{_MISSING_DEPS} ({e})") from e
         ckpt = self.prefetch_weights()
-        self._device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self._device = pick_device(self.device_support)
         self._model = MoGeModel.from_pretrained(ckpt).to(self._device).eval()
 
     def ingest_artifacts(self, artifacts: dict[str, dict[int, Any]]) -> None:
@@ -232,6 +269,19 @@ class MoGe3Pass(UtilityPass):
         img = np.ascontiguousarray(np.clip(frames[0], 0.0, 1.0), dtype=np.float32)
         return torch.from_numpy(img).permute(2, 0, 1).to(self._device)
 
+    def _refine_steps(self) -> int:
+        asked = self.params["refine_steps"]
+        if str(asked).lower() != "auto":
+            return int(asked)
+        if not self._depth_wanted:
+            return 0
+        if slow_refiner(self._device):
+            if _NO_REFINER not in self._warnings:
+                _log.warning(_NO_REFINER)
+                self._warnings.append(_NO_REFINER)
+            return 0
+        return REFINE_STEPS
+
     def infer(self, tensor: Any, fov_x: float | None = None) -> dict[str, np.ndarray]:
         """Returns numpy depth (H, W), normal (H, W, 3, OpenCV), mask (H, W)
         and the horizontal FOV in degrees the prediction used."""
@@ -243,7 +293,7 @@ class MoGe3Pass(UtilityPass):
             r = self._model.infer(
                 tensor,
                 fov_x=fov_x,
-                refine_steps=int(self.params["refine_steps"]),
+                refine_steps=self._refine_steps(),
                 resolution_level=int(self.params["resolution_level"]),
                 use_fp16=fp16,
             )
@@ -296,6 +346,7 @@ class MoGe3Pass(UtilityPass):
         out: dict[int, dict[str, np.ndarray]] = {}
         medians: list[float] = []
         for f in frames:
+            cancel.stop_point()
             img = sample_imgs.pop(f, None)
             if img is None:
                 img, _ = reader.read_frame(f)
@@ -405,9 +456,11 @@ class MoGe3Pass(UtilityPass):
         another depth backend). Sets the intrinsics artifact too."""
         first, last = frame_range
         self._first = first
+        self._depth_wanted = True
         sample_imgs, run = self._shot_runner(reader, list(range(first, last + 1)))
         out: dict[int, tuple[np.ndarray, np.ndarray]] = {}
         for f in frames:
+            cancel.stop_point()
             img = sample_imgs.get(f)
             if img is None:
                 img, _ = reader.read_frame(f)
@@ -476,8 +529,19 @@ class MoGe3Pass(UtilityPass):
             self.fov_source = "camera track"
             return crop_fov(cam)
         refused = camera_refused(self._camera_solve) if trust != "any" else ""
+        raw = _raw_camera_fov(self._camera_solve)
         fovs = [e["fov_x"] for e in estimates.values()]
         self.fov_source = f"MoGe median of {len(fovs)} frames ({min(fovs):.1f}-{max(fovs):.1f})"
+        if not refused and raw is not None:
+            # Neither FAILED nor nodal, yet refused: the lens itself is impossible.
+            self.fov_source += "; camera track ignored (no real lens)"
+            msg = (
+                f"MoGe-3: the camera track's lens (horizontal FOV {raw:.1f} deg) is not a real "
+                "lens - ignored, MoGe-3 estimates the FOV itself"
+            )
+            _log.warning(msg)
+            if msg not in self._warnings:
+                self._warnings.append(msg)
         if refused:
             self.fov_source += f"; camera track ignored ({refused})"
             msg = (
@@ -571,11 +635,22 @@ def camera_refused(solve: Any) -> str:
 
 def camera_fov(solve: Any, trust: str = "usable") -> float | None:
     """Horizontal FOV (degrees, full plate) from a camera solve, or None when
-    there is none, its focal is a guess, or (`trust="usable"`) the camera
-    check marked it FAILED or nodal. `trust="any"`: the previous behaviour."""
+    there is none, its focal is a guess or no real lens (a failed track), or
+    (`trust="usable"`) the camera check marked it FAILED or nodal. `trust="any"`
+    skips the FAILED / nodal check only: an impossible lens is never used."""
     if solve is None:
         return None
     if trust != "any" and camera_refused(solve):
+        return None
+    fov = _raw_camera_fov(solve)
+    # The range the camera pass judged it with (its `lens_fov_x_deg_range`).
+    bounds = getattr(solve, "_lens_fov_x_deg_range", PLAUSIBLE_FOV_X_DEG)
+    return fov if plausible_fov_x(fov, bounds) else None
+
+
+def _raw_camera_fov(solve: Any) -> float | None:
+    """The solve's horizontal FOV before any trust check, None without one."""
+    if solve is None:
         return None
     intr = solve.intrinsics
     if getattr(intr, "source", "") == "guess" or intr.fx_px <= 0:

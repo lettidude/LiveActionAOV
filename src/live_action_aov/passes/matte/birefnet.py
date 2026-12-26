@@ -38,7 +38,13 @@ from typing import Any
 
 import numpy as np
 
-from live_action_aov.core.pass_base import License
+from live_action_aov.core import cancel
+from live_action_aov.core.device import pick_device
+from live_action_aov.core.pass_base import (
+    DeviceSupport,
+    License,
+    MacSupport,
+)
 from live_action_aov.core.runtime_env import load_local_first
 from live_action_aov.io.channels import (
     CH_MATTE_A,
@@ -69,6 +75,11 @@ class BiRefNetRefinerPass(RVMRefinerPass):
             "BiRefNet' (DIS5K) is the most provenance-clean fallback but gives "
             "harder edges. Soft alpha, per-frame — pair with temporal_smooth."
         ),
+    )
+    device_support = DeviceSupport(
+        devices=("cuda", "mps", "cpu"),
+        mac=MacSupport.MPS_FP32,
+        mac_notes="fp16 is CUDA-only.",
     )
 
     # Per-frame model → flicker is possible → let the flow-guided smoother
@@ -130,9 +141,9 @@ class BiRefNetRefinerPass(RVMRefinerPass):
             # BiRefNet's remote code pulls timm / einops / kornia.
             raise RuntimeError(
                 "BiRefNet requires extra dependencies (timm, einops, kornia). "
-                "Install via: pip install live-action-aov[birefnet]"
+                "Close the app and run update.bat (update.sh on Linux): it installs what is missing."
             ) from e
-        self._device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self._device = pick_device(self.device_support)
         self._dtype = (
             torch.float16
             if self.params.get("precision") == "fp16" and self._device.type == "cuda"
@@ -200,6 +211,7 @@ class BiRefNetRefinerPass(RVMRefinerPass):
         out = np.zeros((T, H, W), dtype=np.float32)
         fallbacks = 0
         for t in range(T):
+            cancel.stop_point()
             binm = (hard_stack[t] > 0.5).astype(np.uint8)
             if int(binm.sum()) == 0:
                 continue

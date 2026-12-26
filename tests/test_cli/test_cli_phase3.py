@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+from typing import Any
+
+import pytest
 from typer.testing import CliRunner
 
 from live_action_aov.cli.app import _resolve_semantic_passes, app
@@ -19,7 +22,7 @@ def test_matte_alias_expands_to_detector_plus_refiner() -> None:
     )
     # Detector first (deterministic expansion order), refiner second. The
     # DAG re-sorts, but the resolver's output order is stable here.
-    assert out == ["flow", "sam3_matte", "rvm_refiner"]
+    assert out == ["flow", "sam3_matte", "vitmatte_refiner"]
 
 
 def test_matte_alias_respects_detector_and_refiner_choice() -> None:
@@ -40,7 +43,7 @@ def test_matte_alias_deduplicates_with_explicit_passes() -> None:
         depth_backend="depth_anything_v2",
         normals_backend="dsine",
     )
-    assert out == ["sam3_matte", "rvm_refiner"]
+    assert out == ["sam3_matte", "vitmatte_refiner"]
 
 
 def test_plugins_list_includes_matte_backends() -> None:
@@ -127,9 +130,21 @@ def test_matanyone2_license_gate_blocks_without_opt_in(test_plate_1080p) -> None
     assert "matanyone2" in combined.lower()
 
 
-def test_matanyone2_gate_clears_with_opt_in(test_plate_1080p) -> None:
-    """With --allow-noncommercial the gate opens; runtime error comes from
-    the stub NotImplementedError (exit 1), NOT the gate (exit 2)."""
+def test_matanyone2_gate_clears_with_opt_in(
+    test_plate_1080p, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With --allow-noncommercial the gate opens and the job reaches the
+    executor. It stops there: going on would load the real SAM 3 on any
+    machine that has it."""
+    from live_action_aov.executors.local import LocalExecutor
+
+    reached: list[list[str]] = []
+
+    def submit(self: LocalExecutor, job: Any, *_a: Any, **_k: Any) -> None:
+        reached.append([p.name for p in job.passes])
+        raise RuntimeError("far enough")
+
+    monkeypatch.setattr(LocalExecutor, "submit", submit)
     result = runner.invoke(
         app,
         [
@@ -144,4 +159,5 @@ def test_matanyone2_gate_clears_with_opt_in(test_plate_1080p) -> None:
             "--allow-noncommercial",
         ],
     )
-    assert result.exit_code != 2
+    assert result.exit_code == 1
+    assert len(reached) == 1 and "matanyone2" in reached[0]

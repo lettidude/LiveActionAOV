@@ -78,12 +78,15 @@ def _build_internal_dag(group):
         sh_alb = nuke.nodes.Shuffle(name="Shuffle_Alb", label="albedo")
         sh_alb.setInput(0, aov_in)
 
-        # LightAxis: sensible default translate; ZERO default rotation
-        # (per user request - arbitrary rotation confuses 3D manipulation).
+        # LightAxis: sensible default translate, turned half way round so a new
+        # Directional or Spot light shines into the picture (+Z is away from
+        # the camera here; at 0 it points at the camera and lights nothing).
+        # Axis-aligned on purpose: arbitrary rotation confuses 3D manipulation.
+        # Saved scripts keep their own rotation, 0 included: never set it in sync().
         # Auto-scale overrides translate on AOV connect.
         light_axis = nuke.nodes.Axis2(name="LightAxis")
         light_axis["translate"].setValue([0.0, 0.0, 0.3])
-        light_axis["rotate"].setValue([0.0, 0.0, 0.0])
+        light_axis["rotate"].setValue([0.0, 180.0, 0.0])
 
         bs = nuke.nodes.BlinkScript(name="RelightKernel")
         bs["kernelSourceFile"].setValue(_kernel_path())
@@ -256,7 +259,7 @@ def _add_user_knobs(group):
     k.setValue(False); k.setTooltip("Swap Y and Z axes. Enable if your estimator uses Z-up world frame.")
     group.addKnob(k)
     enum("layer_P",   "Position",          "P",    ["P", "none"],
-         "World-space position layer. Required for positional falloff.")
+         "Camera-space position layer. Required for positional falloff.")
     enum("layout_P",  "Position layout",   "xyz",  ["xyz", "rgb"],
          "Which channels of the Position layer carry X/Y/Z.")
     enum("layer_Z",   "Depth",             "Z",    ["Z", "none"],
@@ -308,11 +311,14 @@ def _add_user_knobs(group):
 
     text("<b>Manual transform</b> (driven by picker above; also editable).")
     lk_t = nuke.Link_Knob("light_translate", "Translate"); lk_t.setLink("LightAxis.translate")
-    lk_t.setTooltip("Direct world-space position of the light.")
+    lk_t.setTooltip("Position of the light in camera space, as in the 3D view of this "
+                    "node. The light travels with the camera: on a moving camera, "
+                    "animate it to keep it on one spot.")
     group.addKnob(lk_t)
     lk_r = nuke.Link_Knob("light_rotate",    "Rotate");    lk_r.setLink("LightAxis.rotate")
     lk_r.setTooltip("Rotation of the LightAxis. Drives Directional light "
-                    "direction and Spot cone axis.")
+                    "direction and Spot cone axis. Y = 180 shines into the "
+                    "picture, 0 shines back at the camera.")
     group.addKnob(lk_r)
 
     text("<b>Falloff</b> (3D gaussian, no hard cutoff).")

@@ -312,3 +312,14 @@ def test_part_found_on_a_later_frame_is_not_covered_by_its_whole() -> None:
     inst = _by_label(p)
     assert p._parent == {inst["hand"].track_id: inst["person"].track_id}
     assert out[3]["mask.hand"].sum() == hand.sum()
+
+
+def test_report_says_front_to_back_and_scenery() -> None:
+    p, _ = _run(["person", "hair"])
+    objects = p.report_fields()["objects"]
+    assert sorted(o["front_to_back"] for o in objects) == [0, 1]
+    assert {o["name"]: o["scenery"] for o in objects} == {"person": False, "hair": False}
+    p._instances[0].label = "wall"
+    assert p.report_fields()["objects"][0]["scenery"] is p._is_scenery(
+        p._instances[0].track_id, "wall"
+    )

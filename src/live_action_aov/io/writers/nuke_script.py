@@ -81,6 +81,13 @@ def render_nuke_camera_script(solve: CameraSolve, *, node_name: str | None = Non
             solve.quality.verdict,
         )
         note = f"{head}\\n{note}"
+    if solve.world is not None:
+        w = solve.world
+        note += (
+            f"\\nWorld ({w.confidence}): {w.units}, Y up, ground Y=0 ({w.ground_source}), "
+            f"origin under the camera at frame {w.ref_frame}. Scale: {w.scale_source} "
+            f"({w.scale_confidence})."
+        )
     if solve.intrinsics.distortion_params:
         note += (
             f"\\nLens k1={solve.intrinsics.distortion_params[0]:.4f} solved but NOT "

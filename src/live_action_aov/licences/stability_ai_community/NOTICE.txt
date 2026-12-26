@@ -1,0 +1,11 @@
+This Stability AI Model is licensed under the Stability AI Community License, Copyright ©  Stability AI Ltd. All Rights Reserved
+
+This notice applies to Stable Video Diffusion XT, the Stability AI model that
+the NormalCrafter weights were fine-tuned from by NormalCrafter's authors
+(https://huggingface.co/Yanrui95/NormalCrafter), and that DepthCrafter is
+used with. LiveActionAOV does not contain these weights and does not change
+them: it downloads them from their own pages when a pass needs them.
+
+A copy of the licence is in LICENSE.txt, next to this file.
+
+Powered by Stability AI

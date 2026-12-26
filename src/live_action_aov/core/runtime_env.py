@@ -54,13 +54,16 @@ def load_local_first(loader: Callable[..., Any], *args: Any, **kwargs: Any) -> A
     HF_HUB_OFFLINE=1 the fallback is disabled and the miss surfaces.
 
     Works with any loader accepting `local_files_only` (transformers /
-    diffusers `from_pretrained`, `hf_hub_download`).
+    diffusers `from_pretrained`, `hf_hub_download`). A failed download comes
+    out as `DownloadError` when its reason is one we can name.
     """
-    import os
-
     try:
         return loader(*args, **kwargs, local_files_only=True)
     except Exception:
         if os.environ.get("HF_HUB_OFFLINE") == "1":
             raise
+    from live_action_aov.core.downloads import named_reason, prepare_hub
+
+    prepare_hub()
+    with named_reason(str(kwargs.get("repo_id") or (args[0] if args else ""))):
         return loader(*args, **kwargs)

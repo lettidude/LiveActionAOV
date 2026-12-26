@@ -8,6 +8,7 @@ a `RuntimeError` pointing at the three-step setup in `docs/install.md`.
 
 from __future__ import annotations
 
+from live_action_aov.core.downloads import reason_text
 from live_action_aov.passes.matte.sam3 import _wrap_if_gated_repo
 
 # Real-world payload — copied from the user-reported v0.1.1 traceback.
@@ -31,6 +32,9 @@ def test_wraps_real_world_oserror_traceback() -> None:
     assert "https://huggingface.co/facebook/sam3" in msg
     assert "https://huggingface.co/settings/tokens" in msg
     assert "hf auth login" in msg
+    # The first sentence says what to do, with no error name in front of it.
+    first = reason_text(wrapped).splitlines()[0]
+    assert first.startswith("facebook/sam3 needs a Hugging Face login: accept its terms")
 
 
 def test_wraps_minimal_gated_repo_substring() -> None:

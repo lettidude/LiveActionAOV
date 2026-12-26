@@ -52,8 +52,13 @@ class PassNode:
     optional: tuple[str, ...] = ()
 
 
-def topological_sort(nodes: list[PassNode]) -> list[PassNode]:
+def topological_sort(
+    nodes: list[PassNode], available: frozenset[str] = frozenset()
+) -> list[PassNode]:
     """Return `nodes` in execution order.
+
+    `available`: artifacts already there without a pass (read back from an
+    earlier run).
 
     Independent nodes preserve their input order so deterministic YAML ->
     deterministic execution. If an artifact is produced by more than one
@@ -74,6 +79,8 @@ def topological_sort(nodes: list[PassNode]) -> list[PassNode]:
     for node in nodes:
         for art in node.requires:
             provider = producer_of.get(art)
+            if provider is None and art in available:
+                continue
             if provider is None:
                 raise MissingArtifactError(
                     f"Pass '{node.name}' requires artifact '{art}' but no scheduled "

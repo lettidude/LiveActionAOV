@@ -9,7 +9,7 @@ Backend: `diffusers` + the Tencent DepthCrafter weights (built on Stable
 Video Diffusion). The license stays non-commercial (SVD terms) until the
 upstream authors clear it, so the CLI gates this pass behind
 `--allow-noncommercial`. Weights and the `diffusers` dependency are
-optional extras — install via `pip install live-action-aov[depthcrafter]`.
+optional extras; install.bat and update.bat bring the dependency.
 
 Lifecycle:
 1. `run_shot` reads every frame in the requested range into memory.
@@ -33,9 +33,13 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import cancel
+from live_action_aov.core.device import pick_device
 from live_action_aov.core.pass_base import (
     ChannelSpec,
+    DeviceSupport,
     License,
+    MacSupport,
     PassType,
     TemporalMode,
     UtilityPass,
@@ -52,16 +56,17 @@ class DepthCrafterPass(UtilityPass):
     name = "depthcrafter"
     version = "0.1.0"
     license = License(
-        spdx="Apache-2.0+SVD-NC",
+        spdx="LicenseRef-DepthCrafter-Tencent-NC",
         commercial_use=False,
         commercial_tool_resale=False,
         notes=(
-            "Weights are Apache-2.0 but DepthCrafter is built on Stable Video "
-            "Diffusion, whose commercial terms are non-permissive. Gated "
-            "behind --allow-noncommercial. Verify with upstream authors "
-            "before any commercial deployment."
+            "DepthCrafter (Tencent) code and weights are under Tencent's own "
+            "DepthCrafter licence: academic, research and education use only, "
+            "no commercial or production use. It is also fine-tuned from Stable "
+            "Video Diffusion. Runs with --allow-noncommercial."
         ),
     )
+    device_support = DeviceSupport(mac=MacSupport.UNAVAILABLE, mac_notes="fp16 video diffusion.")
     pass_type = PassType.GEOMETRIC
     temporal_mode = TemporalMode.VIDEO_CLIP
     temporal_window = 110
@@ -132,7 +137,7 @@ class DepthCrafterPass(UtilityPass):
         except ImportError as e:
             raise RuntimeError(
                 "DepthCrafter requires the `diffusers` package. "
-                "Install via: pip install live-action-aov[depthcrafter]"
+                "Close the app and run update.bat (update.sh on Linux): it installs what is missing."
             ) from e
         import torch
 
@@ -171,7 +176,7 @@ class DepthCrafterPass(UtilityPass):
             variant="fp16" if use_fp16 else None,
         )
 
-        self._device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self._device = pick_device(self.device_support)
         self._dtype = weight_dtype
 
         # SVD pipelines eat VRAM; expose the standard offload hooks so a
@@ -190,6 +195,7 @@ class DepthCrafterPass(UtilityPass):
             # xFormers optional — attention runs in PyTorch native if absent.
             pass
         self._pipeline = pipe
+        cancel.stops_in(pipe.unet)
 
     # ------------------------------------------------------------------
     # Per-window lifecycle. `preprocess`/`infer`/`postprocess` operate on a
@@ -345,6 +351,7 @@ class DepthCrafterPass(UtilityPass):
         starts = plan_window_starts(n_frames, window, overlap)
         predictions: list[np.ndarray] = []
         for s in starts:
+            cancel.stop_point()
             clip = frames[s : s + window]
             model_in = self.preprocess(clip)
             model_out = self.infer(model_in)

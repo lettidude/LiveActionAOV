@@ -43,7 +43,12 @@ from typing import Any
 
 import numpy as np
 
-from live_action_aov.core.pass_base import License
+from live_action_aov.core import cancel
+from live_action_aov.core.pass_base import (
+    DeviceSupport,
+    License,
+    MacSupport,
+)
 from live_action_aov.passes.matte.rvm import RVMRefinerPass
 
 _log = logging.getLogger(__name__)
@@ -75,6 +80,7 @@ class ChromaKeyPass(RVMRefinerPass):
             "on a real green/blue screen typically beats ML matting."
         ),
     )
+    device_support = DeviceSupport(devices=("cpu",), mac=MacSupport.CPU)
 
     # Deterministic per-frame maths — temporally stable by construction.
     smoothable_channels: list[str] = []
@@ -167,6 +173,7 @@ class ChromaKeyPass(RVMRefinerPass):
         out = np.zeros((T, H, W), dtype=np.float32)
         screen = screen_param if screen_param in ("green", "blue") else ""
         for t in range(T):
+            cancel.stop_point()
             binm = (hard_stack[t] > 0.5).astype(np.uint8)
             if int(binm.sum()) == 0:
                 continue

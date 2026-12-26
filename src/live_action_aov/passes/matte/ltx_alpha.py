@@ -34,7 +34,7 @@ subject, fine hair on the hero). The others keep the whole-frame matte.
    never grows the crop: with the default concepts every object's box used to
    swallow the buildings and trees around it until it was the whole frame,
    and LTX, which mattes ONE salient foreground per crop, gave each object
-   somebody else's alpha (A65 couple-car plate, 2026-11-09). Scenery tracks
+   somebody else's alpha (a two-person plate). Scenery tracks
    themselves are not sent to LTX in all-masks mode: SAM's edge, lightly
    anti-aliased, like the small objects under `refine_min_px`.
 2. The crop is scaled to `long_edge` (multiple of 32) and sent to the user's
@@ -55,6 +55,10 @@ subject, fine hair on the hero). The others keep the whole-frame matte.
 `cache_dir`: each LTX call's raw result is saved there, keyed by a hash of
 the frames sent and the models / settings, so a rerun (a crash later in the
 shot, a change downstream) never repeats the diffusion.
+
+A window where LTX leaves out the main subject (the largest of the shot, or
+one it found in another window) is run once more with another seed
+(`whole_second_try`). Only that subject takes the second result.
 
 ComfyUI not running, or a node / model missing: the object falls back to
 ViTMatte with a warning - the run never fails because of it.
@@ -81,7 +85,13 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from live_action_aov.core.pass_base import License
+from live_action_aov.core import cancel
+from live_action_aov.core.cancel import CancelledError
+from live_action_aov.core.pass_base import (
+    DeviceSupport,
+    License,
+    MacSupport,
+)
 from live_action_aov.core.work_dir import make_work_dir
 from live_action_aov.io.channels import CH_MATTE_A, CH_MATTE_B, CH_MATTE_G, CH_MATTE_R
 from live_action_aov.passes.matte.boxmask import stack_box
@@ -131,6 +141,9 @@ _PRECISION_TOKENS = (
 )
 
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "0.0.0.0"}
+#: VAE decode frames per temporal tile before `decode_temporal_size` existed
+#: (also the floor of auto, so short calls decode exactly as they used to).
+DECODE_TEMPORAL_SIZE = 64
 
 
 class LTXAlphaRefinerPass(RVMRefinerPass):
@@ -146,6 +159,11 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
             "USD 10M annual revenue; above that a commercial licence from "
             "Lightricks is required. Weights are not bundled."
         ),
+    )
+    device_support = DeviceSupport(
+        devices=("cuda", "mps", "cpu"),
+        mac=MacSupport.MPS_FP32,
+        mac_notes="LTX runs in ComfyUI, which can be another machine; here only the ViTMatte trimap and fallback run.",
     )
 
     # Video model, temporally coherent by itself - but cross-faded chunks
@@ -193,15 +211,62 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
         # the object is matted without LTX (ViTMatte for a subject, SAM's
         # edge anti-aliased for scenery) and the log says so. 0 = never.
         "whole_min_cover": 0.5,
+        # When that object is the largest of the shot, or was found in another
+        # window of the run: one more LTX run of this window with another
+        # seed, for that object only, before it is matted without LTX.
+        "whole_second_try": True,
         "whole_long_edge": 1920,  # whole-frame working resolution
         "whole_chunk": 97,  # whole-frame frames per LTX call, 8n+1
         # A clip only a few frames longer than `whole_chunk` goes in ONE call
         # of up to this many frames instead of two almost identical ones.
         "whole_chunk_max": 121,
+        # Two LTX calls are compared over their overlap (IoU of alpha > 0.5,
+        # mean |dA|; run report). Below this IoU the report warns; 0 = never.
+        "chunk_join_warn_iou": 0.8,
         "far_frac": 0.06,  # foreground farther than this x width from every track: no owner
         "seam_px": 2.0,  # feather of the seam between two objects (working-res px)
+        # Who owns a foreground pixel no SAM mask covers (whole frame).
+        # "nearest": the closest object. "connected": overlap first - a piece
+        # of foreground joined to ONE object's mask (an outstretched hand, a
+        # held prop, hair SAM missed) goes to that object even where another
+        # object is closer; where a piece joins several objects, the closest
+        # of THOSE; a piece joined to none, the nearest rule. A joined piece
+        # bigger than `connected_max_ratio` x its object's mask (the floor, a
+        # big reflection) keeps the nearest rule.
+        "owner_rule": "nearest",
+        "connected_fg_min": 0.1,  # foreground alpha above which pixels join up
+        "connected_max_ratio": 1.0,
+        # How the SAM gate of a crop run is grown: "kernel" = a disc kernel
+        # (as before); "distance" = a distance transform, the same disc at
+        # a cost that does not grow with the radius (big plates, wide gates).
+        "gate_dilate": "kernel",
+        # Held objects (whole frame): foreground that no tracked object covers
+        # (a bag, a phone, a tool: LTX mattes it, SAM has no track for it) is
+        # given WHOLE to the object holding it instead of being split between
+        # the nearest ones. The holder is the object whose hand part touches
+        # it (`hand_labels`), else the only object whose mask touches it.
+        # Kept on the nearest rule: a piece nobody touches, one that several
+        # objects touch with no single hand on it, and one bigger than
+        # `held_max_ratio` x its holder (water spray, a floor: not held).
+        # Off = pure nearest.
+        "held_objects": False,
+        "hand_labels": ["hand", "hands"],
+        "held_contact_px": 3.0,  # touching = within this many px past the rim
+        # Foreground this close to an object's mask is its own edge (a
+        # shoulder SAM missed), never part of a held piece (working-res px).
+        "held_rim_px": 4.0,
+        "held_fg_min": 0.1,  # foreground alpha above which a pixel can be held
+        "held_min_px": 16,  # pieces smaller than this (working-res px) stay nearest
+        "held_max_ratio": 0.5,  # pieces bigger than this x the holder's mask stay nearest
         # Folder for the raw LTX results (one .npy per call); "" = no cache.
         "cache_dir": "",
+        # VAE decode, frames per temporal tile. 0 = auto (default): the whole
+        # call in one piece. A number = calls longer than that are decoded in
+        # pieces blended together, which can soften the frames where they
+        # meet (64 = the decode before this setting existed; it needs less
+        # GPU memory at the decode step). Calls of up to 64 frames decode the
+        # same either way.
+        "decode_temporal_size": 0,
     }
 
     def __init__(self, params: dict[str, Any] | None = None) -> None:
@@ -214,12 +279,21 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
         self._track_label = ""
         self._track_scenery = False
         self._first = 0
+        self._range = (0, 0)
         # Whole-frame mode: LTX foreground at working res (T, wh, ww) and the
         # nearest-owner map (T, wh, ww), -1 = no owner; built once per shot.
         self._fg_work: np.ndarray | None = None
         self._owner: np.ndarray | None = None
         self._owner_ids: list[int] = []
         self._plate_hw = (0, 0)
+        # The second try of this window: its foreground and owner map, and the
+        # tracks that took their matte from it.
+        self._second: tuple[np.ndarray, np.ndarray] | None = None
+        self._second_failed = False
+        self._from_second: list[int] = []
+        #: Whole frame: how two LTX calls agree over their overlap
+        #: (first frame of the join, IoU of alpha > 0.5, mean |dA|).
+        self.chunk_joins: list[tuple[int, float, float]] = []
 
     def _trust_outline(self) -> bool:
         # Generates its own outline on purpose; the SAM gate bounds it.
@@ -237,6 +311,7 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
         self, reader: Any, frame_range: tuple[int, int]
     ) -> dict[int, dict[str, np.ndarray]]:
         self._first = int(frame_range[0])
+        self._range = (int(frame_range[0]), int(frame_range[1]))
         self._reset_whole_frame()
         try:
             out = super().run_shot(reader, frame_range)
@@ -249,11 +324,10 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
 
             sfx = str(self.params.get("channel_suffix", "") or "")
             h, w = self._plate_hw
+            fg = self._foreground_layer()
             for i, f in enumerate(range(frame_range[0], frame_range[1] + 1)):
                 out.setdefault(f, {})[f"foreground{sfx}.a"] = np.clip(
-                    cv2.resize(
-                        self._fg_work[i].astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR
-                    ),
+                    cv2.resize(fg[i].astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR),
                     0.0,
                     1.0,
                 )
@@ -398,8 +472,31 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
         if floor <= 0.0 or sam_px == 0.0:
             return share
         cover = float(np.count_nonzero((share > 0.5) & (hard_stack > 0))) / sam_px
+        notes, tid = self._notes(), int(self._track_id or 0)
         if cover >= floor:
+            notes["seen"].add(tid)
             return share
+        if self._second_try_wanted(hard_stack):
+            again = self._second_share(plate_stack, hard_stack)
+            helped = again is not None and (
+                float(np.count_nonzero((again > 0.5) & (hard_stack > 0))) / sam_px >= floor
+            )
+            a, b = self._written()
+            who = self._track_label or "object"
+            notes["tries"].append({"frames": [a, b], "object": who, "helped": helped})
+            if again is not None and helped:
+                _log.info(
+                    "LTX alpha: '%s' (track %d) was missing on frames %d-%d; found with "
+                    "another seed.",
+                    who,
+                    tid,
+                    a,
+                    b,
+                )
+                notes["seen"].add(tid)
+                self._from_second.append(tid)
+                return again
+            notes["no_help"].add(tid)
         how = "SAM's edge, anti-aliased" if self._track_scenery else "ViTMatte"
         _log.warning(
             "LTX alpha: '%s' (track %s) is not foreground for LTX (its share covers %.0f%% "
@@ -410,14 +507,127 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
             how,
         )
         self.unseen.append(self._track_label or str(self._track_id))
+        if not self._track_scenery and self._in_written_frames(hard_stack):
+            notes["plain"].append((tid, self._track_label or "object", self._written()))
         if self._track_scenery:
             return antialiased(hard_stack)
         return self._vitmatte()._refine_instance(plate_stack, hard_stack)
 
+    # --- One more try with another seed -------------------------------
+
+    def _notes(self) -> dict[str, Any]:
+        """What the windows of this run know of each other: the tracks LTX
+        found (`seen`), those a second try did not help (`no_help`), the
+        second tries, and who was matted without LTX on which frames."""
+        if self.run_notes is None:
+            self.run_notes = {}
+        n = self.run_notes
+        for key, empty in (("seen", set), ("no_help", set), ("tries", list), ("plain", list)):
+            n.setdefault(key, empty())
+        return n
+
+    def _written(self) -> tuple[int, int]:
+        """The frames of this window that end up on disk."""
+        return self.core_range or self._range
+
+    def _in_written_frames(self, hard_stack: np.ndarray) -> bool:
+        a, b = self._written()
+        return bool(hard_stack[max(0, a - self._first) : b - self._first + 1].any())
+
+    def _main_track(self) -> int | None:
+        """The largest subject of the whole shot, by its SAM masks (they cover
+        every frame, so the first window already knows)."""
+        notes = self._notes()
+        if "main" not in notes:
+            size = {
+                int(t): sum(
+                    int(np.count_nonzero(stack_box(tr["stack"], k).crop))
+                    for k in range(len(tr.get("frames") or []))
+                )
+                for t, tr in self._hard_masks.items()
+                if tr.get("stack") is not None
+                and (tr.get("parent") is None or int(tr["parent"]) not in self._hard_masks)
+                and not _is_scenery_track(tr)
+            }
+            notes["main"] = max(size, key=lambda t: size[t]) if size else None
+        main: int | None = notes["main"]
+        return main
+
+    def _second_try_wanted(self, hard_stack: np.ndarray) -> bool:
+        """The main subject, or one LTX found in an earlier window. Not one it
+        has never seen and a second try did not help either (a parked car):
+        that would cost an LTX run in every window for nothing."""
+        if not bool(self.params.get("whole_second_try", True)) or self._track_scenery:
+            return False
+        notes, tid = self._notes(), int(self._track_id or 0)
+        if tid not in notes["seen"] and (tid != self._main_track() or tid in notes["no_help"]):
+            return False
+        return self._in_written_frames(hard_stack)
+
+    def _second_share(self, plate_stack: np.ndarray, hard_stack: np.ndarray) -> np.ndarray | None:
+        """This track's share of the window's second LTX run (run once, on the
+        first call), or None when that run failed. The first result stays what
+        every other object uses."""
+        if self._second_failed:
+            return None
+        first = (self._fg_work, self._owner, self._owner_ids, self.chunk_joins, self.params)
+        try:
+            if self._second is None:
+                cancel.stop_point()
+                _log.info(
+                    "LTX alpha: '%s' (track %s) is missing in this result: one more try with "
+                    "another seed.",
+                    self._track_label or "object",
+                    self._track_id,
+                )
+                self.params = {**self.params, "seed": int(self.params["seed"]) + 1}
+                self._fg_work = self._whole_frame_alpha(plate_stack)
+                owner, _ids = self._owner_map(hard_stack.shape[0])
+                self._second = (self._fg_work, owner)
+            self._fg_work, self._owner = self._second
+            return self._whole_frame_share(plate_stack, hard_stack)
+        except CancelledError:
+            raise
+        except (RuntimeError, OSError, ValueError, KeyError) as e:
+            cancel.stop_point()  # it broke while it was being stopped: no fallback
+            _log.warning("LTX alpha: the second try did not work (%s).", e)
+            self._second_failed = True
+            return None
+        finally:
+            self._fg_work, self._owner, self._owner_ids, self.chunk_joins, self.params = first
+
+    def _foreground_layer(self) -> np.ndarray:
+        """The foreground of this window, with whoever only the second try found."""
+        assert self._fg_work is not None
+        if self._second is None or not self._from_second:
+            return self._fg_work
+        fg, owner = self._second
+        out = self._fg_work.copy()
+        for tid in self._from_second:
+            if tid in self._owner_ids:
+                mine = owner == self._owner_ids.index(tid)
+                out[mine] = np.maximum(out[mine], fg[mine])
+        return out
+
+    def _simpler(self) -> list[dict[str, Any]]:
+        """Matted without LTX, of the subjects it should have found: the main
+        one, and those it did find in some window."""
+        notes = self._notes()
+        if not notes["plain"]:
+            return []
+        want = {*notes["seen"], self._main_track()}
+        return [
+            {"id": t, "object": name, "frames": list(fr)}
+            for t, name, fr in notes["plain"]
+            if t in want
+        ]
+
     def _reset_whole_frame(self) -> None:
         self._fg_work, self._owner, self._owner_ids = None, None, []
+        self._second, self._second_failed, self._from_second = None, False, []
         #: Objects of the last run that LTX did not see as foreground.
         self.unseen: list[str] = []
+        self.chunk_joins = []
 
     def _whole_frame_share(self, plate_stack: np.ndarray, hard_stack: np.ndarray) -> np.ndarray:
         """This track's share of the whole-frame LTX foreground."""
@@ -440,7 +650,11 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
                     for t in range(T)
                 ]
             )
-            return up * sam_gate(hard_stack, float(self.params["gate_frac"]))
+            return up * sam_gate(
+                hard_stack,
+                float(self.params["gate_frac"]),
+                method=str(self.params.get("gate_dilate", "kernel")),
+            )
         k = self._owner_ids.index(int(self._track_id))
         seam = float(self.params["seam_px"])
         out = np.zeros((T, H, W), np.float32)
@@ -469,6 +683,8 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
         acc = np.zeros((T, wh, ww), np.float32)
         wsum = np.zeros((T, 1, 1), np.float32)
         work = make_work_dir("laov_ltx_wf_")
+        prev: dict[int, np.ndarray] = {}
+        self.chunk_joins = []
         try:
             spans = chunk_spans(T, chunk, overlap)
             for ci, (s0, nf) in enumerate(spans):
@@ -497,12 +713,35 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
                     wh,
                     time.time() - t0,
                 )
+                tail: dict[int, np.ndarray] = {}
+                shared: list[int] = []
                 for j, k in enumerate(idx):
                     if j > 0 and idx[j - 1] == k:
                         continue  # padding frames
                     w = crossfade_weight(j, nf, overlap, ci == 0, ci == len(spans) - 1)
                     acc[k] += w * raw[j]
                     wsum[k] += w
+                    if k in prev:
+                        shared.append(k)
+                        prev[k] = np.stack([prev[k], raw[j]])
+                    if j >= nf - overlap:
+                        tail[k] = raw[j]  # what the next call overlaps
+                if shared:
+                    iou, da = chunk_agreement(
+                        [prev[k][0] for k in shared], [prev[k][1] for k in shared]
+                    )
+                    self.chunk_joins.append((self._first + shared[0], iou, da))
+                    _log.info(
+                        "LTX alpha (whole frame): chunks %d/%d agree over frames %d-%d: "
+                        "IoU %.3f, mean |dA| %.4f",
+                        ci,
+                        ci + 1,
+                        self._first + shared[0],
+                        self._first + shared[-1],
+                        iou,
+                        da,
+                    )
+                prev = tail
                 shutil.rmtree(d, ignore_errors=True)
         finally:
             shutil.rmtree(work, ignore_errors=True)
@@ -544,6 +783,8 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
                         interpolation=cv2.INTER_NEAREST,
                     )
             dense.append(per)
+        connected = str(self.params.get("owner_rule", "nearest")).lower() == "connected"
+        n_conn = 0
         for i in range(T):
             ds = [
                 cv2.distanceTransform(1 - per[i], cv2.DIST_L2, 5)
@@ -557,7 +798,71 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
             near = np.argmin(d, 0)
             dmin = np.take_along_axis(d, near[None], 0)[0]
             owner[i] = np.where(dmin <= far, near, -1).astype(np.int16)
+            if connected:
+                n_conn += connected_owner(
+                    owner[i],
+                    self._fg_work[i],
+                    [per.get(i) for per in dense],
+                    d,
+                    fg_min=float(self.params.get("connected_fg_min", 0.1)),
+                    max_ratio=float(self.params.get("connected_max_ratio", 1.0)),
+                )
+        if n_conn:
+            _log.info(
+                "LTX alpha (whole frame): %d joined piece(s) given to the object they join "
+                "(owner_rule connected).",
+                n_conn,
+            )
+        if bool(self.params.get("held_objects", False)) and ids:
+            hands = self._hand_masks(ids, T, wh, ww)
+            n_held = 0
+            for i in range(T):
+                n_held += assign_held(
+                    owner[i],
+                    self._fg_work[i],
+                    [per.get(i) for per in dense],
+                    [h.get(i) for h in hands],
+                    contact_px=float(self.params.get("held_contact_px", 3.0)),
+                    rim_px=float(self.params.get("held_rim_px", 4.0)),
+                    fg_min=float(self.params.get("held_fg_min", 0.1)),
+                    min_px=int(self.params.get("held_min_px", 16)),
+                    max_ratio=float(self.params.get("held_max_ratio", 0.5)),
+                )
+            if n_held:
+                _log.info(
+                    "LTX alpha (whole frame): %d held piece(s) given to their holder.", n_held
+                )
         return owner, ids
+
+    def _hand_masks(self, ids: list[int], T: int, wh: int, ww: int) -> list[dict[int, np.ndarray]]:
+        """Per owner: the union of its hand parts per local frame, at working res."""
+        import cv2
+
+        wanted = {str(x).strip().lower() for x in (self.params.get("hand_labels") or [])}
+        out: list[dict[int, np.ndarray]] = [{} for _ in ids]
+        if not wanted:
+            return out
+        slot = {t: k for k, t in enumerate(ids)}
+        for tr in self._hard_masks.values():
+            p = tr.get("parent")
+            if p is None or int(p) not in slot:
+                continue
+            if str(tr.get("label", "") or "").strip().lower() not in wanted:
+                continue
+            st = tr.get("stack")
+            if st is None:
+                continue
+            per = out[slot[int(p)]]
+            for k, f in enumerate(tr.get("frames") or []):
+                li = int(f) - self._first
+                if 0 <= li < T and np.asarray(st[k]).any():
+                    m = cv2.resize(
+                        (np.asarray(st[k]) > 0).astype(np.uint8),
+                        (ww, wh),
+                        interpolation=cv2.INTER_NEAREST,
+                    )
+                    per[li] = m if li not in per else np.maximum(per[li], m)
+        return out
 
     def _trimap_gate(self, plate_stack: np.ndarray, hard_stack: np.ndarray) -> np.ndarray:
         """1 where ViTMatte's guided trimap is not certain background,
@@ -647,6 +952,8 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
         """Run report: LTX or its ViTMatte fallback, and the objects LTX did
         not see as foreground."""
         out: dict[str, Any] = {"extra": {"mode": str(self.params.get("mode", "whole_frame"))}}
+        dts = int(self.params.get("decode_temporal_size", 0))
+        out["extra"]["decode_temporal_size"] = "auto" if dts <= 0 else dts
         if self._comfy_ok is None:
             return out  # nothing was refined (no object to matte)
         if not self._comfy_ok:
@@ -655,6 +962,28 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
             out["fallbacks"] = [{"wanted": "ltx", "used": "vitmatte", "reason": self._comfy_msg}]
             return out
         out["engine"] = "ltx"
+        joins = list(getattr(self, "chunk_joins", None) or [])
+        if joins:
+            worst = min(joins, key=lambda j: j[1])
+            out["metrics"] = {
+                "ltx.chunk_join_iou_min": {"value": round(worst[1], 4), "frames": [worst[0]] * 2},
+                "ltx.chunk_join_dA_max": round(max(j[2] for j in joins), 5),
+            }
+            out["extra"]["chunk_joins"] = [
+                {"frame": f, "iou": round(i, 4), "mean_abs_dA": round(d, 5)} for f, i, d in joins
+            ]
+            low = float(self.params.get("chunk_join_warn_iou", 0.0) or 0.0)
+            bad = [j for j in joins if j[1] < low]
+            if bad:
+                out["warnings"] = [
+                    f"LTX chunks disagree at frame {f} (IoU {i:.2f}): check the matte there"
+                    for f, i, _d in bad
+                ]
+        if self._notes()["tries"]:
+            out["extra"]["second_tries"] = list(self._notes()["tries"])
+        simpler = self._simpler()
+        if simpler:
+            out["extra"]["simpler"] = simpler
         unseen = [str(u) for u in (getattr(self, "unseen", None) or [])]
         if unseen:
             out["fallbacks"] = [
@@ -802,7 +1131,9 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
                     "vae": ["3", 0],
                     "tile_size": 512,
                     "overlap": 64,
-                    "temporal_size": 64,
+                    "temporal_size": decode_temporal_size(
+                        nf, int(p.get("decode_temporal_size", 0))
+                    ),
                     "temporal_overlap": 8,
                 },
             },
@@ -854,18 +1185,11 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
             raise RuntimeError(
                 f"LTX alpha: ComfyUI refused the graph: {e.read().decode()[:1500]}"
             ) from e
-        deadline = time.time() + float(self.params["timeout_s"])
-        while True:
-            hist = json.load(urllib.request.urlopen(self._url(f"/history/{pid}"), timeout=60))
-            if pid in hist:
-                st = hist[pid].get("status", {})
-                if st.get("status_str") == "error":
-                    raise RuntimeError(f"LTX alpha: ComfyUI error: {json.dumps(st)[:1500]}")
-                if st.get("completed"):
-                    break
-            if time.time() > deadline:
-                raise RuntimeError(f"LTX alpha: ComfyUI took over {self.params['timeout_s']} s")
-            time.sleep(1.0)
+        try:
+            hist = self._wait_for(pid)
+        except cancel.StepStopped:
+            self._stop_prompt(pid)
+            raise
         out = []
         for im in hist[pid]["outputs"]["21"]["images"]:
             q = urllib.parse.urlencode(
@@ -875,6 +1199,44 @@ class LTXAlphaRefinerPass(RVMRefinerPass):
             img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
             out.append(img.astype(np.float32).mean(axis=2) / 255.0)
         return np.stack(out)[:nf]
+
+    def _wait_for(self, pid: str) -> dict[str, Any]:
+        """ComfyUI's history once our prompt is done."""
+        deadline = time.time() + float(self.params["timeout_s"])
+        while True:
+            hist = json.load(urllib.request.urlopen(self._url(f"/history/{pid}"), timeout=60))
+            if pid in hist:
+                st = hist[pid].get("status", {})
+                if st.get("status_str") == "error":
+                    raise RuntimeError(f"LTX alpha: ComfyUI error: {json.dumps(st)[:1500]}")
+                if st.get("completed"):
+                    return dict(hist)
+            if time.time() > deadline:
+                raise RuntimeError(f"LTX alpha: ComfyUI took over {self.params['timeout_s']} s")
+            cancel.pause(1.0)
+
+    def _stop_prompt(self, pid: str) -> None:
+        """End OUR prompt only: out of the waiting list, or interrupted when
+        it is the one running. Anything else in that ComfyUI goes on."""
+        try:
+            self._post("/queue", {"delete": [pid]})
+            with urllib.request.urlopen(self._url("/queue"), timeout=5) as r:
+                running = json.load(r).get("queue_running", [])
+            if any(len(job) > 1 and job[1] == pid for job in running):
+                # A recent ComfyUI checks the id itself; an older one ignores it.
+                self._post("/interrupt", {"prompt_id": pid})
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            _log.warning(
+                "LTX alpha: could not stop our job in ComfyUI (%s); it runs to its end.", e
+            )
+
+    def _post(self, path: str, body: dict[str, Any]) -> None:
+        req = urllib.request.Request(
+            self._url(path),
+            data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        urllib.request.urlopen(req, timeout=5).close()
 
     def _free(self) -> None:
         """Unload LTX from ComfyUI's VRAM (the server keeps running)."""
@@ -1080,22 +1442,130 @@ def ltx_cache_key(
     sent, the working size, the seed and the model files used."""
     h = hashlib.sha1()
     keep = ("seed", "unet", "lora", "video_vae", "audio_vae", "text_encoder")
-    h.update(
-        json.dumps(
-            {
-                "ww": ww,
-                "wh": wh,
-                "nf": nf,
-                "params": {k: str(params.get(k, "")) for k in keep},
-                "models": {k: list(v) for k, v in sorted(models.items())},
-                "sigmas": _SIGMAS,
-            },
-            sort_keys=True,
-        ).encode()
-    )
+    key: dict[str, Any] = {
+        "ww": ww,
+        "wh": wh,
+        "nf": nf,
+        "params": {k: str(params.get(k, "")) for k in keep},
+        "models": {k: list(v) for k, v in sorted(models.items())},
+        "sigmas": _SIGMAS,
+    }
+    dts = decode_temporal_size(nf, int(params.get("decode_temporal_size", 0)))
+    if dts != DECODE_TEMPORAL_SIZE:
+        # Only a decode that differs from the old fixed one changes the key:
+        # caches written before this setting existed stay valid.
+        key["decode_t"] = dts
+    h.update(json.dumps(key, sort_keys=True).encode())
     for f in sorted(folder.glob("*.png")):
         h.update(f.read_bytes())
     return h.hexdigest()[:20]
+
+
+def decode_temporal_size(nf: int, size: int) -> int:
+    """`temporal_size` of the VAE decode for an `nf`-frame call: `size`, or
+    with `size` <= 0 the whole call in one temporal tile (`nf` rounded up to
+    a multiple of 8, never below the old fixed 64)."""
+    if size > 0:
+        return int(size)
+    return max(DECODE_TEMPORAL_SIZE, 8 * ((max(nf, 1) + 7) // 8))
+
+
+def assign_held(
+    owner: np.ndarray,
+    fg: np.ndarray,
+    bodies: Sequence[np.ndarray | None],
+    hands: Sequence[np.ndarray | None],
+    *,
+    contact_px: float = 3.0,
+    rim_px: float = 0.0,
+    fg_min: float = 0.1,
+    min_px: int = 16,
+    max_ratio: float = 0.5,
+) -> int:
+    """Held-object rule on one frame's owner map (in place).
+
+    `owner`: (h, w) int16 owner index per pixel (-1 = none), from the nearest
+    rule. `fg`: (h, w) foreground alpha. `bodies[k]` / `hands[k]`: owner k's
+    SAM mask and the union of its hand parts (uint8, or None on this frame).
+
+    Every connected piece of foreground that no owner's mask covers goes
+    WHOLE to one owner: the only owner whose hands touch it, else the only
+    owner whose mask touches it (within `rim_px` + `contact_px`). Foreground
+    within `rim_px` of any mask is that object's own edge (a shoulder SAM
+    missed): it never joins a piece and keeps its nearest owner. A piece that
+    nobody touches, that several owners touch with no single hand on it, smaller than
+    `min_px`, or bigger than `max_ratio` x its holder's mask (water spray, the
+    ground: not something held) keeps its nearest owners. Returns the number
+    of pieces reassigned.
+    """
+    import cv2
+
+    h, w = owner.shape
+    covered = np.zeros((h, w), np.uint8)
+    for b in bodies:
+        if b is not None:
+            covered |= (b > 0).astype(np.uint8)
+
+    def grow(m: np.ndarray, px: float) -> np.ndarray:
+        r = int(round(px))
+        if r <= 0:
+            return m > 0
+        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+        return cv2.dilate(m, k) > 0
+
+    rim = grow(covered, rim_px)
+    loose = ((np.asarray(fg, np.float32) > fg_min) & ~rim).astype(np.uint8)
+    if not loose.any():
+        return 0
+    n, lab = cv2.connectedComponents(loose, connectivity=8)
+    if n <= 1:
+        return 0
+    reach = max(1.0, rim_px + contact_px)
+    size = np.bincount(lab.ravel(), minlength=n)
+
+    def touch(masks: Sequence[np.ndarray | None]) -> np.ndarray:
+        # (owners, pieces): loose pixels within `contact_px` of each mask.
+        t = np.zeros((len(masks), n), np.int64)
+        for k, m in enumerate(masks):
+            if m is None or not m.any():
+                continue
+            near = grow((m > 0).astype(np.uint8), reach)
+            t[k] = np.bincount(lab[near & (lab > 0)], minlength=n)
+        return t
+
+    by_hand = touch(hands)
+    by_body = touch(bodies)
+    body_px = [int(np.count_nonzero(b)) if b is not None else 0 for b in bodies]
+    moved = 0
+    for c in range(1, n):
+        if size[c] < min_px:
+            continue
+        holders = np.flatnonzero(by_hand[:, c])
+        if holders.size == 0:
+            holders = np.flatnonzero(by_body[:, c])
+        if holders.size != 1:
+            continue  # nobody, or ambiguous: the nearest rule stays
+        k = int(holders[0])
+        if max_ratio > 0 and size[c] > max_ratio * max(body_px[k], 1):
+            continue
+        owner[lab == c] = k
+        moved += 1
+    return moved
+
+
+def chunk_agreement(a: Sequence[np.ndarray], b: Sequence[np.ndarray]) -> tuple[float, float]:
+    """How two LTX calls agree on the frames they share: IoU of alpha > 0.5
+    (1.0 when both are empty) and mean |dA| over all the shared pixels."""
+    inter = union = 0
+    diff, px = 0.0, 0
+    for x, y in zip(a, b, strict=True):
+        xf, yf = np.asarray(x, np.float32), np.asarray(y, np.float32)
+        mx, my = xf > 0.5, yf > 0.5
+        inter += int(np.count_nonzero(mx & my))
+        union += int(np.count_nonzero(mx | my))
+        diff += float(np.abs(xf - yf).sum())
+        px += xf.size
+    return (inter / union if union else 1.0), (diff / px if px else 0.0)
 
 
 def chunk_spans(n: int, chunk: int, overlap: int) -> list[tuple[int, int]]:
@@ -1204,20 +1674,126 @@ def levels(raw: np.ndarray) -> np.ndarray:
     return np.clip((raw - lo) / max(float(hi - lo), 1e-3), 0.0, 1.0).astype(np.float32)
 
 
-def sam_gate(hard_stack: np.ndarray, frac: float) -> np.ndarray:
+def sam_gate(hard_stack: np.ndarray, frac: float, method: str = "kernel") -> np.ndarray:
     """Soft gate: each frame's SAM mask dilated by `frac` of the long edge,
-    feathered over half that."""
+    feathered over half that. `method` "distance" grows it with a distance
+    transform (same disc, cost independent of the radius)."""
     import cv2
 
     T, H, W = hard_stack.shape
     r = max(3, int(frac * max(H, W)))
-    ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+    ker = (
+        None
+        if method == "distance"
+        else cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+    )
     out = np.zeros((T, H, W), np.float32)
     for t in range(T):
         if hard_stack[t].any():
-            g = cv2.dilate((hard_stack[t] > 0).astype(np.float32), ker)
+            g: np.ndarray
+            if ker is None:
+                g = grow_disc(hard_stack[t], r).astype(np.float32)
+            else:
+                g = cv2.dilate((hard_stack[t] > 0).astype(np.float32), ker)
             out[t] = np.clip(cv2.GaussianBlur(g, (0, 0), r / 2), 0.0, 1.0)
     return out
 
 
-__all__ = ["LTXAlphaRefinerPass", "comfy_check"]
+def grow_disc(mask: np.ndarray, r: float) -> np.ndarray:
+    """`mask` grown by a disc of radius `r` px with a distance transform:
+    the cost does not grow with `r` (a disc kernel a few hundred px wide
+    takes minutes per shot). Bool (h, w)."""
+    import cv2
+
+    m = (np.asarray(mask) > 0).astype(np.uint8)
+    if r <= 0 or not m.any():
+        return m > 0
+    d = cv2.distanceTransform(1 - m, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+    return d <= float(r)
+
+
+def connected_owner(
+    owner: np.ndarray,
+    fg: np.ndarray,
+    bodies: Sequence[np.ndarray | None],
+    dist: np.ndarray,
+    *,
+    fg_min: float = 0.1,
+    max_ratio: float = 1.0,
+) -> int:
+    """Overlap-first owner rule on one frame's owner map (in place).
+
+    `owner`: (h, w) int16 owner index per pixel (-1 = none) from the nearest
+    rule; `fg`: (h, w) foreground alpha; `bodies[k]`: owner k's SAM mask
+    (uint8, or None on this frame); `dist[k]`: distance to owner k's mask
+    (inf where it has none).
+
+    Foreground (alpha > `fg_min`) and the masks are cut into connected
+    pieces. In a piece that holds ONE owner's mask, every uncovered pixel
+    that has an owner goes to that owner, whoever is nearer (an outstretched
+    hand, a held prop); in a piece holding several owners' masks, each owned
+    pixel goes to the nearest of THOSE owners (an object outside the piece
+    never takes any of it); a piece with no mask keeps the nearest rule.
+    Pixels the nearest rule leaves unowned (past `far_frac`) stay unowned. A one-owner piece
+    whose uncovered foreground is bigger than `max_ratio` x the owner's mask
+    keeps the nearest rule (the floor, a reflection: not a limb or a prop).
+    Returns the number of pieces given whole to one owner.
+    """
+    import cv2
+
+    h, w = owner.shape
+    covered = np.zeros((h, w), np.int32)  # owner index + 1 per masked pixel
+    any_mask = np.zeros((h, w), bool)
+    body_px: list[int] = []
+    for k, b in enumerate(bodies):
+        if b is None:
+            body_px.append(0)
+            continue
+        on = np.asarray(b) > 0
+        covered[on & (covered == 0)] = k + 1
+        any_mask |= on
+        body_px.append(int(np.count_nonzero(on)))
+    if not any_mask.any():
+        return 0
+    region = ((np.asarray(fg, np.float32) > fg_min) | any_mask).astype(np.uint8)
+    n, lab = cv2.connectedComponents(region, connectivity=8)
+    if n <= 1:
+        return 0
+    loose = (region > 0) & ~any_mask
+    # (pieces, owners + 1): masked pixels of each owner in each piece.
+    hold = np.zeros((n, len(bodies) + 1), np.int64)
+    m = covered > 0
+    np.add.at(hold, (lab[m], covered[m]), 1)
+    extra = np.bincount(lab[loose], minlength=n)
+    whole = 0
+    for c in range(1, n):
+        if extra[c] == 0:
+            continue
+        owners = np.flatnonzero(hold[c, 1:])
+        if owners.size == 0:
+            continue  # no mask in it: the nearest rule stays
+        # Only WHO owns a pixel changes, never whether it has an owner: the
+        # nearest rule's `far_frac` still decides how far an object reaches
+        # (a reflection or a spray trail joined to a person stays unowned).
+        piece = (lab == c) & loose & (owner >= 0)
+        if not piece.any():
+            continue
+        if owners.size == 1:
+            k = int(owners[0])
+            if max_ratio > 0 and extra[c] > max_ratio * max(body_px[k], 1):
+                continue
+            owner[piece] = k
+            whole += 1
+            continue
+        sub = dist[owners][:, piece]
+        owner[piece] = owners[np.argmin(sub, 0)].astype(np.int16)
+    return whole
+
+
+__all__ = [
+    "LTXAlphaRefinerPass",
+    "chunk_agreement",
+    "comfy_check",
+    "connected_owner",
+    "grow_disc",
+]

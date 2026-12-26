@@ -15,7 +15,8 @@ px) the warp is rejected and the raw value is kept. This closes ~70% of the
 per-frame flicker seen in DA V2 / DSINE without full video models (design §9).
 
 Design decisions:
-- v1 is one-sided (only looks at t-1). v2+ blends both neighbours.
+- v1 is one-sided (only looks at t-1). The two-sided window (3/5/7 frames,
+  median / mean / blend) is `post/temporal_stabilise.py`, opt-in per pass.
 - Works on any channel name declared in `applied_to`. A channel absent at
   frame t-1 falls through untouched (covers clip endpoints).
 - Requires both `forward_flow` at t-1 and `backward_flow` at t from the
@@ -178,7 +179,8 @@ def _fb_occlusion(
     bc = torch.from_numpy(bwd_cur.astype(np.float32, copy=False))[None]
     scale = 1.0
     if inference_resolution:
-        scale = max(max(h, w) / float(inference_resolution), 1e-6)
+        # The flow passes never enlarge a plate smaller than their target size.
+        scale = max(max(h, w) / float(inference_resolution), 1.0)
     # The round trip starts at frame t: bwd_cur first, then fwd_prev sampled
     # where it lands.
     occlusion = fb_occlusion_ramp(

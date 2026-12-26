@@ -26,12 +26,12 @@ licensed, kept verbatim with its LICENSE alongside) and load through it.
 Licence
 -------
 
-NormalCrafter's own code is MIT and the retrained weights are Apache-2.0,
-but the UNet inherits Stable Video Diffusion's architecture + initial
-weights — so the combined package is effectively SVD-NC (non-commercial).
-For internal pipelines that's fine. The pass declares
-`commercial_use=False` and the CLI gates it behind
-`--allow-noncommercial`.
+NormalCrafter's own code is MIT and its page labels the weights Apache-2.0.
+They are fine-tuned from Stable Video Diffusion XT, which is under the
+Stability AI Community License: paid work is free up to a yearly revenue
+limit, after a free registration. The pass follows those terms
+(`License.conditions`). The licence and its notice ship with the app in
+`live_action_aov/licences/stability_ai_community/`.
 
 Outputs (spec §5.1, channels.py)
 --------------------------------
@@ -73,15 +73,20 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import cancel
+from live_action_aov.core.device import pick_device
 from live_action_aov.core.pass_base import (
     ChannelSpec,
+    DeviceSupport,
     License,
+    MacSupport,
     PassType,
     TemporalMode,
     UtilityPass,
 )
 from live_action_aov.core.runtime_env import load_local_first
 from live_action_aov.io.channels import CH_N_X, CH_N_Y, CH_N_Z
+from live_action_aov.licences import STABILITY
 from live_action_aov.passes.normals.dsine import _convert_axes
 
 
@@ -89,17 +94,18 @@ class NormalCrafterPass(UtilityPass):
     name = "normalcrafter"
     version = "0.2.0"
     license = License(
-        spdx="MIT+Apache-2.0+SVD-NC",
-        commercial_use=False,
+        spdx="MIT+Apache-2.0+SVD-Community",
+        commercial_use=True,
         commercial_tool_resale=False,
+        conditions=STABILITY.line,
+        terms_url=STABILITY.url,
         notes=(
-            "NormalCrafter is built on Stable Video Diffusion, whose "
-            "commercial terms are non-permissive. NormalCrafter's own "
-            "code is MIT and the retrained weights are Apache-2.0, but "
-            "the package inherits SVD-NC restrictions. Gated behind "
-            "--allow-noncommercial."
+            "NormalCrafter's code is MIT and its page labels the weights Apache-2.0. "
+            "Its base model, Stable Video Diffusion, follows the Stability AI Community "
+            "License. Powered by Stability AI."
         ),
     )
+    device_support = DeviceSupport(mac=MacSupport.UNAVAILABLE, mac_notes="fp16 video diffusion.")
     pass_type = PassType.GEOMETRIC
     temporal_mode = TemporalMode.VIDEO_CLIP
     temporal_window = 14
@@ -167,7 +173,7 @@ class NormalCrafterPass(UtilityPass):
         except ImportError as e:
             raise RuntimeError(
                 "NormalCrafter requires the `diffusers` package. "
-                "Install via: pip install live-action-aov[normalcrafter]"
+                "Close the app and run update.bat (update.sh on Linux): it installs what is missing."
             ) from e
         import torch
         from diffusers import AutoencoderKLTemporalDecoder
@@ -209,7 +215,7 @@ class NormalCrafterPass(UtilityPass):
             variant="fp16" if use_fp16 else None,
         )
 
-        self._device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self._device = pick_device(self.device_support)
         self._dtype = weight_dtype
 
         offload = self.params.get("cpu_offload")
@@ -226,6 +232,7 @@ class NormalCrafterPass(UtilityPass):
             pass
 
         self._pipeline = pipe
+        cancel.stops_in(pipe.unet)
 
     # ------------------------------------------------------------------
     # Stubs — the UtilityPass base still expects these; VIDEO_CLIP drives
@@ -255,6 +262,7 @@ class NormalCrafterPass(UtilityPass):
         # 1. Read plate frames into a (N, H, W, 3) float32 [0, 1] stack.
         frames_float: list[np.ndarray] = []
         for f in range(first, last + 1):
+            cancel.stop_point()
             arr, _ = reader.read_frame(f)
             frames_float.append(np.clip(arr, 0.0, 1.0).astype(np.float32, copy=False))
         stack_f = np.stack(frames_float, axis=0)
@@ -361,12 +369,14 @@ class NormalCrafterPass(UtilityPass):
         assert self._pipeline is not None
 
         generator = torch.Generator(device=self._device).manual_seed(int(self.params["seed"]))
+        # A clip shorter than the window is one window (the pipeline finds none).
+        window = min(int(self.params["window_size"]), len(frames_pil))
         with torch.inference_mode():
             result = self._pipeline(
                 frames_pil,
                 decode_chunk_size=int(self.params["decode_chunk_size"]),
-                time_step_size=int(self.params["time_step_size"]),
-                window_size=int(self.params["window_size"]),
+                time_step_size=min(int(self.params["time_step_size"]), window),
+                window_size=window,
                 generator=generator,
             )
         frames = result.frames[0]  # (N, H, W, 3), range (-1, 1)

@@ -7,12 +7,20 @@ without any real AI inference plugin installed (Phase 0 exit criterion).
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
 
 from live_action_aov.core.registry import get_registry
 from tests.support.noop_pass import NoOpPass
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """The default run (`not gpu`) does not see the graphics card at all, like
+    on CI: somebody else may be using it. `-m gpu` and `-m ""` do."""
+    if config.option.markexpr == "not gpu":
+        os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -52,3 +60,27 @@ def _no_depth_order(monkeypatch: pytest.MonkeyPatch) -> None:
     from live_action_aov.passes.matte.sam3 import SAM3MattePass
 
     monkeypatch.setattr(SAM3MattePass, "_depth_nearness", lambda self, frames, first: {})
+
+
+@pytest.fixture(autouse=True)
+def _no_ollama(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test talks to the Ollama of the machine it runs on (the ones about
+    HTTP bring their own server)."""
+    if request.module.__name__.endswith("test_suggest_names"):
+        return
+    from live_action_aov.core.suggest_names import OllamaNamer
+
+    monkeypatch.setattr(OllamaNamer, "problem", lambda self: "No Ollama in unit tests.")
+
+
+@pytest.fixture(autouse=True)
+def _own_central_logs(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The app keeps its newest run logs in one folder per user; test runs
+    must not push the artist's own out of it."""
+    from live_action_aov.core import logging_setup
+
+    logs = tmp_path_factory.getbasetemp() / "central_logs"
+    logs.mkdir(exist_ok=True)
+    monkeypatch.setattr(logging_setup, "get_log_dir", lambda: logs)

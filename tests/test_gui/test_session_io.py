@@ -36,7 +36,11 @@ def _full_shot(folder: Path) -> ShotState:
         resolution=(2048, 1080),
         pixel_aspect=2.0,
         detected=DetectedColorspace(
-            detected="arri_logc4", reason="camera metadata", confident=True
+            detected="arri_logc4",
+            reason="camera metadata",
+            confident=True,
+            source="camera metadata",
+            choices=("arri_logc4", "acescg"),
         ),
         override="acescg",
         current_frame=1006,
@@ -50,6 +54,7 @@ def _full_shot(folder: Path) -> ShotState:
         refine_all_masks=True,
         refiner_outline=True,
         small_objects="max",
+        crowd_mode=True,
         refiner_model="ZhengPeng7/BiRefNet-matting",
         default_engine="rvm",
         preview_refiner="vitmatte",
@@ -90,6 +95,7 @@ def test_shot_dict_roundtrip_preserves_everything(tmp_path: Path) -> None:
     assert restored.detected is not None
     assert restored.detected.detected == "arri_logc4"
     assert restored.detected.confident is True
+    assert restored.detected == original.detected
     assert restored.override == "acescg"
     assert restored.current_frame == 1006
     assert restored.view_mode == "compare"
@@ -101,6 +107,7 @@ def test_shot_dict_roundtrip_preserves_everything(tmp_path: Path) -> None:
     assert restored.refine_all_masks is True
     assert restored.refiner_outline is True
     assert restored.small_objects == "max"
+    assert restored.crowd_mode is True
     assert restored.refiner_model == "ZhengPeng7/BiRefNet-matting"
     assert restored.default_engine == "rvm"
     assert restored.preview_refiner == "vitmatte"

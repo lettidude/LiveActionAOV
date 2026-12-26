@@ -20,6 +20,8 @@ Detection ladder, first match wins:
      colour information, so that value is reported as NOT confident, and
      it is read AFTER the chromaticities: reading it first turned every
      ACEScg plate into lin_rec709 (field report 2026-10-28).
+     When the caller passes the plate's names, a colourspace written there
+     (`io.colorspace_name`) comes before this default, always as a guess.
   5. Pixel-range heuristic (max < ~2.0 and median near 0.5) →
      "inferred from pixel-range heuristic (display-referred)"
   6. Default fallback → "no signal — defaulting to lin_rec709"
@@ -36,6 +38,8 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
+
+from live_action_aov.io.colorspace_name import NameHint, colorspace_from_name
 
 # Supported colorspace names. The UI dropdown renders these plus `auto`.
 # Log spaces are grouped after the linear/display set so the dropdown
@@ -63,6 +67,10 @@ _ACES_AP0_PRIMARIES = (0.7347, 0.2653, 0.0, 1.0, 0.0001, -0.0770, 0.32168, 0.337
 _REC709_PRIMARIES = (0.640, 0.330, 0.300, 0.600, 0.150, 0.060, 0.3127, 0.3290)
 
 
+#: `source` of an answer read from the plate's name.
+_FROM_NAME = "from the name"
+
+
 @dataclass(frozen=True)
 class DetectedColorspace:
     """Result of auto-detecting a plate's colorspace.
@@ -76,11 +84,30 @@ class DetectedColorspace:
         confident: True if the detection is from a positively identified
                    tag or chromaticity match; False if it's a heuristic
                    fallback that the user should double-check.
+        source:   Where the answer comes from, in two or three words, for
+                  the dropdown ("camera metadata", "the name", ...).
+        choices:  Not empty = only the artist can tell: the colourspaces to
+                  choose from. `detected` is then a stand-in for the preview.
     """
 
     detected: str
     reason: str
     confident: bool
+    source: str = ""
+    choices: tuple[str, ...] = ()
+
+    @property
+    def named(self) -> bool:
+        """The plate's own name gives one clear answer."""
+        return self.source == _FROM_NAME and not self.choices
+
+    def short_label(self) -> str:
+        """The dropdown's "auto" line. A guess carries a question mark."""
+        if self.choices:
+            return f"auto: please choose ({' or '.join(self.choices)}?)"
+        mark = "" if self.confident else "?"
+        source = f" ({self.source})" if self.source else " (a guess)" if mark else ""
+        return f"auto: {self.detected}{mark}{source}"
 
 
 def detect_colorspace(
@@ -88,11 +115,24 @@ def detect_colorspace(
     sample_pixels: np.ndarray | None = None,
     *,
     fallback: str = "lin_rec709",
+    image_format: str | None = None,
+    names: tuple[str, ...] = (),
 ) -> DetectedColorspace:
     """Detect the colorspace of an EXR from its header attrs + optional
     pixel sample. Returns a structured result with the detected value,
     a human-readable reason for the UI, and a confidence flag.
+
+    `image_format` (`png`, `jpg`, `tiff`; None = EXR) marks an integer
+    still format: its sRGB tag is OpenImageIO's reading of the format, a
+    guess the artist checks, not a confident answer.
+
+    `names` (file pattern, folder name) lets a colourspace written there stand
+    in for a header that says nothing. EXR only; real tags always win.
     """
+    # Frames decoded from a movie (`io.movie_ingest`): the movie's own
+    # colour tags decide, always as a guess (tags can lie).
+    if "laov:source_movie" in attrs:
+        return _detect_movie_frames(attrs, sample_pixels, fallback)
     # Ladder step 0: camera metadata wins over `oiio:ColorSpace`.
     # ARRI Raw / Sony X-OCN exports routinely ship with a LYING
     # `oiio:ColorSpace = 'lin_rec709'` header (OIIO's default stamp)
@@ -115,6 +155,7 @@ def detect_colorspace(
                 detected=normalized,
                 reason=f"from `{key}` header = {v!r}",
                 confident=True,
+                source="file header",
             )
 
     # Ladder step 2: ACES container EXR (SMPTE ST 2065-4) is ACES2065-1.
@@ -123,6 +164,7 @@ def detect_colorspace(
             detected="aces2065_1",
             reason="from `acesImageContainerFlag` header (ACES container)",
             confident=True,
+            source="file header",
         )
 
     # Ladder step 3-4: chromaticity-primary inference.
@@ -140,14 +182,31 @@ def detect_colorspace(
                 detected=name,
                 reason=f"inferred from chromaticities primaries ({primaries_label})",
                 confident=True,
+                source="file header",
             )
 
     # Ladder step 4: OIIO's own tag. Anything but its default stamp is a
     # real tag (e.g. written by oiiotool); the default is a guess.
     v = attrs.get("oiio:ColorSpace")
-    if isinstance(v, str) and v:
+    if image_format and isinstance(v, str) and v:
         normalized = _normalize_colorspace_name(v)
-        default_stamp = normalized in ("lin_rec709", "linear")
+        return DetectedColorspace(
+            detected=normalized,
+            reason=(
+                f"{image_format.upper()} frames read as {v!r} - the usual meaning of "
+                "this format, not a promise: check the picture"
+            ),
+            confident=False,
+            source=f"usual for {image_format.upper()}",
+        )
+    normalized = _normalize_colorspace_name(v) if isinstance(v, str) and v else ""
+    default_stamp = normalized in ("lin_rec709", "linear")
+    if default_stamp or not normalized:
+        # The file says nothing: the plate's own name may.
+        hint = colorspace_from_name(*names)
+        if hint is not None and image_format is None:
+            return _from_name(hint, sample_pixels, normalized or fallback)
+    if normalized:
         return DetectedColorspace(
             detected=normalized,
             reason=(
@@ -160,6 +219,7 @@ def detect_colorspace(
                 )
             ),
             confident=not default_stamp,
+            source="the file does not say" if default_stamp else "file header",
         )
 
     # Ladder step 5: pixel-range heuristic — soft confidence.
@@ -173,6 +233,80 @@ def detect_colorspace(
         detected=fallback,
         reason=f"no signal in header — defaulting to {fallback}",
         confident=False,
+        source="the file does not say",
+    )
+
+
+def _from_name(hint: NameHint, pixels: np.ndarray | None, stand_in: str) -> DetectedColorspace:
+    """A colourspace read from the plate's name: always a guess, and a question
+    when the name fits more than one or the picture contradicts it."""
+    choices, why = hint.choices, ""
+    if hint.clear and "log" in hint.choices[0] and _brighter_than_log(pixels):
+        choices = (hint.choices[0], stand_in)
+        why = ", but the picture is brighter than a log plate can be"
+    if len(choices) == 1:
+        return DetectedColorspace(
+            detected=choices[0],
+            reason=f"the name says {hint.said}, the file itself does not say: check the picture",
+            confident=False,
+            source=_FROM_NAME,
+        )
+    return DetectedColorspace(
+        detected=stand_in,
+        reason=(
+            f"the name says {hint.said}{why}. It can be {' or '.join(choices)}: choose one. "
+            f"Shown as {stand_in} until then"
+        ),
+        confident=False,
+        source=_FROM_NAME,
+        choices=choices,
+    )
+
+
+def _brighter_than_log(pixels: np.ndarray | None) -> bool:
+    """Camera log codes stop at 1.0; a linear plate's highlights do not."""
+    if pixels is None or pixels.size == 0:
+        return False
+    values = pixels[..., :3][np.isfinite(pixels[..., :3])]
+    return (
+        bool(values.size)
+        and float(np.quantile(values[:: max(1, values.size // 50000)], 0.999)) > 1.1
+    )
+
+
+def _detect_movie_frames(
+    attrs: dict[str, Any], sample_pixels: np.ndarray | None, fallback: str
+) -> DetectedColorspace:
+    tags = str(attrs.get("laov:movie_colour_tags", "") or "no colour tags")
+    name = str(attrs.get("laov:movie_colorspace", "") or "")
+    if name and attrs.get("laov:movie_colorspace_from") == "camera file":
+        return DetectedColorspace(
+            detected=name,
+            reason="from the camera's XML file next to the movie - check the picture",
+            confident=False,
+            source="camera file",
+        )
+    if name:
+        return DetectedColorspace(
+            detected=name,
+            reason=f"from the movie's colour tags ({tags}) - movie tags can be wrong: check the picture",
+            confident=False,
+            source="movie tags",
+        )
+    if sample_pixels is not None and sample_pixels.size > 0:
+        guess = _guess_from_pixel_range(sample_pixels)
+        if guess is not None:
+            return DetectedColorspace(
+                detected=guess.detected,
+                reason=f"movie with {tags}; {guess.reason}",
+                confident=False,
+                source=guess.source,
+            )
+    return DetectedColorspace(
+        detected="rec709_display",
+        reason=f"movie with {tags} - assumed Rec.709 video: check the picture",
+        confident=False,
+        source="usual for a movie",
     )
 
 
@@ -274,6 +408,7 @@ def _detect_from_camera_metadata(attrs: dict[str, Any]) -> DetectedColorspace | 
                     detected=canonical,
                     reason=f"camera metadata: `{key}` = {value!r} -> {label}",
                     confident=True,
+                    source="camera metadata",
                 )
     return None
 
@@ -341,6 +476,7 @@ def _guess_from_pixel_range(pixels: np.ndarray) -> DetectedColorspace | None:
                 "looks display-referred but header gave no signal"
             ),
             confident=False,
+            source="from the pixels",
         )
     # Scene-linear: super-whites or a dark median.
     if p99 > 1.2 or p50 < 0.15:
@@ -351,6 +487,7 @@ def _guess_from_pixel_range(pixels: np.ndarray) -> DetectedColorspace | None:
                 "looks scene-linear but header gave no signal"
             ),
             confident=False,
+            source="from the pixels",
         )
     return None
 

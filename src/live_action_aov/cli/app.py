@@ -16,11 +16,12 @@ Phase 4 fleshes this out with discover / analyze / run / preflight / models.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import signal
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 from rich.console import Console
@@ -29,8 +30,13 @@ from rich.table import Table
 import live_action_aov
 from live_action_aov.cli.models_cmd import models_app
 from live_action_aov.core.cancel import CancelledError, CancelToken
+from live_action_aov.core.earlier_run import EarlierRun, EarlierRunError, open_run
 from live_action_aov.core.job import Job, PassConfig, Shot
-from live_action_aov.core.output_layout import next_version_dir, plate_sibling_dir
+from live_action_aov.core.output_layout import (
+    latest_version_dir,
+    next_version_dir,
+    plate_sibling_dir,
+)
 from live_action_aov.core.pass_base import License
 from live_action_aov.core.registry import get_registry
 from live_action_aov.core.work_dir import set_work_root
@@ -104,8 +110,9 @@ def main_callback(
 
 # Commercial-safe default set a typical run uses - what `prefetch` warms
 # when no explicit list is given, and what the portable build carries.
-# Not in it on purpose: DSINE (non-commercial licence) and RVM (GPL-3.0 code:
-# fetched from its repository at first use, never bundled).
+# Not in it on purpose: DSINE (research-only licence), NormalCrafter (paid work
+# has conditions) and RVM (GPL-3.0 code: fetched from its repository at first
+# use, never bundled).
 _DEFAULT_PREFETCH = [
     "depth_anything_v2",
     "video_depth_anything",
@@ -152,7 +159,7 @@ def _warn_uncovered_passes(covered: list[str]) -> None:
             continue
         cls = registry.get_pass(name)
         has_weights = any("_load_model" in c.__dict__ for c in cls.__mro__ if c is not UtilityPass)
-        if has_weights and cls.declared_license().commercial_use:
+        if has_weights and cls.declared_license().level == "free":
             missing.append(name)
     if missing:
         console.print(
@@ -164,9 +171,37 @@ def _warn_uncovered_passes(covered: list[str]) -> None:
 
 
 def _restricted_licence(cls: type) -> bool:
-    """Non-commercial or GPL: never fetched by `prefetch --all` without an explicit yes."""
+    """Research-only or GPL: never fetched by `prefetch --all` without an explicit yes."""
     lic: License = cls.declared_license()  # type: ignore[attr-defined]
     return (not lic.commercial_use) or lic.spdx.upper().startswith(("GPL", "AGPL", "LGPL"))
+
+
+def _print_conditions(names: list[str]) -> None:
+    """One line per pass whose licence has conditions for paid work."""
+    for name in dict.fromkeys(names):
+        lic = get_registry().get_pass(name).declared_license()
+        if lic.level == "conditions":
+            console.print(f"{name} - {lic.conditions} ({lic.terms_url})", highlight=False)
+
+
+def _licence_gate(pass_names: list[str], allow_noncommercial: bool) -> None:
+    """Stop (exit 2) on a research-only pass without the flag; print the
+    conditions of the passes that have some."""
+    registry = get_registry()
+    blocked = []
+    for name in pass_names:
+        lic = registry.get_pass(name).declared_license()
+        if lic.level == "research" and not allow_noncommercial:
+            blocked.append(f"  - {name} ({lic.spdx})")
+    if blocked:
+        console.print(
+            "[red]These passes are for research only, not for paid work:[/red]\n"
+            + "\n".join(blocked)
+            + "\nTo run them for that, add --allow-noncommercial. For paid work, pick another "
+            "pass: `liveaov plugins list` shows them."
+        )
+        raise typer.Exit(code=2)
+    _print_conditions(pass_names)
 
 
 @app.command("prefetch")
@@ -185,14 +220,22 @@ def prefetch(
         typer.Option(
             "--all",
             help="Prefetch every registered pass (incl. heavy backends), except the "
-            "non-commercial and GPL ones unless --include-restricted.",
+            "research-only and GPL ones unless --include-restricted.",
+        ),
+    ] = False,
+    free_only: Annotated[
+        bool,
+        typer.Option(
+            "--free-only",
+            help="With --all: also leave out the passes whose licence has conditions for "
+            "paid work (used by the portable build).",
         ),
     ] = False,
     include_restricted: Annotated[
         bool,
         typer.Option(
             "--include-restricted",
-            help="With --all: also fetch the non-commercial and GPL passes (their "
+            help="With --all: also fetch the research-only and GPL passes (their "
             "licences are printed first).",
         ),
     ] = False,
@@ -218,7 +261,7 @@ def prefetch(
         if restricted and not include_restricted:
             names = [n for n in names if n not in restricted]
             console.print(
-                "[yellow]Not fetched (non-commercial or GPL licence):[/yellow] "
+                "Not fetched (research-only or GPL licence): "
                 f"{', '.join(restricted)}.\nRead their licences with `liveaov models list`, "
                 "then fetch them with `liveaov models download <id> --accept-licence <id>` "
                 "or `liveaov prefetch --all --include-restricted`."
@@ -229,6 +272,10 @@ def prefetch(
                 console.print(
                     f"[yellow]{n}[/yellow]: {lic.spdx} - {lic.notes or 'see its licence'}"
                 )
+        if free_only:
+            names = [
+                n for n in names if registry.get_pass(n).declared_license().level != "conditions"
+            ]
     elif passes:
         names = [p.strip() for p in passes.split(",") if p.strip()]
     else:
@@ -238,6 +285,7 @@ def prefetch(
         # offline. (Only for the default set - explicit --passes/--all are
         # the user's own selection.)
         _warn_uncovered_passes(names)
+    _print_conditions([n for n in names if n in registry.list_passes()])
 
     ok: list[str] = []
     failed: list[tuple[str, str]] = []
@@ -294,7 +342,7 @@ def plugins_list(
         try:
             lic: License = cls.declared_license()
             lic_str = lic.spdx
-            commercial = "yes" if lic.commercial_use else "no"
+            commercial = {"free": "yes", "conditions": "terms", "research": "no"}[lic.level]
         except Exception:
             lic_str = "?"
             commercial = "?"
@@ -302,6 +350,7 @@ def plugins_list(
         pt_str = str(pt.value) if pt is not None and hasattr(pt, "value") else str(pt or "?")
         table.add_row(name, pt_str, lic_str, commercial)
     console.print(table)
+    _print_conditions(names)
 
 
 # ---------------------------------------------------------------------------
@@ -309,9 +358,35 @@ def plugins_list(
 # ---------------------------------------------------------------------------
 
 
+def parse_pass_params(items: list[str]) -> dict[str, dict[str, Any]]:
+    """`["cryptomatte.proxy_upscale=nearest", ...]` -> `{pass: {param: value}}`.
+    A value is JSON when it parses (`2`, `true`, `[1, 2]`), else text."""
+    out: dict[str, dict[str, Any]] = {}
+    for item in items:
+        key, sep, raw = item.partition("=")
+        pass_name, dot, param = key.strip().partition(".")
+        if not sep or not dot or not pass_name or not param:
+            raise ValueError(f"--set wants <pass>.<param>=<value>, got {item!r}")
+        try:
+            value: Any = json.loads(raw)
+        except ValueError:
+            value = raw
+        out.setdefault(pass_name, {})[param.strip()] = value
+    return out
+
+
 @app.command("run-shot")
 def run_shot(
-    folder: Annotated[Path, typer.Argument(exists=True, file_okay=False, dir_okay=True)],
+    folder: Annotated[
+        Path,
+        typer.Argument(
+            exists=True,
+            file_okay=True,
+            dir_okay=True,
+            help="A plate folder (EXR, PNG, JPG or TIFF sequence) or a movie file "
+            "(.mov, .mp4...: converted once to frames in its shot folder).",
+        ),
+    ],
     passes: Annotated[
         str,
         typer.Option(
@@ -335,7 +410,7 @@ def run_shot(
         typer.Option(
             "--depth-backend",
             help="Backend for the semantic `depth` pass. Default: video_depth_steady "
-            "(metres that hold still over the shot; Apache-2.0 / MIT, commercial OK). "
+            "(Apache-2.0 / MIT, commercial OK; metres that hold still over the shot). "
             "The previous default is `depth_anything_v2`; `moge3` is sharp per frame.",
         ),
     ] = "video_depth_steady",
@@ -343,8 +418,11 @@ def run_shot(
         str,
         typer.Option(
             "--normals-backend",
-            help="Backend for the semantic `normals` pass. Default: moge3 (MIT; "
-            "sharp, stable). `dsine` is lighter but non-commercial.",
+            help="Backend for the semantic `normals` pass. Default: moge3 (MIT, "
+            "sharp, per frame). `normalcrafter` (MIT+Apache-2.0+SVD-Community) works on the "
+            "whole clip and wants a big card (32 GB class); paid work has conditions, printed "
+            "when it runs. `dsine` is lighter, "
+            "for research only.",
         ),
     ] = "moge3",
     matte_detector: Annotated[
@@ -359,20 +437,21 @@ def run_shot(
         str,
         typer.Option(
             "--refiner",
-            help="Refiner for the semantic `matte` pass. `rvm_refiner` (GPL-3.0: "
-            "its mattes can be delivered; default) or `matanyone2` "
-            "(NTU-S-Lab-1.0, NC).",
+            help="Refiner for the semantic `matte` pass. Default: vitmatte_refiner "
+            "(MIT+Apache-2.0, commercial OK). `rvm_refiner` (GPL-3.0-only; its "
+            "mattes are fine for paid work, the model is fetched from its own "
+            "repository). `matanyone2` (NTU-S-Lab-1.0) is for research only.",
         ),
-    ] = "rvm_refiner",
+    ] = "vitmatte_refiner",
     allow_noncommercial: Annotated[
         bool,
         typer.Option(
             "--allow-noncommercial",
-            help="Permit passes whose license disallows commercial use.",
+            help="Allow passes that are for research only.",
         ),
     ] = False,
     display_transform: Annotated[
-        bool,
+        bool | None,
         typer.Option(
             "--display-transform/--no-display-transform",
             help="Apply a clip-uniform display transform (auto-exposure + "
@@ -382,7 +461,7 @@ def run_shot(
             "unchanged. Exposure is analysed once per clip so there "
             "is no temporal flicker.",
         ),
-    ] = False,
+    ] = None,
     colorspace: Annotated[
         str | None,
         typer.Option(
@@ -439,6 +518,45 @@ def run_shot(
             "that many frames; `off` = always one go.",
         ),
     ] = "auto",
+    stabilise: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--stabilise",
+            help="Steady a pass over time with the motion pass: `PASS[=MODE[:WINDOW]]`, "
+            "repeatable. MODE median (default), mean, blend or median_mean (for mattes: "
+            "a median, then a mean; a real gap seen in one frame only can be partly "
+            "filled, and an object the mask switches on and off between frames goes "
+            "partly transparent on those frames); WINDOW 3, 5 (default) "
+            "or 7 frames. PASS is a pass of this run or depth / normals / matte. "
+            "Needs a motion pass (`flow`) in --passes. Off by default.",
+        ),
+    ] = None,
+    desqueeze: Annotated[
+        bool | None,
+        typer.Option(
+            "--desqueeze/--no-desqueeze",
+            help="Anamorphic plates (pixel aspect from the EXR header): run the passes "
+            "on square pixels and write them back at the plate's squeeze (default on; "
+            "--no-desqueeze keeps the plate's pixels). No effect on square pixels; skipped "
+            "when a camera solve or a splat is in the run.",
+        ),
+    ] = None,
+    tracker_proxy: Annotated[
+        bool,
+        typer.Option(
+            "--tracker-proxy",
+            help="Also write a quarter-size EXR per frame for trackers (`passes/tracker/`): "
+            "flow, its forward-backward error, Z and the mattes. Vectors in plate pixels.",
+        ),
+    ] = False,
+    flow_fb_error: Annotated[
+        bool,
+        typer.Option(
+            "--flow-fb-error",
+            help="The flow pass also writes its forward-backward error "
+            "(`motion_fb.x/y`, `back_fb.x/y`, plate pixels; 0 = reliable).",
+        ),
+    ] = False,
     stability_qc: Annotated[
         bool,
         typer.Option(
@@ -457,12 +575,45 @@ def run_shot(
             "are marked unreliable. Also used by the temporal smoothing.",
         ),
     ] = "absolute",
+    crowd: Annotated[
+        bool,
+        typer.Option(
+            "--crowd",
+            help="Crowd mode for the matte pass (SAM 3.1): the zoomed tiles of the frame are "
+            "tracked too, one ID per person in a dense crowd of small people. Much longer "
+            "matte run and a big GPU (32 GB class); for crowd shots only.",
+        ),
+    ] = False,
+    set_params: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--set",
+            help="A pass parameter, `<pass>.<param>=<value>` (repeatable), e.g. "
+            "`--set cryptomatte.proxy_upscale=nearest`. Values are read as JSON "
+            "(numbers, true/false, lists), else kept as text.",
+        ),
+    ] = None,
+    add_to: Annotated[
+        str | None,
+        typer.Option(
+            "--add-to",
+            help="Add the passes to an earlier run of this shot: `v003`, `latest` or its "
+            "folder. The run gets its own version with only the new passes, and its comp "
+            "reads both. Frames, crop, proxy and colour come from the earlier run. "
+            "For now: `splat_gsplat` (the 3D background).",
+        ),
+    ] = None,
 ) -> None:
-    """Run passes on the EXR sequence in `folder` and write sidecar EXRs."""
+    """Run passes on a plate (a sequence folder or a movie) and write sidecar EXRs."""
     fb_mode = flow_confidence.strip().lower()
     if fb_mode not in ("absolute", "relative"):
         console.print("[red]--flow-confidence wants `absolute` or `relative`.[/red]")
         raise typer.Exit(code=2)
+    try:
+        overrides = parse_pass_params(set_params or [])
+    except ValueError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=2) from None
     raw_names = [p.strip() for p in passes.split(",") if p.strip()]
     pass_names = _resolve_semantic_passes(
         raw_names,
@@ -471,25 +622,67 @@ def run_shot(
         matte_detector=matte_detector,
         refiner=refiner,
     )
-    registry = get_registry()
 
     # License gate - check before any I/O.
-    blocked: list[tuple[str, str]] = []
-    for name in pass_names:
-        cls = registry.get_pass(name)
-        lic = cls.declared_license()
-        if not lic.commercial_use and not allow_noncommercial:
-            blocked.append((name, lic.spdx))
-    if blocked:
-        lines = [f"  - {n} ({spdx})" for n, spdx in blocked]
-        console.print(
-            "[red]Refusing to run non-commercial passes without "
-            "--allow-noncommercial:[/red]\n" + "\n".join(lines)
-        )
-        raise typer.Exit(code=2)
+    _licence_gate(pass_names, allow_noncommercial)
 
-    # Discover the sequence - find one EXR, derive a `####` pattern.
+    # A movie: decode it once into its shot folder, then run on the frames.
+    shot_name = folder.name
+    shot_root: Path | None = None
+    if folder.is_file():
+        from live_action_aov.io.media_scan import is_movie
+        from live_action_aov.io.movie_ingest import (
+            SOURCE_DIR,
+            MovieError,
+            convert_movie,
+            movie_shot_root,
+        )
+
+        if not is_movie(folder):
+            console.print(f"[red]{folder.name}: give a plate folder or a movie file.[/red]")
+            raise typer.Exit(code=2)
+        shot_name = folder.stem
+        shot_root = out / shot_name if out is not None else movie_shot_root(folder)
+        console.print(f"[cyan]Movie[/cyan] {folder.name}: converting to frames")
+        try:
+            converted = convert_movie(folder, shot_root / SOURCE_DIR)
+        except MovieError as e:
+            console.print(f"[red]{e}[/red]")
+            raise typer.Exit(code=2) from None
+        if converted.reused:
+            console.print("  frames already converted, reusing them")
+        console.print(f"  frames in {converted.folder}")
+        console.print(f"  levels: {converted.levels}")
+        if converted.outdated_folder is not None:
+            console.print(
+                "[yellow]  An earlier version converted this movie with wrong levels or colours. Those "
+                f"frames are kept in {converted.outdated_folder}; this run does not use "
+                "them.[/yellow]"
+            )
+        folder = converted.folder
+
+    # Discover the sequence - find one plate frame, derive a `####` pattern.
     pattern, frame_range, resolution, pixel_aspect = _sniff_sequence(folder)
+    if shot_root is None:
+        shot_root = out / folder.name if out is not None else plate_sibling_dir(folder)
+    earlier: EarlierRun | None = None
+    if add_to:
+        try:
+            earlier = _earlier_run(add_to, shot_root)
+        except EarlierRunError as e:
+            console.print(f"[red]{e}[/red]")
+            raise typer.Exit(code=2) from None
+        # What is not asked for on the command line comes from that run.
+        shot_root = earlier.folder.parent
+        was = earlier.report.shot
+        first = was.frame_range[0] if first is None else first
+        last = was.frame_range[1] if last is None else last
+        inp = earlier.report.input
+        if display_transform is None and inp is not None:
+            display_transform = inp.display_transform
+        # The aspect may have been typed in the app over a file that says 1.0.
+        if inp is not None and inp.pixel_aspect is not None:
+            pixel_aspect = inp.pixel_aspect
     plate_first, plate_last = frame_range
     work_first = plate_first if first is None else int(first)
     work_last = plate_last if last is None else int(last)
@@ -509,6 +702,8 @@ def run_shot(
         except ValueError:
             console.print("[red]--crop wants four integers: x,y,w,h (plate pixels).[/red]")
             raise typer.Exit(code=2) from None
+    elif earlier is not None:
+        crop_box = earlier.report.shot.crop
     proxy_long_edge: int | None = None
     if proxy:
         if proxy.strip().lower() == "auto":
@@ -531,42 +726,80 @@ def run_shot(
             except ValueError:
                 console.print("[red]--proxy wants `auto` or a long edge in pixels.[/red]")
                 raise typer.Exit(code=2) from None
+    elif earlier is not None:
+        proxy_long_edge = earlier.report.shot.proxy_long_edge
     try:
         shot = Shot(
-            name=folder.name,
+            name=shot_name,
             folder=folder,
             proxy_long_edge=proxy_long_edge,
             window_frames=window,
             stability_qc=stability_qc,
-            apply_display_transform=display_transform,
+            apply_display_transform=bool(display_transform),
             colorspace=colorspace or "auto",
             sequence_pattern=pattern,
             frame_range=(work_first, work_last),
             resolution=resolution,
             pixel_aspect=pixel_aspect,
             passes_enabled=pass_names,
-            output_dir=next_version_dir(
-                out / folder.name if out is not None else plate_sibling_dir(folder)
-            ),
+            output_dir=next_version_dir(shot_root),
+            add_to=earlier.folder if earlier is not None else None,
             naming=naming or "",
             crop=crop_box,
+            tracker_proxy=tracker_proxy,
+            desqueeze=_default_desqueeze() if desqueeze is None else desqueeze,
         )
     except ValueError as e:
         console.print(f"[red]{e}[/red]")
         raise typer.Exit(code=2) from None
     moge3 = _moge3_outputs(raw_names, depth_backend=depth_backend, normals_backend=normals_backend)
+    unknown = sorted(set(overrides) - set(pass_names))
+    if unknown:
+        console.print(f"[red]--set names passes not in the run: {', '.join(unknown)}[/red]")
+        raise typer.Exit(code=2)
 
-    def _pass_config(n: str) -> PassConfig:
-        if n == "moge3":
-            return PassConfig(name=n, params=moge3)
-        if n in _FLOW_PASSES and fb_mode != "absolute":
-            return PassConfig(name=n, params={"fb_mode": fb_mode})
-        return PassConfig(name=n)
+    crowd_params: dict[str, Any] = {}
+    if crowd:
+        if "sam3_matte" in pass_names:
+            crowd_params = {"sam31_tiles": "on"}
+            console.print(
+                "[yellow]Crowd mode is on:[/yellow] expect a much longer matte run and a full "
+                "32 GB card (SAM 3.1 tracks every zoomed tile of the frame).",
+                highlight=False,
+            )
+        else:
+            console.print("[yellow]--crowd ignored:[/yellow] no sam3_matte pass in this run.")
 
-    job = Job(shot=shot, passes=[_pass_config(n) for n in pass_names])
+    def _run_pass_config(n: str) -> PassConfig:
+        pc = _pass_config(n, moge3, flow_fb_error, fb_mode)
+        if n == "sam3_matte" and crowd_params:
+            pc.params = {**pc.params, **crowd_params}
+        return pc
+
+    job = Job(shot=shot, passes=[_run_pass_config(n) for n in pass_names])
+    if stabilise:
+        try:
+            stab = _parse_stabilise(
+                stabilise,
+                pass_names,
+                depth_backend=depth_backend,
+                normals_backend=normals_backend,
+                matte_detector=matte_detector,
+                refiner=refiner,
+            )
+        except ValueError as e:
+            console.print(f"[red]{e}[/red]")
+            raise typer.Exit(code=2) from None
+        for pc in job.passes:
+            if pc.name in stab:
+                pc.params = {**pc.params, **stab[pc.name]}
+    # `--set` last: an explicit per-pass value wins over the options above.
+    for pc in job.passes:
+        if pc.name in overrides:
+            pc.params = {**pc.params, **overrides[pc.name]}
 
     console.print(
-        f"[cyan]Running[/cyan] {shot.name} frames {frame_range[0]}..{frame_range[1]} "
+        f"[cyan]Running[/cyan] {shot.name} frames {work_first}..{work_last} "
         f"with passes: {pass_names}"
     )
     # Install a SIGINT handler that flips a CancelToken instead of
@@ -602,6 +835,9 @@ def run_shot(
         # (128 + signal number). Lets shell scripts distinguish
         # user-cancelled runs from real failures.
         raise typer.Exit(code=130) from None
+    except EarlierRunError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=2) from None
     except Exception as e:
         console.print(f"[red]FAILED:[/red] {e}")
         _print_run_report(shot)
@@ -611,6 +847,19 @@ def run_shot(
 
     console.print(f"[green]Done.[/green] {shot.sidecars.get('comp') or shot.output_dir}")
     _print_run_report(shot)
+
+
+def _earlier_run(add_to: str, shot_root: Path) -> EarlierRun:
+    """`--add-to`: `v003`, `latest`, or the version folder itself."""
+    want = add_to.strip()
+    if want.lower() == "latest":
+        newest = latest_version_dir(shot_root)
+        if newest is None:
+            raise EarlierRunError("This shot has no earlier run to add to.")
+        return open_run(newest)
+    if re.fullmatch(r"v\d+", want, re.IGNORECASE):
+        return open_run(shot_root / want.lower())
+    return open_run(Path(want).resolve())
 
 
 def _print_run_report(shot: Shot) -> None:
@@ -682,6 +931,50 @@ def inspect_cmd(
         typer.echo(_inspect.format_text(report))
 
 
+@app.command("suggest-names")
+def suggest_names_cmd(
+    folder: Annotated[
+        Path,
+        typer.Argument(exists=True, file_okay=False, help="A plate folder (EXR, PNG, JPG, TIFF)."),
+    ],
+    colorspace: Annotated[
+        str | None,
+        typer.Option("--colorspace", help="The plate's colourspace. Default: detected."),
+    ] = None,
+) -> None:
+    """Print what is on screen, as names for the matte pass. Runs nothing else."""
+    import threading
+
+    from live_action_aov.core import suggest_names as sn
+    from live_action_aov.io.colorspace_detect import detect_colorspace
+    from live_action_aov.io.readers.oiio_sequence import reader_for
+    from live_action_aov.passes.matte.sam31_names import check_names
+
+    pattern, frames, _size, aspect = _sniff_sequence(folder)
+    if colorspace is None:
+        px, attrs = reader_for(folder, pattern).read_frame(frames[0])
+        ext = Path(pattern).suffix.lower().lstrip(".")
+        found = detect_colorspace(
+            attrs, px, image_format=None if ext == "exr" else ext, names=(pattern, folder.name)
+        )
+        colorspace = found.detected
+        typer.echo(f"Colourspace: {colorspace} ({found.reason})", err=True)
+    plate = sn.Plate(folder.name, folder, pattern, frames, colorspace, pixel_aspect=aspect)
+    try:
+        (got,) = sn.suggest(
+            [plate], sn.OllamaNamer(), check_names, threading.Event(), lambda *_: None
+        )
+    except sn.CannotNameError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(code=1) from e
+    if got.note:
+        typer.echo(got.note, err=True)
+    for s in got.names:
+        typer.echo(f"{s.name}\tfound on {s.found} of {s.seen} frames" if s.seen else s.name)
+    if got.state == "failed":
+        raise typer.Exit(code=1)
+
+
 # ---------------------------------------------------------------------------
 # doctor - what this machine can run, and the settings to use
 # ---------------------------------------------------------------------------
@@ -702,13 +995,22 @@ def doctor(
         str,
         typer.Option("--comfy-url", help="The ComfyUI that runs LTX Alpha."),
     ] = "http://127.0.0.1:8188",
+    mac: Annotated[
+        bool,
+        typer.Option(
+            "--mac",
+            help="Also list what each pass is expected to do on an Apple Silicon Mac "
+            "(shown by itself on a Mac). Mac support is experimental.",
+        ),
+    ] = False,
 ) -> None:
     """Check this machine and propose settings: the card and RAM, SAM 3.1,
     ComfyUI + the LTX models, gsplat, and the proxy size / detector /
     long-shot windows that fit."""
     import importlib.util
+    import os
 
-    from live_action_aov.core import hardware
+    from live_action_aov.core import device, hardware
     from live_action_aov.gui.cuda_check import cuda_state
     from live_action_aov.passes.matte import sam31_bridge
     from live_action_aov.passes.matte.ltx_alpha import comfy_check
@@ -723,7 +1025,16 @@ def doctor(
 
     hw = hardware.detect()
     cuda = cuda_state()
-    line(cuda.available, "GPU", hw.summary() if cuda.available else cuda.advisory)
+    if cuda.available:
+        line(True, "GPU", hw.summary())
+    elif hw.backend == "mps":
+        line(None, "GPU", hw.summary())
+    else:
+        line(False, "GPU", cuda.advisory)
+    forced = os.environ.get(device.ENV_VAR, "").strip()
+    if forced:
+        picked = device.resolve_device_name(("cuda", "mps", "cpu"))
+        line(None, "Device", f"{device.ENV_VAR}={forced}: the passes use {picked}")
     if hw.ram_free_gb is not None:
         line(None, "RAM free now", f"{hw.ram_free_gb:.0f} GB")
     sam31_ok, sam31_why = sam31_bridge.available({})
@@ -766,6 +1077,19 @@ def doctor(
             f"  run-shot:{flag or ' (no --proxy)'}; the detector and the windows are automatic.",
             highlight=False,
         )
+
+    if mac or hw.backend == "mps":
+        from live_action_aov.core.registry import get_registry
+
+        reg = get_registry()
+        rows = device.mac_table({n: reg.get_pass(n) for n in reg.list_passes()})
+        console.print(
+            "\n[bold]On a Mac (Apple Silicon)[/bold] - experimental, "
+            "not checked on real Apple hardware yet:",
+            highlight=False,
+        )
+        for name, status, note in rows:
+            console.print(f"  - {name}: {status}" + (f". {note}" if note else ""), highlight=False)
 
 
 # ---------------------------------------------------------------------------
@@ -822,6 +1146,50 @@ _SEMANTIC_ALIASES: dict[str, str] = {
 }
 
 
+def _parse_stabilise(
+    specs: list[str],
+    pass_names: list[str],
+    *,
+    depth_backend: str,
+    normals_backend: str,
+    matte_detector: str,
+    refiner: str,
+) -> dict[str, dict[str, object]]:
+    """`--stabilise PASS[=MODE[:WINDOW]]` -> {pass name: pass params}."""
+    out: dict[str, dict[str, object]] = {}
+    for spec in specs:
+        name, _, rest = spec.strip().partition("=")
+        mode, _, win = rest.partition(":")
+        mode = (mode or "median").strip().lower()
+        if mode not in {"median", "mean", "blend", "median_mean"}:
+            raise ValueError(f"--stabilise {spec}: MODE is median, mean, blend or median_mean.")
+        try:
+            window = int(win) if win else 5
+        except ValueError:
+            raise ValueError(f"--stabilise {spec}: WINDOW is 3, 5 or 7.") from None
+        if window not in {3, 5, 7}:
+            raise ValueError(f"--stabilise {spec}: WINDOW is 3, 5 or 7.")
+        targets = _resolve_semantic_passes(
+            [name.strip()],
+            depth_backend=depth_backend,
+            normals_backend=normals_backend,
+            matte_detector=matte_detector,
+            refiner=refiner,
+        )
+        hits = [t for t in targets if t in pass_names]
+        if not hits:
+            raise ValueError(f"--stabilise {spec}: no pass `{name}` in --passes.")
+        for t in hits:
+            out[t] = {"stabilise": mode, "stabilise_window": window}
+    reg = get_registry()
+    if out and not any(
+        "forward_flow" in (getattr(reg.get_pass(n), "provides_artifacts", None) or [])
+        for n in pass_names
+    ):
+        raise ValueError("--stabilise needs a motion pass: add `flow` to --passes.")
+    return out
+
+
 _FLOW_PASSES = ("flow", "flow_megaflow")
 
 
@@ -831,7 +1199,7 @@ def _resolve_semantic_passes(
     depth_backend: str,
     normals_backend: str,
     matte_detector: str = "sam3_matte",
-    refiner: str = "rvm_refiner",
+    refiner: str = "vitmatte_refiner",
 ) -> list[str]:
     """Rewrite semantic names (`depth`, `normals`, `matte`) to real pass names.
 
@@ -877,8 +1245,33 @@ def _moge3_outputs(
     }
 
 
+def _default_desqueeze() -> bool:
+    """`Shot.desqueeze` default (one source of truth for the CLI and the GUI)."""
+    return bool(Shot.model_fields["desqueeze"].default)
+
+
+def _pass_config(
+    name: str, moge3: dict[str, Any], flow_fb_error: bool, fb_mode: str = "absolute"
+) -> PassConfig:
+    """The run-shot PassConfig of one pass: MoGe-3's outputs; the flow's
+    confidence test and its FB error channels."""
+    if name == "moge3":
+        return PassConfig(name=name, params=moge3)
+    if name in _FLOW_PASSES:
+        params: dict[str, Any] = {}
+        if fb_mode != "absolute":
+            params["fb_mode"] = fb_mode
+        if flow_fb_error:
+            params["fb_residual"] = True
+        return PassConfig(name=name, params=params)
+    return PassConfig(name=name)
+
+
 def _sniff_sequence(folder: Path) -> tuple[str, tuple[int, int], tuple[int, int], float]:
-    """Find an EXR sequence in `folder` and derive its pattern + metadata."""
+    """Find the plate sequence in `folder` and derive its pattern + metadata.
+
+    EXR first, exactly as before; a folder without EXRs takes its biggest
+    PNG / JPG / TIFF sequence."""
     # Skip sidecar EXRs from previous runs - the sidecar writer injects
     # `.utility.`, `.hero.`, or `.mask.` before the frame token (see
     # `core.output_layout.sidecar_template`). sorted() puts them before the
@@ -894,7 +1287,19 @@ def _sniff_sequence(folder: Path) -> tuple[str, tuple[int, int], tuple[int, int]
         and not any(tok in p.name for tok in _SIDECAR_TOKENS)
     )
     if not exrs:
-        raise FileNotFoundError(f"No .exr files found in {folder}")
+        from live_action_aov.io.media_scan import find_sequences
+        from live_action_aov.io.readers.oiio_sequence import reader_for
+
+        seqs = find_sequences(folder, min_frames=1)
+        if not seqs:
+            raise FileNotFoundError(f"No EXR, PNG, JPG or TIFF sequence found in {folder}")
+        any_reader = reader_for(folder, seqs[0].pattern)
+        return (
+            seqs[0].pattern,
+            any_reader.frame_range(),
+            any_reader.resolution(),
+            any_reader.pixel_aspect(),
+        )
     # Pick the first one, extract its frame-number component.
     sample = exrs[0].name
     m = re.search(r"(\d{3,})(?=[^\d]*\.exr$)", sample)

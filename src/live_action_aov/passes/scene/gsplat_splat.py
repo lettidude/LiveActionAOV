@@ -46,16 +46,20 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import cancel
 from live_action_aov.core.output_layout import SPLAT_DIR, file_name, sub_dir
 from live_action_aov.core.pass_base import (
     ChannelSpec,
+    DeviceSupport,
     License,
+    MacSupport,
     PassType,
     SidecarSpec,
     TemporalMode,
     UtilityPass,
 )
 from live_action_aov.io.channels import CH_SPLAT_A, CH_SPLAT_B, CH_SPLAT_G, CH_SPLAT_R, CH_SPLAT_Z
+from live_action_aov.passes.matte.rank import kept_in_background
 
 _log = logging.getLogger(__name__)
 
@@ -102,6 +106,11 @@ class GsplatSplatPass(UtilityPass):
         commercial_tool_resale=True,
         notes="gsplat (nerfstudio-project) is Apache-2.0; no pretrained weights.",
     )
+    device_support = DeviceSupport(
+        devices=("cuda",),
+        mac=MacSupport.UNAVAILABLE,
+        mac_notes="gsplat is CUDA-only.",
+    )
     pass_type = PassType.SCENE_3D
     temporal_mode = TemporalMode.VIDEO_CLIP
     needs_full_frame = True
@@ -125,6 +134,13 @@ class GsplatSplatPass(UtilityPass):
     optional_artifacts = ["sam3_hard_masks"]
     footage_dependent = True  # needs a good camera solve of the shot
 
+    @classmethod
+    def missing_setup(cls, params: dict[str, Any] | None = None) -> str:
+        import importlib.util
+
+        del params
+        return "" if importlib.util.find_spec("gsplat") else _GSPLAT_HELP
+
     DEFAULT_PARAMS: dict[str, Any] = {
         "iterations": 7000,
         # Long edge of the training images; renders are always at plate res.
@@ -142,6 +158,11 @@ class GsplatSplatPass(UtilityPass):
         # SAM 3 exclusion: [] = every tracked object; or a list of labels.
         "mask_objects": True,
         "mask_labels": [],
+        # Tracked objects that stay in the background: [] = none; "auto" =
+        # scenery that stands still (tree, building, door:
+        # `matte.rank.STILL_WORDS`); or a list of labels. A label in
+        # `mask_labels` is always excluded.
+        "keep_labels": [],
         "mask_dilate_frac": 0.01,
         "seed": 0,
     }
@@ -155,6 +176,8 @@ class GsplatSplatPass(UtilityPass):
         self._splats: dict[str, np.ndarray] | None = None
         self.report: dict[str, Any] = {}
         self._worst_holdout_frame: int | None = None
+        # Frames the camera has no position for: nothing is rendered there.
+        self._empty_frames: list[int] = []
 
     # --- unused per-frame hooks ---
     def preprocess(self, frames: np.ndarray) -> Any:  # pragma: no cover
@@ -190,6 +213,7 @@ class GsplatSplatPass(UtilityPass):
         np.random.seed(int(self.params["seed"]))
 
         frames = [e.frame for e in solve.extrinsics if frame_range[0] <= e.frame <= frame_range[1]]
+        self._empty_frames = sorted(set(range(frame_range[0], frame_range[1] + 1)) - set(frames))
         if len(frames) < 3:
             raise RuntimeError(f"splat_gsplat: only {len(frames)} solved frames in range.")
         intr = solve.intrinsics
@@ -203,6 +227,7 @@ class GsplatSplatPass(UtilityPass):
         imgs, masks = [], []
         mask_stack = _object_masks(self._hard_masks, self.params)
         for f in frames:
+            cancel.stop_point()
             arr, _ = reader.read_frame(f)
             arr = np.nan_to_num(
                 np.asarray(arr, np.float32)[..., :3], nan=0.0, posinf=0.0, neginf=0.0
@@ -289,6 +314,7 @@ class GsplatSplatPass(UtilityPass):
         ]
 
         def train_step(i: int, step: int, densify: bool) -> float:
+            cancel.stop_point()
             sh_use = min(step // 1000, sh_deg)
             img, _alpha, info = rasterization(
                 means=params["means"],
@@ -418,6 +444,7 @@ class GsplatSplatPass(UtilityPass):
             Kp = torch.from_numpy(K_plate).to(dev)
             out: dict[int, dict[str, np.ndarray]] = {}
             for i, f in enumerate(frames):
+                cancel.stop_point()
                 rgbd, alpha = render(i, Kp, pw, ph)
                 rgb = decode(rgbd[..., :3].clamp_min(0).cpu().numpy())
                 a = alpha.cpu().numpy().astype(np.float32)
@@ -456,6 +483,8 @@ class GsplatSplatPass(UtilityPass):
         r = self.report
         if not r:
             return {}
+        from live_action_aov.core.verdicts import spans
+
         worst = self._worst_holdout_frame
         metrics: dict[str, Any] = {
             "splat.gaussians": r.get("gaussians"),
@@ -481,7 +510,17 @@ class GsplatSplatPass(UtilityPass):
                 "gaussians": r.get("gaussians"),
                 "masked_fraction": r.get("masked_fraction"),
                 "train_res": r.get("train_res"),
+                "empty_frames": [list(g) for g in spans(self._empty_frames)],
             },
+            "needs_human": [
+                {
+                    "source": "",
+                    "kind": "no_background",
+                    "reason": "no 3D background on these frames: the camera was not solved there",
+                    "frames": list(g),
+                }
+                for g in spans(self._empty_frames)
+            ],
         }
 
 
@@ -520,10 +559,11 @@ def _object_masks(
     if not params.get("mask_objects", True) or not hard_masks:
         return []
     wanted = {str(x).lower() for x in (params.get("mask_labels") or [])}
+    kept = kept_in_background(hard_masks, params.get("keep_labels"))
     return [
         {"index": {fr: i for i, fr in enumerate(t.get("frames") or [])}, "stack": t["stack"]}
-        for t in hard_masks.values()
-        if not wanted or str(t.get("label", "")).lower() in wanted
+        for i, t in hard_masks.items()
+        if (i not in kept if not wanted else str(t.get("label", "")).lower() in wanted)
     ]
 
 

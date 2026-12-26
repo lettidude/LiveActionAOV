@@ -3,7 +3,8 @@
 Shows the current shot's current frame, with:
 
 - Radio group to pick Original / Transformed / Compare.
-- Frame scrub slider below the image.
+- Frame scrub slider below the image, with Play / Pause (space bar): loops
+  over the shot, or over the work range when one is set.
 - Loading placeholder while the async preview worker fetches.
 
 "Compare" mode stitches the raw-decoded and display-transformed
@@ -26,7 +27,17 @@ from typing import Any
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPen, QPixmap, QWheelEvent
+from PySide6.QtGui import (
+    QColor,
+    QImage,
+    QKeySequence,
+    QMouseEvent,
+    QPainter,
+    QPen,
+    QPixmap,
+    QShortcut,
+    QWheelEvent,
+)
 from PySide6.QtWidgets import (
     QButtonGroup,
     QHBoxLayout,
@@ -39,8 +50,11 @@ from PySide6.QtWidgets import (
 )
 
 from live_action_aov.gui.mask_preview import MaskPreviewWorker
-from live_action_aov.gui.preview_loader import PreviewLoader, PreviewResult
+from live_action_aov.gui.playback import PlayButton, Player
+from live_action_aov.gui.preview_loader import PreviewLoader, PreviewResult, build_preview
 from live_action_aov.gui.shot_state import ClickInstance, ShotRegistry, ShotState, ViewMode
+
+_LONG_EDGE = 1024  # preview size
 
 
 def _pixmap_to_rgb_float(pm: QPixmap) -> np.ndarray:
@@ -208,7 +222,7 @@ class ViewportPanel(QWidget):
     def __init__(self, registry: ShotRegistry) -> None:
         super().__init__()
         self._registry = registry
-        self._loader = PreviewLoader(long_edge=1024)
+        self._loader = PreviewLoader(long_edge=_LONG_EDGE)
         self._loader.result.connect(self._on_preview_ready)
 
         self._current: ShotState | None = None
@@ -233,6 +247,9 @@ class ViewportPanel(QWidget):
         # when that one lands, so the overlay always matches the points.
         self._auto_preview = True
         self._preview_again = False
+        # The points changed while a preview was running and no new one was
+        # asked for (none left, or Auto off): its result must not be shown.
+        self._preview_stale = False
         # Live rubber-band rect while the user drags a box, in normalized
         # [0,1] image coords — drawn as a dashed rectangle, cleared on release.
         self._drag_rect: tuple[float, float, float, float] | None = None
@@ -304,15 +321,37 @@ class ViewportPanel(QWidget):
         self._frame_label = QLabel("Frame: —")
         self._frame_label.setFixedWidth(110)
 
+        # --- Play / Pause ---
+        self._player = Player(self)
+        self._player.frame_ready.connect(self._show_played)
+        self._player.playing_changed.connect(self._on_playing_changed)
+        self._player.progress.connect(self._on_play_progress)
+        self._play_btn = PlayButton()
+        self._play_btn.setEnabled(False)
+        self._play_btn.setToolTip(
+            "Play or pause (space bar). Loops over the shot, or over the frames chosen in "
+            "This shot. The first time round goes as fast as the frames can be read."
+        )
+        self._play_btn.clicked.connect(self.toggle_play)
+        self._player.playing_changed.connect(self._play_btn.show_playing)
+        self._play_info = QLabel("")
+        self._play_info.setStyleSheet("color: #888;")
+        space = QShortcut(QKeySequence(Qt.Key.Key_Space), self)
+        space.setAutoRepeat(False)
+        space.activated.connect(self.toggle_play)
+
         scrub_row = QHBoxLayout()
+        scrub_row.addWidget(self._play_btn)
         scrub_row.addWidget(self._frame_label)
         scrub_row.addWidget(self._frame_slider, stretch=1)
+        scrub_row.addWidget(self._play_info)
 
         # --- Assemble ---
         root = QVBoxLayout(self)
         root.addLayout(mode_row)
         root.addWidget(self._canvas, stretch=1)
         root.addLayout(scrub_row)
+        self._root = root
 
         # Registry wiring last.
         self._registry.current_changed.connect(self._on_current_changed)
@@ -320,7 +359,15 @@ class ViewportPanel(QWidget):
 
     # --- Registry → UI ---
 
+    def add_notice(self, notice: QWidget) -> None:
+        """A strip between the picture and the play controls. Shown or hidden, it
+        only changes the height of the picture: no control moves."""
+        self._root.insertWidget(self._root.indexOf(self._canvas) + 1, notice)
+
     def _on_current_changed(self, shot: ShotState | None) -> None:
+        if shot is not self._current:
+            self._player.pause()
+            self._player.clear()
         self._current = shot
         self._zoom, self._pan = 1.0, (0.0, 0.0)  # fit view per shot
         self._refresh_for_current()
@@ -334,6 +381,7 @@ class ViewportPanel(QWidget):
         if shot is None:
             self._frame_slider.setEnabled(False)
             self._frame_slider.setRange(0, 0)
+            self._play_btn.setEnabled(False)
             self._frame_label.setText("Frame: —")
             self._last_composed = None
             self._img_rect = None
@@ -346,6 +394,7 @@ class ViewportPanel(QWidget):
         self._frame_slider.setRange(start, end)
         self._frame_slider.setValue(shot.current_frame or start)
         self._frame_slider.setEnabled(end > start)
+        self._play_btn.setEnabled(end > start)
         self._frame_slider.blockSignals(False)
         self._frame_label.setText(f"Frame: {shot.current_frame or start}")
 
@@ -374,6 +423,7 @@ class ViewportPanel(QWidget):
     def _on_frame_slider_changed(self, value: int) -> None:
         if self._current is None:
             return
+        self._player.pause()  # the user took the slider
         self._current.current_frame = value
         self._frame_label.setText(f"Frame: {value}")
         # Mask preview belongs to the seed frame — scrubbing away drops it.
@@ -393,6 +443,9 @@ class ViewportPanel(QWidget):
         shot = self._current
         if shot is None:
             return
+        if self._player.is_playing():
+            self._set_play_source(shot)  # the look may have changed: keep playing
+            return
         self._latest_request_id = self._loader.request(
             shot=shot, frame=shot.current_frame, mode=shot.view_mode
         )
@@ -408,6 +461,10 @@ class ViewportPanel(QWidget):
         if pixmap is None:
             self._canvas.setText("(nothing to show)")
             return
+        self._last_composed = self._desqueezed(pixmap)
+        self._repaint_canvas()
+
+    def _desqueezed(self, pixmap: QPixmap) -> QPixmap:
         # Display-only desqueeze for anamorphic plates: stretch the composed
         # pixmap horizontally by the pixel aspect so the viewer shows correct
         # proportions. The PIPELINE stays in pixel space (design §8.2 — we
@@ -424,8 +481,60 @@ class ViewportPanel(QWidget):
                 Qt.AspectRatioMode.IgnoreAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )
+        return pixmap
+
+    # --- Play / Pause ---
+
+    def toggle_play(self) -> None:
+        shot = self._current
+        if self._player.is_playing():
+            self._player.pause()
+            return
+        if shot is None or not self._play_btn.isEnabled():
+            return
+        first, last = shot.effective_frame_range()
+        self._drop_mask_preview()  # it belongs to one frame
+        self._latest_request_id = -1  # a scrub still loading must not land on top
+        self._set_play_source(shot)
+        self._player.play(range(first, last + 1), shot.current_frame or first)
+
+    def _set_play_source(self, shot: ShotState) -> None:
+        mode = shot.view_mode
+        key = (
+            id(shot),
+            mode,
+            shot.effective_colorspace(),
+            float(shot.exposure_ev) if mode != "original" else 0.0,
+            float(shot.pixel_aspect or 1.0),
+        )
+
+        def finish(result: PreviewResult) -> QPixmap | None:
+            pixmap = _compose_pixmap(result)
+            return None if pixmap is None else self._desqueezed(pixmap)
+
+        self._player.set_source(
+            key, lambda frame: build_preview(shot, frame, mode, _LONG_EDGE), finish
+        )
+
+    def _show_played(self, frame: int, pixmap: object) -> None:
+        if self._current is None or not isinstance(pixmap, QPixmap):
+            return
+        self._current.current_frame = frame
+        self._frame_slider.blockSignals(True)
+        self._frame_slider.setValue(frame)
+        self._frame_slider.blockSignals(False)
+        self._frame_label.setText(f"Frame: {frame}")
         self._last_composed = pixmap
         self._repaint_canvas()
+
+    def _on_playing_changed(self, playing: bool) -> None:
+        if not playing:
+            self._play_info.setText("")
+            self._request_preview()  # the frame we stopped on
+
+    def _on_play_progress(self, ready: int, total: int) -> None:
+        done = ready >= total or not self._player.is_playing()
+        self._play_info.setText("" if done else f"caching {ready}/{total}")
 
     # --- Click-to-mask (driven by the inspector's Masks tab) ---
 
@@ -439,6 +548,8 @@ class ViewportPanel(QWidget):
 
     def set_crop_mode(self, on: bool) -> None:
         """Arm one drag that sets the shot's crop (Output tab button)."""
+        if on:
+            self._player.pause()
         self._crop_mode = bool(on)
         self._canvas.setCursor(
             Qt.CursorShape.CrossCursor
@@ -453,7 +564,7 @@ class ViewportPanel(QWidget):
         """Select which ClickInstance receives clicks (or None)."""
         new = inst if isinstance(inst, ClickInstance) else None
         if new is not self._active_instance:
-            self._preview_mask = None
+            self._drop_mask_preview()
         self._active_instance = new
         self._repaint_canvas()
 
@@ -462,6 +573,7 @@ class ViewportPanel(QWidget):
         the 'what will my points produce?' check before a full submit."""
         shot = self._current
         inst = self._active_instance
+        self._player.pause()
         if shot is None or inst is None or (not inst.points and inst.box is None):
             self._frame_status("Preview: add at least one point first.")
             return
@@ -478,6 +590,7 @@ class ViewportPanel(QWidget):
         if self._mask_worker.is_busy():
             self._preview_again = True
             return
+        self._preview_stale = False
         image = _pixmap_to_rgb_float(self._last_composed)
         ih, iw = image.shape[0], image.shape[1]
         w, h = shot.resolution
@@ -543,6 +656,7 @@ class ViewportPanel(QWidget):
     def release_mask_preview(self) -> None:
         """Drop the overlay and free the resident preview model — called
         before Submit so the batch executor gets the whole GPU."""
+        self._player.pause()
         self._preview_mask = None
         self._mask_worker.unload()
         self._repaint_canvas()
@@ -555,6 +669,22 @@ class ViewportPanel(QWidget):
         if not on:
             self._preview_again = False
 
+    def _drop_mask_preview(self) -> None:
+        """The overlay no longer matches the points: forget it, and the one
+        being computed (if any) too."""
+        self._preview_mask = None
+        self._preview_stale = self._mask_worker.is_busy()
+
+    def mask_prompts_edited(self) -> None:
+        """Undo point / Clear points (Masks tab): what is on screen belongs to
+        the old points. Preview the ones left, or show none."""
+        self._drop_mask_preview()
+        self._preview_again = False
+        self._repaint_canvas()
+        inst = self._active_instance
+        if inst is not None and (inst.points or inst.box is not None):
+            self._kick_auto_preview()
+
     def _kick_auto_preview(self) -> None:
         """After a click or a box: preview by itself (Masks tab "Auto")."""
         if self._auto_preview:
@@ -564,9 +694,13 @@ class ViewportPanel(QWidget):
         if self._preview_again:
             # The points changed while this one ran: it is stale, run the new one.
             self._preview_again = False
+            self._preview_stale = False
             self._preview_mask = None
             QTimer.singleShot(0, self.preview_active_mask)
             return
+        if self._preview_stale:
+            self._preview_stale = False
+            mask = None
         self._preview_mask = mask if isinstance(mask, np.ndarray) else None
         shot = self._current
         frame = (shot.current_frame or shot.frame_range[0]) if shot else "—"
@@ -576,6 +710,7 @@ class ViewportPanel(QWidget):
     def _on_mask_preview_failed(self, error: str) -> None:
         self._preview_mask = None
         self._preview_again = False
+        self._preview_stale = False
         self._frame_status(f"Preview failed: {error[:60]}")
 
     def _can_edit_active(self) -> bool:
@@ -586,6 +721,7 @@ class ViewportPanel(QWidget):
         inst = self._active_instance
         if not self._click_mode or shot is None or inst is None:
             return False
+        self._player.pause()  # the click belongs to the frame on screen
         if shot.view_mode == "compare":
             self._frame_label.setText("Frame: — (exit Compare to place points)")
             return False
@@ -607,7 +743,7 @@ class ViewportPanel(QWidget):
         assert shot is not None and inst is not None
         w, h = shot.resolution
         inst.points.append((nx * float(w), ny * float(h), int(label)))
-        self._preview_mask = None  # point set changed → previewed mask stale
+        self._drop_mask_preview()  # point set changed → previewed mask stale
         self._repaint_canvas()
         self._registry.notify_updated(shot)
         self._kick_auto_preview()
@@ -622,7 +758,7 @@ class ViewportPanel(QWidget):
         assert shot is not None and inst is not None
         w, h = shot.resolution
         inst.box = (nx0 * float(w), ny0 * float(h), nx1 * float(w), ny1 * float(h))
-        self._preview_mask = None
+        self._drop_mask_preview()
         self._drag_rect = None
         self._repaint_canvas()
         self._registry.notify_updated(shot)

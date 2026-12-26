@@ -38,11 +38,20 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from live_action_aov.core.downloads import (
+    DownloadCancelledError,
+    Follow,
+    named_reason,
+    prepare_hub,
+    reason_text,
+)
+
 MANIFEST_NAME = "models_manifest.json"
 PACK_MANIFEST = "MANIFEST.json"
 PACK_FORMAT = "laov.models_pack/1"
 PACK_PREFIX = "laov"  # app files live under <pack>/laov/; the suite's folders sit beside it
 LICENCES_DIR = "LICENSES"
+_LICENCE_TEXTS = "live_action_aov.licences"
 
 Progress = Callable[[str], None]
 
@@ -64,18 +73,24 @@ class Licence:
     commercial: bool
     copyleft: bool
     note: str = ""
+    conditions: str = ""  # paid work is fine once these are met (one line)
+    terms_url: str = ""  # where to register for them
+    attribution: str = ""  # shown where the model is listed
+    folder: str = ""  # its LICENSE + NOTICE, in live_action_aov/licences/
 
     @property
     def restricted(self) -> bool:
-        """Non-commercial or copyleft: needs an explicit yes before it is fetched."""
+        """Research-only or copyleft: needs an explicit yes before it is fetched."""
         return (not self.commercial) or self.copyleft
 
     @property
     def short(self) -> str:
         if not self.commercial:
-            return "non-commercial"
+            return "research only"
         if self.copyleft:
             return "GPL (outputs OK)"
+        if self.conditions:
+            return "commercial OK, terms"
         return "commercial OK"
 
 
@@ -163,6 +178,10 @@ def parse_manifest(data: dict[str, Any]) -> Manifest:
             commercial=bool(v.get("commercial")),
             copyleft=bool(v.get("copyleft")),
             note=str(v.get("note", "")),
+            conditions=str(v.get("conditions", "")),
+            terms_url=str(v.get("terms_url", "")),
+            attribution=str(v.get("attribution", "")),
+            folder=str(v.get("folder", "")),
         )
         for k, v in (data.get("licences") or {}).items()
     }
@@ -362,10 +381,29 @@ def _other_revision(spec: ModelSpec, dirs: CacheDirs) -> str:
     return rev if rev and rev != spec.revision else ""
 
 
+def _external_status(spec: ModelSpec) -> ModelStatus:
+    """A model that lives in its own environment: missing / installed when its
+    pass can tell, "external" when only a server could (ComfyUI)."""
+    from live_action_aov.core.pass_base import UtilityPass
+    from live_action_aov.core.registry import get_registry
+
+    where = str(spec.source.get("where", ""))
+    for name in spec.passes:
+        try:
+            cls = get_registry().get_pass(name)
+            if cls.missing_setup.__func__ is UtilityPass.missing_setup.__func__:  # type: ignore[attr-defined]
+                continue
+            why = cls.missing_setup()
+        except Exception:
+            continue
+        return ModelStatus(spec, "missing" if why else "installed", detail=why or where)
+    return ModelStatus(spec, "external", detail=where)
+
+
 def model_status(spec: ModelSpec, dirs: CacheDirs, deep: bool = False) -> ModelStatus:
     """`deep=False`: presence + size (fast). `deep=True`: sha256 of every file."""
     if spec.kind == "external":
-        return ModelStatus(spec, "external", detail=str(spec.source.get("where", "")))
+        return _external_status(spec)
     if not spec.pinned or not spec.files:
         return ModelStatus(spec, "not pinned", detail=spec.note)
     files = [_file_status(spec, f, dirs, deep) for f in spec.files]
@@ -403,6 +441,24 @@ def statuses(
     return out
 
 
+def verify_summary(sts: Iterable[ModelStatus]) -> str:
+    """One line after a check: how many are here, missing, damaged."""
+    groups = (
+        ("here and OK", ("verified", "installed"), False),
+        ("incomplete", ("partial",), True),
+        ("missing", ("missing",), True),
+        ("damaged", ("broken",), True),
+        ("not checked from here", ("external", "not pinned"), True),
+    )
+    sts = list(sts)
+    parts = []
+    for word, states, names in groups:
+        ids = [s.spec.id for s in sts if s.state in states]
+        if ids or word == "here and OK":
+            parts.append(f"{len(ids)} {word}" + (f" ({', '.join(ids)})" if names else ""))
+    return f"Verify: {', '.join(parts)}."
+
+
 def human_bytes(n: int | None) -> str:
     if not n:
         return "-"
@@ -418,7 +474,7 @@ def human_bytes(n: int | None) -> str:
 
 
 class LicenceNotAcceptedError(RuntimeError):
-    """A non-commercial or GPL model was asked for without an explicit yes."""
+    """A research-only or GPL model was asked for without an explicit yes."""
 
 
 def licence_lines(spec: ModelSpec) -> list[str]:
@@ -431,8 +487,12 @@ def licence_lines(spec: ModelSpec) -> list[str]:
     ]
     if lic.note:
         lines.append(f"  {lic.note}")
+    if lic.conditions:
+        lines.append(f"  {lic.conditions} ({lic.terms_url})")
+    if lic.attribution:
+        lines.append(f"  {lic.attribution}")
     if not lic.commercial:
-        lines.append("  NOT for paid work: research and personal use only.")
+        lines.append("  For research only, not for paid work.")
     if spec.gated:
         lines.append(
             f"  The page asks for a login: log in and agree on {spec.page} yourself, "
@@ -457,8 +517,9 @@ def check_accepted(specs: Iterable[ModelSpec], accepted: Iterable[str]) -> None:
     if refused:
         names = ", ".join(f"{s.id} ({s.licence.id})" for s in refused)
         raise LicenceNotAcceptedError(
-            f"These models are non-commercial or GPL and need an explicit yes: {names}. "
-            "Read their licences, then pass --accept-licence <model or licence id>."
+            f"Please read and accept the licence of these models first: {names}. They are "
+            "for research only, or GPL. Then add --accept-licence <model or "
+            "licence id>."
         )
 
 
@@ -478,30 +539,66 @@ def _write_ref_main(dirs: CacheDirs, spec: ModelSpec) -> None:
     ref.write_text(spec.revision, encoding="utf-8")
 
 
-def _download_url(url: str, dest: Path, expect_sha: str | None, progress: Progress) -> None:
-    """Stream a URL to a temp name beside `dest`, check the hash, then rename."""
+def _download_url(
+    url: str,
+    dest: Path,
+    expect_sha: str | None,
+    progress: Progress,
+    follow: Follow | None = None,
+    fresh: bool = False,
+) -> None:
+    """Stream a URL to a temp name beside `dest`, check the hash, then rename.
+    A half file of an earlier try is continued (`fresh`: not)."""
+    import urllib.error
     import urllib.request
 
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.name + ".part")
-    h = hashlib.sha256()
-    req = urllib.request.Request(url, headers={"User-Agent": "LiveActionAOV"})
-    with urllib.request.urlopen(req, timeout=120) as r, open(tmp, "wb") as out:
-        total = int(r.headers.get("Content-Length") or 0)
-        done = 0
-        last = 0
-        while True:
-            chunk = r.read(8 * 1024 * 1024)
-            if not chunk:
-                break
-            out.write(chunk)
-            h.update(chunk)
-            done += len(chunk)
-            if total and done - last > total // 10:
-                last = done
-                progress(f"  {dest.name}: {100 * done // total}%")
+    have = tmp.stat().st_size if expect_sha and not fresh and tmp.is_file() else 0
+    headers = {"User-Agent": "LiveActionAOV"} | ({"Range": f"bytes={have}-"} if have else {})
+    try:
+        r = urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=120)
+    except urllib.error.HTTPError as e:
+        if have and e.code == 416:  # the half file is no use to this server
+            _download_url(url, dest, expect_sha, progress, follow, fresh=True)
+            return
+        raise
+    with r:
+        if have and r.status != 206:  # it sends the whole file again
+            have = 0
+        h = hashlib.sha256()
+        if have:
+            with open(tmp, "rb") as part:
+                while chunk := part.read(8 * 1024 * 1024):
+                    h.update(chunk)
+        total = have + int(r.headers.get("Content-Length") or 0)
+        start = follow.done if follow else 0
+        if follow:
+            raw = getattr(getattr(r, "fp", None), "raw", None)
+            follow.use_socket(getattr(raw, "_sock", None))
+            follow.set_done(start + have, resumed=have > 0)
+        done = last = have
+        with open(tmp, "ab" if have else "wb") as out:
+            while chunk := r.read1(256 * 1024):
+                out.write(chunk)
+                h.update(chunk)
+                done += len(chunk)
+                if follow:
+                    follow.add(len(chunk))
+                elif total and done - last > total // 10:
+                    last = done
+                    progress(f"  {dest.name}: {100 * done // total}%")
+    if follow:
+        follow.check()
+    if done < total:  # keep what is there: the next try goes on
+        raise ConnectionError(f"{dest.name}: the connection ended early")
     if expect_sha and h.hexdigest() != expect_sha:
         tmp.unlink(missing_ok=True)
+        if have:  # the old half was bad
+            if follow:
+                follow.set_done(start)
+            _download_url(url, dest, expect_sha, progress, follow, fresh=True)
+            return
         raise RuntimeError(f"{dest.name}: downloaded file does not match its sha256")
     os.replace(tmp, dest)
 
@@ -534,12 +631,14 @@ def download(
     accepted: Iterable[str] = (),
     progress: Progress = _noop,
     show_licence: bool = True,
+    follow: Follow | None = None,
 ) -> ModelStatus:
     """Fetch one model at its pinned revision into the cache, then check every hash.
 
-    Refuses (LicenceNotAcceptedError) a non-commercial / GPL model without an explicit
+    Refuses (LicenceNotAcceptedError) a research-only / GPL model without an explicit
     yes, and refuses in offline mode. Files already there with the right hash are
-    not fetched again."""
+    not fetched again. `follow` hears the bytes and can stop it
+    (DownloadCancelledError); the next try goes on from there."""
     dirs = dirs or CacheDirs.default()
     if not spec.downloadable:
         raise RuntimeError(f"{spec.id}: cannot be downloaded from here ({spec.note or spec.kind})")
@@ -549,37 +648,99 @@ def download(
     if show_licence:
         for line in licence_lines(spec):
             progress(line)
+    if follow is not None:
+        with follow.active():
+            return _fetch(spec, dirs, progress, follow)
+    return _fetch(spec, dirs, progress, None)
+
+
+def _fetch(
+    spec: ModelSpec, dirs: CacheDirs, progress: Progress, follow: Follow | None
+) -> ModelStatus:
     current = model_status(spec, dirs, deep=True)
     need = [fs.file for fs in current.files if fs.state != OK]
+    if follow:
+        follow.begin(sum(f.bytes or 0 for f in need))
     if spec.kind == "hf":
         from huggingface_hub import hf_hub_download
 
-        for f in need:
-            progress(f"  downloading {spec.repo}/{f.path} ({human_bytes(f.bytes)})")
-            try:
+        def fetch(f: ModelFile, again: bool = False) -> None:
+            with named_reason(spec.repo):
                 hf_hub_download(
                     spec.repo,
                     f.path,
                     revision=spec.revision,
                     cache_dir=str(dirs.hf_hub),
+                    force_download=again,
+                    tqdm_class=follow.bar() if follow else None,
                 )
-            except Exception as e:
-                if spec.gated and ("401" in str(e) or "403" in str(e) or "gated" in str(e).lower()):
-                    raise RuntimeError(
-                        f"{spec.id}: the page asks for a login. Log in and agree on "
-                        f"{spec.page} yourself, run `hf auth login`, then try again."
-                    ) from e
-                raise
+
+        prepare_hub()
+        for f in need:
+            progress(f"  downloading {spec.repo}/{f.path} ({human_bytes(f.bytes)})")
+            fetch(f)
+        st = model_status(spec, dirs, deep=True)
+        bad = [fs.file for fs in st.files if fs.state in (WRONG_SIZE, BAD_HASH)]
+        if follow and bad:  # an old half file was bad: once more, from zero
+            follow.begin(sum(f.bytes or 0 for f in bad))
+            for f in bad:
+                fetch(f, again=True)
+            st = model_status(spec, dirs, deep=True)
         _write_ref_main(dirs, spec)
     else:
         url = str(spec.source["url"])
         for f in need:
             progress(f"  downloading {f.path} ({human_bytes(f.bytes)})")
-            _download_url(url, local_path(spec, f, dirs), f.sha256, progress)
-        _ensure_hub_code(spec, dirs, progress)
-    st = model_status(spec, dirs, deep=True)
+            with named_reason(spec.id):
+                _download_url(url, local_path(spec, f, dirs), f.sha256, progress, follow)
+        with named_reason(spec.id):
+            _ensure_hub_code(spec, dirs, progress)
+        st = model_status(spec, dirs, deep=True)
     progress(f"  {spec.id}: {st.state}")
     return st
+
+
+@dataclass
+class DownloadResult:
+    spec: ModelSpec
+    status: ModelStatus | None = None
+    error: str = ""  # "" = it is here
+
+    @property
+    def ok(self) -> bool:
+        return not self.error
+
+
+def download_all(
+    specs: Iterable[ModelSpec],
+    dirs: CacheDirs | None = None,
+    accepted: Iterable[str] = (),
+    follow: Follow | None = None,
+    progress: Progress = _noop,
+    starting: Callable[[ModelSpec], None] = lambda spec: None,
+    finished: Callable[[DownloadResult], None] = lambda result: None,
+) -> list[DownloadResult]:
+    """`download` for several models: one that fails does not stop the others.
+    After a cancel the list ends with the last finished one."""
+    out: list[DownloadResult] = []
+    accepted = list(accepted)
+    for spec in specs:
+        if follow and follow.cancelled:
+            break
+        starting(spec)
+        try:
+            st = download(spec, dirs, accepted, progress, show_licence=False, follow=follow)
+            bad = st.state not in ("verified", "installed")
+            result = DownloadResult(
+                spec, st, f"{spec.id}: the files on disk are {st.state}. Try again." if bad else ""
+            )
+        except DownloadCancelledError:
+            break
+        except Exception as e:
+            result = DownloadResult(spec, None, reason_text(e))
+        out.append(result)
+        finished(result)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -618,12 +779,18 @@ def _copy_checked(src: Path, dest: Path, expect_sha: str | None) -> str:
     return digest
 
 
+def _paid_work(lic: Licence) -> str:
+    if not lic.commercial:
+        return "no, research only"
+    return f"yes, with conditions. {lic.conditions} ({lic.terms_url})" if lic.conditions else "yes"
+
+
 def _licence_file_text(lic: Licence, specs: list[ModelSpec]) -> str:
     lines = [
         lic.name,
         f"Id: {lic.id}",
         f"Full text: {lic.url}",
-        f"Use in paid work: {'yes' if lic.commercial else 'NO (non-commercial)'}",
+        f"Use in paid work: {_paid_work(lic)}",
     ]
     if lic.copyleft:
         lines.append("Copyleft: yes (GPL terms apply to the code and weights)")
@@ -753,6 +920,12 @@ def export_pack(
             "copyleft": lic.copyleft,
             "file": f"{LICENCES_DIR}/laov_{lid}.txt",
         }
+        if lic.conditions:
+            licences[lid]["conditions"] = f"{lic.conditions} ({lic.terms_url})"
+        if lic.folder:  # the pack hands the model on: its licence and notice go along
+            for name in ("LICENSE.txt", "NOTICE.txt"):
+                text = resources.files(_LICENCE_TEXTS).joinpath(lic.folder, name)
+                (lic_dir / f"laov_{lid}_{name}").write_bytes(text.read_bytes())
     data["format"] = PACK_FORMAT
     data["updated"] = _dt.datetime.now().isoformat(timespec="seconds")
     data["licences"] = licences

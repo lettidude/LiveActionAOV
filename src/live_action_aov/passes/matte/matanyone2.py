@@ -36,9 +36,13 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import cancel
+from live_action_aov.core.device import pick_device
 from live_action_aov.core.pass_base import (
     ChannelSpec,
+    DeviceSupport,
     License,
+    MacSupport,
     PassType,
     TemporalMode,
     UtilityPass,
@@ -49,6 +53,7 @@ from live_action_aov.io.channels import (
     CH_MATTE_G,
     CH_MATTE_R,
 )
+from live_action_aov.passes.matte.rvm import slot_table_fields
 
 # Slot → channel map duplicated from rvm.py rather than shared. The matte
 # package deliberately keeps its channel contract per-file so a hypothetical
@@ -76,12 +81,15 @@ class MatAnyone2RefinerPass(UtilityPass):
         notes=(
             "MatAnyone (pq-yang/MatAnyone) is released under NTU S-Lab's "
             "non-commercial research license. Inference, weights, and any "
-            "derivative product of the alpha mattes are NC-only. The CLI "
-            "license gate blocks this pass unless --allow-noncommercial is "
-            "set, and sidecars written by this refiner stamp "
-            "`liveaov/matte/commercial = false` so downstream QC can "
-            "catch NC deliverables before they reach a commercial client."
+            "derivative product of the alpha mattes are non-commercial too. Runs "
+            "with --allow-noncommercial; its sidecars say "
+            "`liveaov/matte/commercial = false`, so QC can tell them apart."
         ),
+    )
+    device_support = DeviceSupport(
+        devices=("cuda", "mps", "cpu"),
+        mac=MacSupport.MPS_FP32,
+        mac_notes="fp16 is CUDA-only.",
     )
     pass_type = PassType.SEMANTIC
     temporal_mode = TemporalMode.VIDEO_CLIP
@@ -149,14 +157,17 @@ class MatAnyone2RefinerPass(UtilityPass):
             return
         import torch
 
+        from live_action_aov.core.downloads import named_reason
+
         variant = str(self.params.get("variant", "matanyone2"))
-        model = torch.hub.load(
-            str(self.params["model_id"]),
-            variant,
-            trust_repo=True,
-            skip_validation=True,
-        )
-        self._device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        with named_reason("MatAnyone 2"):
+            model = torch.hub.load(
+                str(self.params["model_id"]),
+                variant,
+                trust_repo=True,
+                skip_validation=True,
+            )
+        self._device = pick_device(self.device_support)
         self._dtype = (
             torch.float16
             if self.params.get("precision") == "fp16" and self._device.type == "cuda"
@@ -228,6 +239,7 @@ class MatAnyone2RefinerPass(UtilityPass):
         frame_to_local = {f: i for i, f in enumerate(range(first, last + 1))}
 
         for hero in self._heroes:
+            cancel.stop_point()
             slot = str(hero.get("slot", ""))
             channel = _SLOT_TO_CHANNEL.get(slot)
             if channel is None:
@@ -276,6 +288,7 @@ class MatAnyone2RefinerPass(UtilityPass):
                     "score": float(hero.get("score", 0.0)),
                     "refined_frames": refined_frames,
                     "missing_hard_mask": False,
+                    **slot_table_fields(hero),
                 }
             )
 

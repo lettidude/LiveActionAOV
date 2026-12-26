@@ -45,6 +45,7 @@ from live_action_aov.io.channels import (
     MASK_PREFIX,
     MATTE_CHANNELS,
 )
+from live_action_aov.io.crypto_header import crypto_layers, crypto_provenance, unsafe_keys
 from live_action_aov.io.oiio_io import read_exr
 
 # Tolerance for [0, 1] envelope check on matte/mask channels. Matches the
@@ -73,6 +74,7 @@ class HeroSlot:
     label: str | None
     track_id: int | None
     score: float | None
+    crypto_name: str | None = None  # the Cryptomatte object of this slot
 
     @property
     def is_empty(self) -> bool:
@@ -88,6 +90,10 @@ class SidecarReport:
     metadata: dict[str, Any]  # flat `liveaov/*` subset
     heroes: list[HeroSlot] = field(default_factory=list)
     has_matte_metadata: bool = False  # True iff any liveaov/matte/*
+    # Cryptomatte summary (None when the file has no Cryptomatte header):
+    # layers + object counts, the pass provenance (old or new header keys),
+    # and the header keys an older Nuke Cryptomatte node crashes on.
+    cryptomatte: dict[str, Any] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -108,6 +114,7 @@ def build_report(path: Path | str) -> SidecarReport:
     has_matte_metadata = any(k.startswith("liveaov/matte/") for k in metadata)
 
     return SidecarReport(
+        cryptomatte=_crypto_summary(attrs),
         file=str(path),
         width=width,
         height=height,
@@ -149,6 +156,24 @@ def _bucket_for(name: str) -> str:
     return "other"
 
 
+def _crypto_summary(attrs: dict[str, Any]) -> dict[str, Any] | None:
+    layers = crypto_layers(attrs)
+    if not layers:
+        return None
+    out_layers = []
+    for kh, fields in sorted(layers.items()):
+        try:
+            n = len(json.loads(fields.get("manifest") or "{}"))
+        except (TypeError, ValueError):
+            n = -1
+        out_layers.append({"keyhash": kh, "name": fields.get("name", ""), "objects": n})
+    return {
+        "layers": out_layers,
+        "provenance": dict(sorted(crypto_provenance(attrs).items())),
+        "unsafe_keys": unsafe_keys(attrs),
+    }
+
+
 def _filter_liveaov_attrs(attrs: dict[str, Any]) -> dict[str, Any]:
     """Only project-owned attrs are interesting; strip OIIO's scalar bookkeeping
     (width / height / nchannels / channelnames / pixelAspectRatio) and anything
@@ -185,6 +210,7 @@ def _build_hero_summary(metadata: dict[str, Any]) -> list[HeroSlot]:
                 label=str(label) if label is not None else None,
                 track_id=_try_int(tid),
                 score=_try_float(score),
+                crypto_name=(str(_get(slot, "crypto_name")) if _get(slot, "crypto_name") else None),
             )
         )
     return slots
@@ -264,12 +290,27 @@ def format_text(report: SidecarReport) -> str:
             else:
                 score_str = f"{h.score:.2f}" if h.score is not None else "?"
                 tid_str = str(h.track_id) if h.track_id is not None else "?"
-                lines.append(f"  matte.{h.slot} = {h.label} (track {tid_str}, score {score_str})")
+                crypto = f", crypto {h.crypto_name}" if h.crypto_name else ""
+                lines.append(
+                    f"  matte.{h.slot} = {h.label} (track {tid_str}, score {score_str}{crypto})"
+                )
     elif report.has_matte_metadata:
         # Matte pipeline ran but produced no heroes - worth flagging,
         # it means the detector found nothing or the refiner dropped them.
         lines.append("")
         lines.append("Heroes: (none - detector found nothing or refiner dropped all slots)")
+
+    if report.cryptomatte:
+        lines.append("")
+        for layer in report.cryptomatte["layers"]:
+            lines.append(f"Cryptomatte {layer['name']}: {layer['objects']} objects")
+        bad = report.cryptomatte["unsafe_keys"]
+        if bad:
+            lines.append(
+                f"  ! {len(bad)} header key(s) crash older Nuke Cryptomatte nodes: "
+                + ", ".join(bad)
+            )
+            lines.append("    (files written by this version are safe)")
 
     return "\n".join(lines)
 
@@ -319,11 +360,25 @@ def format_json(report: SidecarReport) -> dict[str, Any]:
                 "label": h.label,
                 "track_id": h.track_id,
                 "score": h.score,
+                "crypto_name": h.crypto_name,
                 "empty": h.is_empty,
             }
             for h in report.heroes
         ],
+        **(
+            {"cryptomatte": _json_safe_tree(report.cryptomatte)}
+            if report.cryptomatte is not None
+            else {}
+        ),
     }
+
+
+def _json_safe_tree(v: Any) -> Any:
+    if isinstance(v, dict):
+        return {k: _json_safe_tree(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_json_safe_tree(x) for x in v]
+    return _json_safe(v)
 
 
 def _json_safe(v: Any) -> Any:

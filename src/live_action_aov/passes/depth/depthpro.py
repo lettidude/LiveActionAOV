@@ -44,9 +44,13 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import cancel
+from live_action_aov.core.device import pick_device
 from live_action_aov.core.pass_base import (
     ChannelSpec,
+    DeviceSupport,
     License,
+    MacSupport,
     PassType,
     TemporalMode,
     UtilityPass,
@@ -64,10 +68,14 @@ class DepthProPass(UtilityPass):
         commercial_tool_resale=False,
         notes=(
             "Apple Depth Pro is released under the Apple ML Research "
-            "License (non-commercial research use only). Gated behind "
-            "--allow-noncommercial. Consult the upstream LICENSE before "
-            "any commercial deployment."
+            "License (non-commercial research use only). Runs with "
+            "--allow-noncommercial. The terms are in Apple's LICENSE."
         ),
+    )
+    device_support = DeviceSupport(
+        devices=("cuda", "mps", "cpu"),
+        mac=MacSupport.MPS_FP32,
+        mac_notes="fp16 is CUDA-only.",
     )
     pass_type = PassType.GEOMETRIC
     temporal_mode = TemporalMode.PER_FRAME
@@ -88,6 +96,10 @@ class DepthProPass(UtilityPass):
         "precision": "fp16",  # fp16 on CUDA; fp32 on CPU
         "smooth": "auto",
     }
+
+    @classmethod
+    def depth_in_metres(cls, params: dict[str, Any]) -> bool:
+        return True
 
     def __init__(self, params: dict[str, Any] | None = None) -> None:
         super().__init__(params)
@@ -112,7 +124,7 @@ class DepthProPass(UtilityPass):
         repo = str(self.params["model_id"])
         self._processor = load_local_first(AutoImageProcessor.from_pretrained, repo)
         model = load_local_first(AutoModelForDepthEstimation.from_pretrained, repo)
-        self._device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self._device = pick_device(self.device_support)
         self._dtype = (
             torch.float16
             if self.params["precision"] == "fp16" and self._device.type == "cuda"
@@ -227,6 +239,7 @@ class DepthProPass(UtilityPass):
         first, last = frame_range
         out: dict[int, dict[str, np.ndarray]] = {}
         for f in range(first, last + 1):
+            cancel.stop_point()
             frame, _ = reader.read_frame(f)
             model_in = self.preprocess(frame[None, ...])
             model_out = self.infer(model_in)
