@@ -177,6 +177,7 @@ If you update from 0.12, read the first list: those are the defaults that change
   flicker that comes from the model. It needs the Motion pass and turns it on; untick it for the normals
   frame by frame. Saved sessions keep what they had. NormalCrafter is already steady, so the box is greyed
   out there. Depth is not touched. On the command line it stays an option (`--stabilise`).
+- **MoGe-3 normals are faster**, with the same result.
 - **NormalCrafter for paid work.** It is free under US$1M of yearly revenue, after a free registration
   with Stability AI: a line under the pass says so, with the link, and a note explains it once. On the
   command line it no longer needs `--allow-noncommercial`. The run report and the EXR header keep the

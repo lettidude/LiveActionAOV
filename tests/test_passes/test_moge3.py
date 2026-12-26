@@ -35,10 +35,12 @@ class _FakeMoGe:
 
     def __init__(self) -> None:
         self.calls: list[float | None] = []
+        self.refined: list[int] = []
         self.jitter = iter([1.0, 1.1, 0.9, 1.05, 0.95] * 20)
 
-    def infer(self, image, fov_x=None, **_kw):
+    def infer(self, image, fov_x=None, refine_steps=3, **_kw):
         self.calls.append(fov_x)
+        self.refined.append(refine_steps)
         _, h, w = image.shape
         fov = 50.0 if fov_x is None else fov_x
         fx = 0.5 / math.tan(math.radians(fov) / 2)
@@ -172,6 +174,25 @@ def test_slot_flags_limit_outputs() -> None:
     p = _FakePass({"emit_normals": False, "fov_samples": 2})
     out = p.run_shot(_Reader(), (1, 2))
     assert CH_N_X not in out[1] and CH_Z in out[1]
+
+
+def test_the_depth_refiner_runs_only_when_depth_is_wanted() -> None:
+    def steps(run: str, **params: object) -> set[int]:
+        p = _FakePass({"fov_samples": 2, **params})
+        if run == "depth_at":
+            p.depth_at(_Reader(), (1, 3), [2])
+        else:
+            p.run_shot(_Reader(), (1, 3))
+        return set(p._model.refined)
+
+    assert steps("run_shot") == {3}
+    assert steps("run_shot", emit_normals=False) == {3}
+    assert steps("run_shot", emit_depth=False) == {0}
+    assert steps("run_shot", emit_depth=False, refine_steps=2) == {2}  # a number wins
+    assert steps("run_shot", refine_steps=0) == {0}
+    # Steady depth and the camera ask for depth, whatever the slots say.
+    assert steps("depth_at", emit_normals=False) == {3}
+    assert steps("depth_at", emit_depth=False) == {3}
 
 
 def test_smoother_only_touches_the_slots_it_emits() -> None:

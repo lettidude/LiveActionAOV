@@ -35,6 +35,9 @@ Per-frame models wobble, so the pass fixes the shot-level parts:
     rolling median over `scale_window` frames. Moving people near camera
     move that median, so it does little on a locked-off shot.
   `Z_raw` keeps the per-frame values.
+- **Refiner.** It only changes the depth: the normals and the validity mask
+  come from the model before it. A run that writes no depth leaves it out
+  (`refine_steps` "auto") and gets the same normals sooner.
 - **Letterbox.** Black bars confuse the model: they are cropped before
   inference and filled back as invalid.
 
@@ -96,6 +99,10 @@ _MISSING_DEPS = (
 )
 
 
+#: Refiner steps for depth, the model's own default.
+REFINE_STEPS = 3
+
+
 class MoGe3Pass(UtilityPass):
     name = "moge3"
     version = "0.1.0"
@@ -140,7 +147,9 @@ class MoGe3Pass(UtilityPass):
         # Explicit letterbox box (x, y, w, h); None = detect (`crop_letterbox`).
         "letterbox_box": None,
         "fov_samples": 8,
-        "refine_steps": 3,
+        # Steps of the depth refiner. "auto" = `REFINE_STEPS` for depth, 0 when
+        # only the normals are written. A number is used as it is.
+        "refine_steps": "auto",
         "resolution_level": 9,
         "precision": "fp16",
         "scale_window": 9,  # frames; 0 = no scale stabilisation
@@ -178,6 +187,7 @@ class MoGe3Pass(UtilityPass):
         # Letterbox box (x, y, w, h) of the last shot setup, in full-frame pixels.
         self.letterbox: tuple[int, int, int, int] | None = None
         self.fov_source = ""
+        self._depth_wanted = bool(self.params["emit_depth"])
 
     # ------------------------------------------------------------------
     # Model lifecycle
@@ -240,6 +250,12 @@ class MoGe3Pass(UtilityPass):
         img = np.ascontiguousarray(np.clip(frames[0], 0.0, 1.0), dtype=np.float32)
         return torch.from_numpy(img).permute(2, 0, 1).to(self._device)
 
+    def _refine_steps(self) -> int:
+        asked = self.params["refine_steps"]
+        if str(asked).lower() != "auto":
+            return int(asked)
+        return REFINE_STEPS if self._depth_wanted else 0
+
     def infer(self, tensor: Any, fov_x: float | None = None) -> dict[str, np.ndarray]:
         """Returns numpy depth (H, W), normal (H, W, 3, OpenCV), mask (H, W)
         and the horizontal FOV in degrees the prediction used."""
@@ -251,7 +267,7 @@ class MoGe3Pass(UtilityPass):
             r = self._model.infer(
                 tensor,
                 fov_x=fov_x,
-                refine_steps=int(self.params["refine_steps"]),
+                refine_steps=self._refine_steps(),
                 resolution_level=int(self.params["resolution_level"]),
                 use_fp16=fp16,
             )
@@ -414,6 +430,7 @@ class MoGe3Pass(UtilityPass):
         another depth backend). Sets the intrinsics artifact too."""
         first, last = frame_range
         self._first = first
+        self._depth_wanted = True
         sample_imgs, run = self._shot_runner(reader, list(range(first, last + 1)))
         out: dict[int, tuple[np.ndarray, np.ndarray]] = {}
         for f in frames:
