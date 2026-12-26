@@ -19,6 +19,7 @@ root for the whole session::
         passes/<shot>_v001.crypto.####.exr       (only with a lossy delivery)
         camera/<shot>_v001.camera.nk  .camera.json  .points.obj/.ply  _colmap/
         splat/<shot>_v001.splat.ply  .splat.json
+        head/<shot>_v001.head.usdc  .head_camera.nk  .head.json  obj/...
         logs/submit_<timestamp>.log
 
 File names come from ONE template (`Shot.naming`), so a studio can match
@@ -45,6 +46,7 @@ from typing import Any
 PASSES_DIR = "passes"
 CAMERA_DIR = "camera"
 SPLAT_DIR = "splat"
+HEAD_DIR = "head"
 LOGS_DIR = "logs"
 
 _VERSION_RE = re.compile(r"^v(\d{3,})$")
@@ -221,6 +223,7 @@ def sub_dir(shot: Any, name: str) -> Path:
 __all__ = [
     "CAMERA_DIR",
     "DEFAULT_NAMING",
+    "HEAD_DIR",
     "LOGS_DIR",
     "NAMING_PRESETS",
     "NAMING_TOKENS",

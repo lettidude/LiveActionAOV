@@ -309,6 +309,30 @@ By hand, the same steps (PowerShell, one line at a time; any folder):
 The checkpoint (`sam3.1_multiplex.pt`, ~3.5 GB) downloads to the Hugging Face
 cache on the first run.
 
+### Head track (optional, CPU)
+
+The head track (`head_track`) fits Google's GNM head model to the actor. It runs
+in its own Python 3.12 environment, on the CPU: nothing is added to
+LiveActionAOV's own environment and no graphics memory is used.
+
+1. Build the environment (needs `uv` and `git`):
+
+   ```powershell
+   uv run liveaov setup-head
+   ```
+
+   It goes to a per-user folder (`%LOCALAPPDATA%\LiveActionAOV\head`) that the
+   pass finds by itself; `--dir` picks another one. Running it again skips the
+   steps that are done. To use an environment you already have, set the
+   `head_python` param or the `LAOV_HEAD_PYTHON` environment variable to its
+   interpreter.
+2. Download the models in the **Models** window (or `uv run liveaov models`):
+   *GNM v4 head shape*, *GMR v4 first head fit* and *GLR v4 landmarks, small*.
+   *GLR v4 landmarks, large* is only for *Head track, hard shots*. All are
+   Apache-2.0 and need no login. The pass never downloads anything by itself.
+
+`uv run liveaov doctor` says whether it is ready.
+
 ### Suggest names (optional)
 
 *Suggest names* in the Masks tab looks at a few frames and proposes names for

@@ -37,6 +37,9 @@ class ModelEntry:
     # Hidden entries stay resolvable (legacy sessions expand fine) but are
     # not rendered — the old per-engine Matte combos live on this way.
     hidden: bool = False
+    # Params this entry sets on its last plugin, for entries that are two
+    # settings of one pass (the head track's landmark model).
+    params: tuple[tuple[str, object], ...] = ()
     # A tick box under the entry, on by default: off runs `option_off` (the
     # key of a hidden entry) instead of this one.
     option: str = ""
@@ -263,6 +266,28 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
             "splat_only", "3D background only", "Apache-2.0", True, ("splat_gsplat",), hidden=True
         ),
     ],
+    # A 3D head that follows the actor (Google GNM), in its own environment
+    # (`liveaov setup-head`) and on the CPU. Never in the recommended set.
+    "Head": [
+        ModelEntry(
+            "head_track",
+            "Head track",
+            "Apache-2.0",
+            True,
+            ("head_track",),
+            params=(("landmark_model", "small"),),
+            note="Matte, 3D mesh, normals and UVs of the head. Slow: it runs on the CPU, the graphics card stays free.",
+        ),
+        ModelEntry(
+            "head_track_large",
+            "Head track, hard shots",
+            "Apache-2.0",
+            True,
+            ("head_track",),
+            params=(("landmark_model", "large"),),
+            note="The same passes, follows better through motion blur. Much slower.",
+        ),
+    ],
     "Cryptomatte": [
         ModelEntry(
             "cryptomatte",
@@ -316,6 +341,16 @@ def expand_models(keys: list[str]) -> list[str]:
     return out
 
 
+def entry_params(keys: list[str], plugin: str) -> dict[str, object]:
+    """The params the enabled entries set on `plugin` (`ModelEntry.params`)."""
+    out: dict[str, object] = {}
+    for k in keys:
+        e = find_entry(k)
+        if e is not None and e.params and e.expansion[-1] == plugin:
+            out.update(dict(e.params))
+    return out
+
+
 #: Plugins with no catalog entry of their own (or several), in artist words.
 _PLUGIN_LABEL = {
     "sam3_matte": "Object masks (SAM)",
@@ -324,6 +359,7 @@ _PLUGIN_LABEL = {
     "birefnet_refiner": "BiRefNet mattes",
     "rvm_refiner": "RVM mattes",
     "chroma_key": "Chroma key mattes",
+    "head_track": "Head track",
     "moge3": "MoGe-3 (depth / normals)",
     "splat_gsplat": "Gaussian splat (background)",
     "video_depth_steady": "Video Depth Anything (metres)",
@@ -372,6 +408,7 @@ __all__ = [
     "PASS_CATALOG",
     "STEADY_NORMALS",
     "ModelEntry",
+    "entry_params",
     "expand_models",
     "find_entry",
     "has_noncommercial",

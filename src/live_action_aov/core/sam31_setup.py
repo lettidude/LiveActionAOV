@@ -121,16 +121,24 @@ def setup(
     return env_python(root)
 
 
-def remember(python: Path, *, echo: Callable[[str], None] = print, runner: Runner = _run) -> None:
+def remember(
+    python: Path,
+    *,
+    echo: Callable[[str], None] = print,
+    runner: Runner = _run,
+    default: Path | None = None,
+    var: str = ENV_PYTHON,
+) -> None:
     """A custom folder is not found by itself: store its interpreter in the
-    user's environment (Windows), or say what to export."""
-    if env_python(default_dir()) == python:
+    user's environment (Windows), or say what to export. `default` / `var`:
+    another tool's own folder and variable (`setup-head`)."""
+    if env_python(default or default_dir()) == python:
         return
     if os.name == "nt":
-        if runner(["setx", ENV_PYTHON, str(python)]) == 0:
-            echo(f"{ENV_PYTHON} set for new terminals and for the GUI's next start.")
+        if runner(["setx", var, str(python)]) == 0:
+            echo(f"{var} set for new terminals and for the GUI's next start.")
             return
-    echo(f"Set {ENV_PYTHON}={python} in your environment.")
+    echo(f"Set {var}={python} in your environment.")
 
 
 __all__ = ["SAM3_COMMIT", "SAM3_REPO", "Step", "missing_tools", "remember", "setup", "steps"]

@@ -414,6 +414,14 @@ class UtilityPass(ABC):
         return ""
 
     @classmethod
+    def wanted_model_ids(cls, params: dict[str, Any] | None = None) -> list[str] | None:
+        """Manifest ids this configuration loads, for a pass whose params
+        choose between models. None (the default) = the manifest's own
+        default set for the pass (`models.readiness`)."""
+        del params
+        return None
+
+    @classmethod
     def declared_license(cls) -> License:
         """Return the license of the *class* (bypasses instance state).
 

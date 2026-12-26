@@ -130,6 +130,7 @@ liveaov-gui
     passes/tracker/<shot>_v001.tracker.####.exr  (Tracker proxy only, see below)
     camera/<shot>_v001.camera.nk  .camera.usda  .camera.json  .cloud.obj  .cloud.png  .points.obj  .points.ply  _colmap/
     splat/<shot>_v001.splat.ply  .splat.json
+    head/<shot>_v001.head.usdc  .head_camera.nk  .head.json  obj/<shot>_v001.head.####.obj
     logs/submit_<date>_<shot>.log
 <root>/<shot>/v002/ ...                      <- the next run; v001 is never touched
 ```
@@ -173,7 +174,7 @@ Studios have their own conventions, so every file of a run is named from **one t
 Default `{shot}_{version}.{pass}.{frame}.{ext}` gives the tree above. `{shot}_{pass}_{version}.{frame}.{ext}`
 gives `SH010_utility_v001.1001.exr`, `SH010_camera_v001.nk`, `SH010_comp_v001.nk`: files without a frame
 drop `{frame}` and the separator before it. `{pass}`, `{frame}` and `{ext}` are required; the folders
-(`passes/`, `camera/`, `splat/`, `v###`) do not change.
+(`passes/`, `camera/`, `splat/`, `head/`, `v###`) do not change.
 
 ### Anamorphic plates
 
@@ -184,6 +185,31 @@ plate with square pixels and every pass is written back at the plate's own size 
 Cryptomatte IDs are never blended, normals stay unit length, and motion vectors are in plate
 pixels. No effect on square pixels. A run with a camera track or a Gaussian splat keeps the plate
 as it is (the log says so).
+
+### Head track
+
+Off by default. **Passes tab > Head** fits a 3D head to the actor (Google GNM, Apache-2.0) and
+writes it as passes and as geometry. It needs its own environment and models once: see
+[install](install.md#head-track-optional-cpu). It is slow and runs on the CPU, so the graphics card
+is free for something else. *Head track, hard shots* uses a bigger landmark model: slower again, for motion blur
+or a face that is often covered.
+
+| Channel | What it is |
+|---|---|
+| `head.alpha` | the head's matte, held inside the run's person matte (`mask.person`), so an object in front of the head stays out of it; the actor's own hair and hands stay in. Run it together with a matte: alone, it is the whole head shape |
+| `head_N.x/y/z` | normals in camera space, the same convention as `N`: +X right, +Y up, +Z toward the camera, unit length |
+| `head.Z` | distance along the lens axis in metres, 0 where there is no head |
+| `head_uv.x/y` | texture coordinates of the head, UDIM tiles 1001 to 1007 |
+
+`head/` holds the same head as an animated mesh: `.head.usdc` (one file, with its camera) and an OBJ
+sequence. Both are in **camera space** in metres: load them with the camera next to them
+(`.head_camera.nk`) and they sit on the plate, no camera track needed. In Nuke's 3D system from
+version 14 on, use GeoImport on the `.usdc`; ReadGeo reads the OBJ sequence.
+
+- **One head per shot.** With several people, crop the shot around the one you want.
+- **Look at the frames in the run report.** Under `head_track` it lists the frames where the face was
+  hidden, blurred or moving fast. The passes are written there too: check them before using them.
+  `.head.json` has a confidence for every frame.
 
 ### For trackers: flow error and the tracker proxy
 
@@ -208,6 +234,7 @@ Every run writes `<shot>_v###.comp.nk` at the top of its version folder. Open it
 | PLATE | the original plate Read, in the colourspace of the shot |
 | all passes / one per pass | the utility Read(s), `raw` (data, no colour conversion), and one labelled Shuffle2 per pass: every mask on its own, an "every mask" matte, depth / normals / position / flow to RGB, mattes and the splat background to RGBA |
 | camera | the solved Camera2, the point cloud (ReadGeo2 of `camera/<shot>_v###.cloud.obj`, coloured by `.cloud.png`) in a Scene, and a ScanlineRender over the plate: drop Cards on the points to check the track; `Track_check_half` shows the cloud at 50% over the plate, the quickest way to see whether the track sticks. With a depth pass in the run the cloud is the set itself, dense and in the plate's colours (lifted on dark plates), without the tracked people; without depth it is the solve's feature points |
+| head / head_track 3D | with a head track: its matte, depth, normals (with the matte in alpha, ready for a relight) and texture coordinates; and the mesh as a wireframe over the plate, through its own camera |
 | example | with a splat and masks: a Keymix that replaces every masked object with the splat background (watch `splat.alpha`: areas the camera never saw are empty) |
 
 Paths are relative to the script, so a whole version folder can be copied to another machine. In Nuke our `mask.*` layer is called `mask_extra.*` (Nuke reserves `mask`); the script already uses the Nuke names. Use this script rather than a Read made by hand: a hand-made Read shows a mask only once you go to a frame where its object is in the picture.

@@ -19,6 +19,7 @@ Responsibilities:
 from __future__ import annotations
 
 import datetime as _dt
+import json
 import logging
 import shutil
 import time
@@ -32,11 +33,11 @@ from live_action_aov.core.cancel import CancelledError, CancelToken, StepStopped
 from live_action_aov.core.dag import PassNode, topological_sort
 from live_action_aov.core.job import Job, PassConfig, PostConfig, Shot
 from live_action_aov.core.logging_setup import RunLoggingSession
-from live_action_aov.core.output_layout import LOGS_DIR, file_name, frame_template
+from live_action_aov.core.output_layout import LOGS_DIR, file_name, frame_padding, frame_template
 from live_action_aov.core.output_layout import sidecar_template as layout_sidecar_template
 from live_action_aov.core.pass_base import TemporalMode, UtilityPass
 from live_action_aov.core.registry import get_registry
-from live_action_aov.core.run_record import PassFiles, RunFiles, record_input
+from live_action_aov.core.run_record import HeadFiles, PassFiles, RunFiles, record_input
 from live_action_aov.core.run_report import (
     SKIPPED_BY_YOU,
     RunReportBuilder,
@@ -49,6 +50,7 @@ from live_action_aov.io.channels import (
     CH_BACK_X,
     CH_BACK_Y,
     CH_FLOW_CONFIDENCE,
+    CH_HEAD_ALPHA,
     CH_MOTION_X,
     CH_MOTION_Y,
     CH_N_X,
@@ -698,11 +700,16 @@ class LocalExecutor(Executor):
             # alphas, so it always runs last - after any smoother.
             if arts.get("sam3_hard_masks") and "matte_layering" not in existing_post_names:
                 auto_post.append(PostConfig(name="matte_layering", params={}))
+            # The head track's matte is held inside the final person matte.
+            if "head_matte" not in existing_post_names and any(
+                CH_HEAD_ALPHA in ch for ch in per_frame_channels.values()
+            ):
+                auto_post.append(PostConfig(name="head_matte", params={}))
             if stab_post:
                 auto_post = stab_post + auto_post
             posts = list(job.post) + auto_post
-            # Last: the matte layering, then a holdout (it reads the final mattes).
-            last = ("matte_layering", "holdout")
+            # Last: the matte layering, then what reads the final mattes.
+            last = ("matte_layering", "head_matte", "holdout")
             posts = [p for p in posts if p.name not in last] + [
                 p for name in last for p in posts if p.name == name
             ]
@@ -1573,6 +1580,14 @@ def _run_files(
     )
     if out.points and "camera_cloud_obj" in shot.sidecars:
         out.points_colours = inside(shot.sidecars.get("camera_cloud_tex"))
+    head_cam, mesh = shot.sidecars.get("head_camera_nk"), shot.sidecars.get("head_obj")
+    if head_cam is not None and mesh is not None:
+        pad = "#" * frame_padding(shot.sequence_pattern)
+        out.head = HeadFiles(
+            camera_nuke=inside(head_cam),
+            mesh=inside(Path(mesh).parent / file_name(shot, "head", "obj", frame=pad)),
+            made_by=_head_made_by(shot.sidecars.get("head_json")),
+        )
     return out
 
 
@@ -1585,7 +1600,7 @@ def _write_comp_script(
 ) -> Path | None:
     """`<shot>.comp.nk`: every output of the run wired up in Nuke, with the
     passes of the run it was added to (`earlier`)."""
-    from live_action_aov.io.writers.nuke_comp import CompRead, write_comp_script
+    from live_action_aov.io.writers.nuke_comp import CompRead, HeadGeo, write_comp_script
 
     cam = shot.sidecars.get("camera_nk")
     if not files.passes and not files.cryptomatte and cam is None:
@@ -1596,6 +1611,7 @@ def _write_comp_script(
     camera_nk = Path(cam) if cam is not None else None
     crypto, points, colours = files.cryptomatte, files.points, files.points_colours
     info = MatteInfo(files.matte_engine, files.mask_detector, files.soft_masks)
+    head_files, head_cam = files.head, shot.sidecars.get("head_camera_nk")
     note = ""
     if earlier is not None:
         parts = earlier_run.comp_parts(earlier, {c for p in files.passes for c in p.channels})
@@ -1607,11 +1623,17 @@ def _write_comp_script(
         if camera_nk is None:
             camera_nk = parts.camera_nuke
             points, colours = parts.points, parts.points_colours
+        if head_files is None:
+            head_files, head_cam = parts.head, parts.head_camera
         info = MatteInfo(parts.matte_engine, parts.mask_detector, parts.soft_masks)
         bases = " and ".join(r.label for r in earlier.chain())
         note = f"{label} adds to {bases}.\nKeep these folders next to each other."
     if skipped:
         note = "\n".join(filter(None, [note, f"Skipped by you: {', '.join(skipped)}"]))
+    head: HeadGeo | None = None
+    if head_files is not None and head_cam is not None:
+        text = Path(head_cam).read_text(encoding="utf-8")
+        head = HeadGeo(camera=text, rel_path=head_files.mesh, made_by=head_files.made_by)
     out = Path(sidecar_dir) / file_name(shot, "comp", "nk")
     return write_comp_script(
         out,
@@ -1627,6 +1649,7 @@ def _write_comp_script(
         crypto_rel_pattern=crypto or None,
         matte_info=info,
         plate_colorspace=shot.colorspace,
+        head_geo=head,
         note=note,
     )
 
@@ -1664,6 +1687,16 @@ def _matte_info(
         if "sam3_hard_masks" in provides:
             info.detector = engine_name(pr.engine or cls.name)
     return info
+
+
+def _head_made_by(info: Any) -> str:
+    """The comp's words for the landmark model behind the head."""
+    try:
+        d = json.loads(Path(info).read_text(encoding="utf-8"))
+        used, asked = str(d["landmark_model"]), str(d["landmark_model_asked"])
+    except (OSError, TypeError, KeyError, ValueError):
+        return ""
+    return f"{used} model" + (f", NOT the {asked} one asked for" if used != asked else "")
 
 
 def _base_attrs(
@@ -1731,6 +1764,12 @@ def _base_attrs(
     elif artifacts.get("depth_norm_min") and artifacts.get("depth_norm_max"):
         base[f"{METADATA_NAMESPACE}/depth/space"] = "relative"
         base[f"{METADATA_NAMESPACE}/depth/unit"] = "normalized_per_clip"
+    # The head track: the landmark model that made the head, and the one asked
+    # for (they differ when the pass had to use the smaller one).
+    head = next(iter((artifacts.get("head_track_info") or {}).values()), None)
+    if head:
+        base[f"{METADATA_NAMESPACE}/head_track/landmark_model"] = str(head["used"])
+        base[f"{METADATA_NAMESPACE}/head_track/landmark_model_asked"] = str(head["asked"])
     # Matte-pass metadata (Phase 3). Detector + refiner identities are
     # stamped from the per-pass loop later; this block adds the richer
     # matte-specific attrs: the concept list from SAM 3, the per-slot hero

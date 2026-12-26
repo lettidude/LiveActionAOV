@@ -60,6 +60,14 @@ class PassFiles(BaseModel):
     channels: list[str] = Field(default_factory=list)
 
 
+class HeadFiles(BaseModel):
+    """The head track's mesh and the camera it lines up with."""
+
+    camera_nuke: str
+    mesh: str  # the OBJ sequence: head/obj/<shot>_v001.head.####.obj
+    made_by: str = ""
+
+
 class RunFiles(BaseModel):
     """The run's files, as paths inside its version folder ("" = none)."""
 
@@ -69,6 +77,7 @@ class RunFiles(BaseModel):
     camera_nuke: str = ""
     points: str = ""
     points_colours: str = ""
+    head: HeadFiles | None = None
     #: Who made the mattes and the masks, as the comp script says it.
     matte_engine: str = ""
     mask_detector: str = ""

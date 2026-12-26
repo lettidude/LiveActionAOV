@@ -246,6 +246,19 @@ def test_newest_version_wins_per_channel(plate: Path, root: Path) -> None:
     assert parts.cryptomatte.startswith("../v001/")
 
 
+def test_the_tracked_head_of_the_earlier_run_stays_in_the_comp(plate: Path, root: Path) -> None:
+    first_run(plate, root / "v001")
+    head = root / "v001" / "head"
+    (head / "obj").mkdir(parents=True)
+    (head / "cam.nk").write_text("Camera2 {\n name HeadCam\n xpos 0\n ypos 0\n}\n", "utf-8")
+    files = {"camera_nuke": "head/cam.nk", "mesh": "head/obj/sh_v001.head.####.obj"}
+    _edit_report(root / "v001", lambda d: d["files"].update(head={**files, "made_by": "small"}))
+    add_run(plate, root / "v002", root / "v001")
+    text = (root / "v002" / "sh_v002.comp.nk").read_text(encoding="utf-8")
+    assert "/../v001/head/obj/sh_v001.head.####.obj" in text
+    assert "name HeadCam" in text and "the tracked head\\nsmall" in text
+
+
 @pytest.mark.parametrize(("space", "read"), [("metric", False), ("relative", True)])
 def test_ao_made_from_metres_is_not_read_again(
     plate: Path, root: Path, space: str, read: bool

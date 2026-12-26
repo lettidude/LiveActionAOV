@@ -39,9 +39,12 @@ def offline() -> bool:
     return os.environ.get("HF_HUB_OFFLINE") == "1"
 
 
-def _wanted_models(pass_name: str) -> list[mm.ModelSpec]:
-    """The models a pass loads with its default settings: the default-set ones
-    when it has any (the others are alternatives), else all of them."""
+def _wanted_models(pass_name: str, chosen: list[str] | None = None) -> list[mm.ModelSpec]:
+    """The models a pass loads: the `chosen` ones when its params say, else
+    the default-set ones when it has any (the others are alternatives), else
+    all of them."""
+    if chosen is not None:
+        return [mm.load_manifest().get(i) for i in chosen]
     specs = [s for s in mm.load_manifest().for_pass(pass_name) if s.pinned and s.kind != "external"]
     return [s for s in specs if s.default_set] or specs
 
@@ -54,14 +57,15 @@ def pass_readiness(
     from live_action_aov.core.registry import get_registry
 
     try:
-        why = get_registry().get_pass(pass_name).missing_setup(params)
+        cls = get_registry().get_pass(pass_name)
+        why = cls.missing_setup(params)
         if why:
             return Readiness("missing", why)
         if (params or {}).get("model_id"):
             return Readiness()  # weights picked by hand: not the ones in the manifest
         absent = [
             st.spec
-            for st in mm.statuses(_wanted_models(pass_name), dirs)
+            for st in mm.statuses(_wanted_models(pass_name, cls.wanted_model_ids(params)), dirs)
             # Another revision in the cache is what the run would load.
             if st.state in ("missing", "partial") and not st.detail
         ]
