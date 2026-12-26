@@ -91,8 +91,8 @@ from live_action_aov.qc.stability import _valid
 _log = logging.getLogger(__name__)
 
 _MISSING_DEPS = (
-    "MoGe-3 needs its extra dependencies (FlexGEMM + Triton). Run update.bat, "
-    "or: uv sync --extra all"
+    "MoGe-3 needs its extra dependencies (FlexGEMM + Triton). "
+    "Close the app and run update.bat (update.sh on Linux): it installs what is missing."
 )
 
 

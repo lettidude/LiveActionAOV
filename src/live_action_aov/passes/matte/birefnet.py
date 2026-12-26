@@ -141,7 +141,7 @@ class BiRefNetRefinerPass(RVMRefinerPass):
             # BiRefNet's remote code pulls timm / einops / kornia.
             raise RuntimeError(
                 "BiRefNet requires extra dependencies (timm, einops, kornia). "
-                "Install via: pip install live-action-aov[birefnet]"
+                "Close the app and run update.bat (update.sh on Linux): it installs what is missing."
             ) from e
         self._device = pick_device(self.device_support)
         self._dtype = (

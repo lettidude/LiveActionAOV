@@ -128,7 +128,7 @@ class DSINEPass(UtilityPass):
         except ImportError as e:
             raise RuntimeError(
                 "DSINE requires the `geffnet` package. "
-                "Install via: pip install live-action-aov[dsine]"
+                "Close the app and run update.bat (update.sh on Linux): it installs what is missing."
             ) from e
         import os
         import sys

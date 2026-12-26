@@ -109,13 +109,10 @@ def cuda_state() -> CudaState:
             advisory = (
                 f"CPU-only PyTorch detected ({ver}). Neural passes "
                 "cannot run until a CUDA build of torch is installed.\n\n"
-                "Fix (from project root):\n"
-                "    uv sync --extra dev\n\n"
-                "If that doesn't swap the wheel (unusual), manual fix:\n"
-                "    .venv\\Scripts\\pip.exe install --reinstall "
-                "torch torchvision "
-                "--index-url https://download.pytorch.org/whl/cu128\n\n"
-                "Linux/macOS: same command, use `.venv/bin/pip` instead."
+                "Fix: close the app and run update.bat (update.sh on Linux).\n\n"
+                "If that doesn't help, reinstall torch, from the project root:\n"
+                "    uv sync --extra all --reinstall-package torch "
+                "--reinstall-package torchvision"
             )
         else:
             advisory = (
@@ -169,8 +166,8 @@ def cuda_state() -> CudaState:
                     f"PyTorch build ({ver}, compiled for: {arches_str}).\n\n"
                     "This typically happens on very new GPUs (RTX 50-series "
                     "needs cu128+) or very old ones (pre-Turing needs an "
-                    "older wheel). Fix from project root:\n\n"
-                    "    uv sync --extra dev\n\n"
+                    "older wheel).\n\n"
+                    "Fix: close the app and run update.bat (update.sh on Linux).\n\n"
                     "If the default pin still doesn't match your GPU, see "
                     "`docs/install.md` → Alternate GPU configurations."
                 ),

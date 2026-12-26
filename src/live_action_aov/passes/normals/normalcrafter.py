@@ -173,7 +173,7 @@ class NormalCrafterPass(UtilityPass):
         except ImportError as e:
             raise RuntimeError(
                 "NormalCrafter requires the `diffusers` package. "
-                "Install via: pip install live-action-aov[normalcrafter]"
+                "Close the app and run update.bat (update.sh on Linux): it installs what is missing."
             ) from e
         import torch
         from diffusers import AutoencoderKLTemporalDecoder

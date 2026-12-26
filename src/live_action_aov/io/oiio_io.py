@@ -38,7 +38,7 @@ class OiioError(RuntimeError):
 def require_oiio() -> None:
     if not HAS_OIIO:
         raise OiioError(
-            "OpenImageIO is not available. Install via `uv sync` (oiio-python wheel) "
+            "OpenImageIO is not available. Close the app and run update.bat (update.sh on Linux) "
             "or see https://docs.openimageio.org/en/latest/installation.html"
         )
 
