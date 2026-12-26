@@ -432,6 +432,14 @@ certificate. Git and `uv` keep their own lists and may refuse, with a line like
   themselves: when the certificate is refused, they try once more with the
   certificates of Windows. This counts for that run only, your settings stay as
   they are.
+- **Updating from 0.12**: its `update.bat` cannot do that yet and stops with
+  `git pull failed`. Fetch the new version by hand once, in the LiveActionAOV
+  folder, then run `update.bat` as usual:
+
+  ```powershell
+  git -c http.sslBackend=schannel pull origin main
+  .\update.bat
+  ```
 - **Still refused?** Then Windows does not know the certificate either. On a
   company network, ask IT to install it on this machine. At home,
   [open an issue](https://github.com/lettidude/LiveActionAOV/issues) with the
