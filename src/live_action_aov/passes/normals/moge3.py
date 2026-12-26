@@ -37,7 +37,9 @@ Per-frame models wobble, so the pass fixes the shot-level parts:
   `Z_raw` keeps the per-frame values.
 - **Refiner.** It only changes the depth: the normals and the validity mask
   come from the model before it. A run that writes no depth leaves it out
-  (`refine_steps` "auto") and gets the same normals sooner.
+  (`refine_steps` "auto") and gets the same normals sooner. So does a run on
+  an NVIDIA card its kernels have no fast path for (`slow_refiner`); the log
+  and the run report say it.
 - **Letterbox.** Black bars confuse the model: they are cropped before
   inference and filled back as invalid.
 
@@ -101,6 +103,21 @@ _MISSING_DEPS = (
 
 #: Refiner steps for depth, the model's own default.
 REFINE_STEPS = 3
+#: Triton builds the refiner's kernels without tensor cores below this.
+REFINER_CAPABILITY = (8, 0)
+_NO_REFINER = (
+    "MoGe-3: this card has no fast path for the edge refiner, so it is left out: "
+    "depth edges are a little softer"
+)
+
+
+def slow_refiner(device: Any) -> bool:
+    """Is `device` an NVIDIA card older than the refiner's kernels are made for?"""
+    import torch
+
+    if getattr(device, "type", "") != "cuda":
+        return False
+    return tuple(torch.cuda.get_device_capability(device)) < REFINER_CAPABILITY
 
 
 class MoGe3Pass(UtilityPass):
@@ -148,7 +165,8 @@ class MoGe3Pass(UtilityPass):
         "letterbox_box": None,
         "fov_samples": 8,
         # Steps of the depth refiner. "auto" = `REFINE_STEPS` for depth, 0 when
-        # only the normals are written. A number is used as it is.
+        # only the normals are written or the card is too old (`slow_refiner`).
+        # A number is used as it is.
         "refine_steps": "auto",
         "resolution_level": 9,
         "precision": "fp16",
@@ -254,7 +272,14 @@ class MoGe3Pass(UtilityPass):
         asked = self.params["refine_steps"]
         if str(asked).lower() != "auto":
             return int(asked)
-        return REFINE_STEPS if self._depth_wanted else 0
+        if not self._depth_wanted:
+            return 0
+        if slow_refiner(self._device):
+            if _NO_REFINER not in self._warnings:
+                _log.warning(_NO_REFINER)
+                self._warnings.append(_NO_REFINER)
+            return 0
+        return REFINE_STEPS
 
     def infer(self, tensor: Any, fov_x: float | None = None) -> dict[str, np.ndarray]:
         """Returns numpy depth (H, W), normal (H, W, 3, OpenCV), mask (H, W)

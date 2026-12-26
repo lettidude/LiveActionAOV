@@ -195,6 +195,31 @@ def test_the_depth_refiner_runs_only_when_depth_is_wanted() -> None:
     assert steps("depth_at", emit_depth=False) == {3}
 
 
+def test_an_older_card_leaves_the_refiner_out_and_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cuda = torch.device("cuda", 0)
+    for capability, slow in (((7, 5), True), ((8, 0), False), ((12, 0), False)):
+        monkeypatch.setattr(torch.cuda, "get_device_capability", lambda _d, c=capability: c)
+        assert moge3.slow_refiner(cuda) is slow
+    assert not moge3.slow_refiner(torch.device("cpu"))
+
+    monkeypatch.setattr(moge3, "slow_refiner", lambda _device: True)
+
+    def run(**params: object) -> tuple[set[int], list[str]]:
+        p = _FakePass({"fov_samples": 2, **params})
+        p.run_shot(_Reader(), (1, 3))
+        return set(p._model.refined), p.report_fields()["warnings"] if p.report_fields() else []
+
+    steps, said = run()
+    assert steps == {0} and [w for w in said if "softer" in w] == said and len(said) == 1
+    assert run(refine_steps=3)[0] == {3}  # a number wins
+    assert run(emit_depth=False) == ({0}, [])  # the normals are the same: nothing to say
+    p = _FakePass({"fov_samples": 2, "emit_normals": False})
+    p.depth_at(_Reader(), (1, 3), [2])  # steady depth hands `_warnings` on to its report
+    assert set(p._model.refined) == {0} and len(p._warnings) == 1
+
+
 def test_smoother_only_touches_the_slots_it_emits() -> None:
     # Normals-only MoGe next to VDA depth must not smooth VDA's Z.
     cls = moge3.MoGe3Pass
