@@ -107,7 +107,8 @@ REFINE_STEPS = 3
 REFINER_CAPABILITY = (8, 0)
 _NO_REFINER = (
     "MoGe-3: this card has no fast path for the edge refiner, so it is left out: "
-    "depth edges are a little softer"
+    "MoGe-3's depth edges are a little softer. For sharper ones set refine_steps to 3; "
+    "the first run then prepares the card and can take long"
 )
 
 

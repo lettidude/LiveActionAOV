@@ -350,3 +350,18 @@ def test_a_refused_camera_reaches_the_steady_report(fakes, monkeypatch) -> None:
     rf = p.report_fields()
     assert "FAILED" in rf["extra"]["fov_source"]
     assert any("camera track is FAILED" in w for w in rf["warnings"])
+
+
+@pytest.mark.parametrize("asked", ["auto", 3])
+def test_the_refiner_setting_reaches_moge(fakes, monkeypatch, asked) -> None:
+    fakes(metric=False)
+    real, seen = MoGe3Pass.depth_at, []
+
+    def depth_at(self, reader, frame_range, frames):
+        seen.append(self.params["refine_steps"])
+        return real(self, reader, frame_range, frames)
+
+    monkeypatch.setattr(MoGe3Pass, "depth_at", depth_at)
+    params = {} if asked == "auto" else {"refine_steps": asked}
+    sm.SteadyMetricDepthPass({"ref_every": 4, **params}).run_shot(_Reader(), (1, N))
+    assert seen == [asked]

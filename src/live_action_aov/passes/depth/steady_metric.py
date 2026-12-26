@@ -107,6 +107,7 @@ class SteadyMetricDepthPass(UtilityPass):
     smoothable_channels: list[str] = []
 
     DEFAULT_PARAMS: dict[str, Any] = {
+        "refine_steps": "auto",  # MoGe-3's depth refiner, see `moge3`
         "vda_source": "relative",  # "relative" (disparity) | "metric" (metric Small)
         "input_size": 518,
         "precision": "fp16",
@@ -221,6 +222,7 @@ class SteadyMetricDepthPass(UtilityPass):
                 "fov_note": self.params.get("fov_note", ""),
                 "letterbox_box": self.params.get("letterbox_box"),
                 "camera_fov_from": self.params.get("camera_fov_from", "usable"),
+                "refine_steps": self.params["refine_steps"],
             }
         )
         moge.ingest_artifacts(self._camera_artifacts)
