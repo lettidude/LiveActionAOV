@@ -22,7 +22,7 @@ Built by [Leonardo Paolini](#author), a VFX and 2D compositing supervisor, for t
 ## See it in four minutes
 
 <p align="center">
-  <a href="YOUTUBE_LINK_PLACEHOLDER"><img src="docs/img/video-play.jpg" alt="Play the film: a woman, half real plate, half normals pass, with the words Real plate, CG passes" width="900"></a>
+  <a href="https://youtu.be/P8TQD_swP0o"><img src="docs/img/video-play.jpg" alt="Play the film: a woman, half real plate, half normals pass, with the words Real plate, CG passes" width="900"></a>
 </p>
 
 ## What you get
