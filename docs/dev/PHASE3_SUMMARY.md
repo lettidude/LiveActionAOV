@@ -1,5 +1,13 @@
 # Phase 3 — Matte Pass (rounds 1 + 2: SAM 3 + RVM + MatAnyone 2)
 
+> **Historical development summary**, written when this phase was finished. LiveActionAOV is now under the
+> Business Source License 1.1: see [LICENSE](../../LICENSE) and [COMMERCIAL.md](../../COMMERCIAL.md).
+>
+> The RVM licence was corrected here: it is GPL-3.0, not MIT. Its mattes are fine for paid work, and
+> "commercial-safe" below means the mattes, not shipping RVM inside a closed product.
+> DSINE is corrected too: its licence is non-commercial, not MIT. DepthCrafter is under Tencent's own
+> licence, for research and education only.
+
 **Status:** ✅ Complete (both rounds) — 159 passed, 1 skipped (the `@slow
 @gpu` real-weights integration) in ~3 s on CPU. Round 2 adds MatAnyone 2
 as a non-commercial refiner behind the same contract as RVM; swap with
@@ -17,8 +25,9 @@ Round 2 deltas are summarised in §7 at the bottom; rounds 1 details
 > `mask.<concept>` channels per detected concept plus four `matte.r/g/b/a`
 > soft-alpha hero channels. The per-clip RGBA slot lock holds (slot → track
 > identity is fixed for the whole shot; frames where the instance is absent
-> are zero'd). The SAM 3 + RVM default combination is commercial-safe and
-> clears the license gate without `--allow-noncommercial`. SAM 3's raw
+> are zero'd). The mattes of the SAM 3 + RVM default combination can be used
+> in commercial work (RVM itself is GPL-3.0), and it clears the license gate
+> without `--allow-noncommercial`. SAM 3's raw
 > per-instance hard-mask stacks are exposed as an artifact so future
 > CorridorKey (v2c) can consume them without re-running the detector.
 
@@ -33,7 +42,7 @@ round 2.
 | Pass | License | Status |
 |---|---|---|
 | `sam3_matte` (detector + tracker) | SAM-License-1.0 (commercial w/ military carve-out) | **Full implementation** |
-| `rvm_refiner` (soft-alpha packer) | MIT | **Full implementation** |
+| `rvm_refiner` (soft-alpha packer) | GPL-3.0 (mattes fine for paid work) | **Full implementation** |
 | `matanyone2` (higher-quality refiner) | NTU-S-Lab-1.0 (NC) | **Deferred** to round 2 |
 | `rank.py` (per-clip slot assignment) | — | **Full implementation** |
 
@@ -109,7 +118,7 @@ meaningful score).
 | `name` | `rvm_refiner` |
 | `pass_type` | `SEMANTIC` |
 | `temporal_mode` | `VIDEO_CLIP` |
-| `license` | `MIT`, commercial OK |
+| `license` | `GPL-3.0`, mattes OK for commercial work |
 | `produces_channels` | `matte.r`, `matte.g`, `matte.b`, `matte.a` |
 | `requires_artifacts` | `sam3_hard_masks`, `sam3_instances` (hard DAG dep) |
 | `provides_artifacts` | `matte_heroes` (for executor metadata) |
@@ -218,7 +227,7 @@ then appends the dynamic `mask.<concept>` channels in insertion order.
 |---|---|---|
 | `tests/test_passes/test_matte_rank.py` | 12 | Scoring math, top-N selection, override-first slot claim, tie-breaking (area → track_id), deduction when fewer instances than slots, `max_heroes > slots` rejected, determinism, duration + user_priority contributions |
 | `tests/test_passes/test_sam3_matte.py` | 9 | License w/ carve-out note, seed-frame keyword/int resolution, `mask.<concept>` emitted for detected concepts only, area-floor suppression, multi-instance union, `sam3_hard_masks` + `sam3_instances` + `matte_concepts` artifact shape, flow ingest as soft dep, user override routes to slot |
-| `tests/test_passes/test_rvm_refiner.py` | 9 | MIT license + gate off, `requires_artifacts` declared, all four matte channels emitted, slot→channel mapping (r/g unused b/a), instance-absent-frame zeroing (the per-clip slot lock), `matte_heroes` artifact for metadata, missing hard-mask recorded not crashed, `smoothable_channels=[]` |
+| `tests/test_passes/test_rvm_refiner.py` | 9 | License as declared at the time (MIT, wrong: RVM is GPL-3.0) + gate off, `requires_artifacts` declared, all four matte channels emitted, slot→channel mapping (r/g unused b/a), instance-absent-frame zeroing (the per-clip slot lock), `matte_heroes` artifact for metadata, missing hard-mask recorded not crashed, `smoothable_channels=[]` |
 | `tests/test_io/test_dynamic_mask_channels.py` | 2 | Writer ordering places `matte.{r,g,b,a}` in canonical positions then appends `mask.<concept>` in insertion order; full round-trip with 4 dynamic mask channels + 4 matte channels + matte-metadata attrs |
 | `tests/test_executors/test_matte_metadata.py` | 1 | End-to-end CLI run with fake detector + fake refiner; sidecar has `matte/detector`, `matte/refiner`, `matte/commercial="true"`, `matte/concepts`, `matte/hero_r/{label,track_id,score}` |
 | `tests/test_cli/test_cli_phase3.py` | 6 | `matte` alias expands to detector+refiner, respects `--matte-detector`/`--refiner`, dedup with explicit passes, plugins-list visibility, both backends marked commercial-safe |
@@ -295,12 +304,12 @@ $ liveaov plugins list
  name              | type      | license           | commercial
 -------------------+-----------+-------------------+-----------
  depth_anything_v2 | geometric | Apache-2.0        | yes
- depthcrafter      | geometric | Apache-2.0+SVD-NC | no
+ depthcrafter      | geometric | Tencent (NC)      | no         (said Apache-2.0+SVD-NC at the time)
  depthpro          | geometric | Apple-ML-Research | no
- dsine             | geometric | MIT               | yes
+ dsine             | geometric | Imperial (NC)     | no         (said MIT, yes at the time)
  flow              | motion    | BSD-3-Clause      | yes
  normalcrafter     | geometric | Apache-2.0+SVD-NC | no
- rvm_refiner       | semantic  | MIT               | yes
+ rvm_refiner       | semantic  | GPL-3.0-only      | yes        (said MIT at the time)
  sam3_matte        | semantic  | SAM-License-1.0   | yes
 ```
 

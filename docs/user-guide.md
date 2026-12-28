@@ -91,7 +91,7 @@ liveaov-gui
    - **Colour:** PNG / JPG / TIFF and movies are never converted on import. Their colourspace is a guess (sRGB for stills, the movie's own colour tags for a movie, or the Sony camera's `...M01.XML` next to it when there are none) shown in the **Colour** tab, where you check it against the picture and override it.
    - **Auto colourspace (EXR):** a tag in the file or the camera's metadata decides. When the file says nothing, a colourspace in the file or folder name (ACEScg, ACES2065-1, a camera log) is taken as a guess. The menu in the **Colour** tab shows what Auto found and where; a guess is amber and has a question mark. When the name fits more than one (just `ACES`), Auto does not pick: choose it there, or answer the question at Run. Choosing one measures the auto exposure again, never an exposure you set yourself. The command line does not use the name; it logs a warning when it disagrees.
 2. **Passes tab** — pick a model per category. For matte, choose a backend:
-   - **Default engine: Auto (recommended)** - LTX Alpha on the whole frame in your ComfyUI, else ViTMatte. LTX-2.5 with the alpha-gen IC-LoRA runs once on the whole frame and each tracked object takes the foreground nearest to it: one run whatever the number of objects, hair and motion blur kept, props and untracked people in `foreground.a`. When LTX leaves out the main person on a part of the shot, that part is run once more (one or two minutes); if it still does not find them, the shot gets a flag (⚑) that says on which frames the matte is simpler. The **ComfyUI light** in the status bar says whether it is ready; when it is not, a banner and a question at Run let you start it (choose the launcher once in Models > ComfyUI for LTX Alpha > *Start it with*) or use ViTMatte. The detector is **Auto** too (Advanced): SAM 3.1 when installed (`liveaov setup-sam31`) and the card has the memory, else SAM 3.
+   - **Default engine: Auto (recommended)** - LTX Alpha on the whole frame in your ComfyUI ([how to set it up](ltx-comfyui.md)), else ViTMatte. LTX-2.5 with the alpha-gen IC-LoRA runs once on the whole frame and each tracked object takes the foreground nearest to it: one run whatever the number of objects, hair and motion blur kept, props and untracked people in `foreground.a`. When LTX leaves out the main person on a part of the shot, that part is run once more (one or two minutes); if it still does not find them, the shot gets a flag (⚑) that says on which frames the matte is simpler. The **ComfyUI light** in the status bar says whether it is ready; when it is not, a banner and a question at Run let you start it (choose the launcher once in Models > ComfyUI for LTX Alpha > *Start it with*) or use ViTMatte. The detector is **Auto** too (Advanced): SAM 3.1 when installed (`liveaov setup-sam31`) and the card has the memory, else SAM 3.
    - **ViTMatte + BiRefNet guide** (no ComfyUI needed) — SAM 3 finds the object, BiRefNet says where it is sure, ViTMatte resolves every unsure pixel (hair, motion blur, a sloppy SAM edge). Works on people and on objects BiRefNet does not understand (it is ignored there). MIT code, Apache-2.0 / MIT weights, commercial-safe.
    - **Green / blue screen** (Chroma key) is the second entry; the other engines (BiRefNet Portrait / Matting / General, RVM) are under **Advanced** in the same menu.
    - **Depth:** *Video Depth Anything* is the steadier one, with **Real metres** under it (on by default; off gives near / far only, with no unit). *MoGe-3* is sharper and works frame by frame.
@@ -113,7 +113,13 @@ liveaov-gui
    - **Engine** (beside the object list) sets this object's own soft-edge engine; picking one re-previews the object with it straight away, and the submit uses the same engine. Default = the run engine from the Passes tab.
    - **Fewer inputs work better** — a box or 2–6 points beats dozens; SAM collapses under too many point constraints.
    - At submit, each object propagates across the shot into a `mask.<name>` channel + a named **Cryptomatte ID**.
+
+   <img src="img/gui-masks-tab.png" alt="Masks tab: what to find by name, Suggest names with how many frames SAM finds each one on, and your own objects" width="900">
+
 4. **Output tab** — one setting for every shot of the session: where the versions go (next to the plate, or one **root**; remembered between sessions), the **proxy** size with the settings proposed for this machine (*Use suggested*), the EXR delivery, the **layout** (one multi-layer EXR, one Read in Nuke; or one EXR per pass in subfolders `passes/depth/`, `passes/matte/` ...) and the **file naming** template, see [File naming](#file-naming). Every run is a new version, see [Output folders](#output-folders). A clip that does not fit the free RAM is run in windows of frames by itself.
+
+   <img src="img/gui-output-tab.png" alt="Output tab: one setting for every shot, with the settings proposed for this machine" width="900">
+
 5. **This shot tab** — optional, for the selected shot alone: the **frames** to process (in / out inside the plate, *Whole plate* resets), a **crop** (press *Draw in viewer*, drag a box on the image: passes run on that box only, the EXRs keep the full plate as display window with the box as data window, so Nuke places them; the camera track and the Gaussian splat need the whole frame and refuse a crop) and the shot's **folder name**.
 6. **Run** — runs the pipeline; a log panel shows progress. If one pass fails the others still run. **Skip** (next to Cancel) leaves out the running step or shot, or puts the shot at the end of the batch. After *Skip this shot* or Cancel only files already written stay: to keep what is done, skip the step. When something did not run as asked (another engine used, a pass failed or skipped) a notice at the end lists it with the reason, and the shot is marked in the list.
 
@@ -155,6 +161,29 @@ The frames, proxy and colour are those of the earlier run. If the shot is set to
 plate files have changed, the app says what differs before it starts. It reads the run report of the earlier
 run, so runs made with 0.12 or earlier do not work. When a run does not say something the background needs,
 the app names it and asks for a new run.
+
+### On a small card: run the mattes on their own
+
+It is much faster in two runs than in one:
+
+1. Tick motion, depth and normals. Leave **Matte**, **Cryptomatte** and **Camera** off. Press Run.
+2. Close the app and open it again; it offers your session back. Tick only **Matte** (and **Cryptomatte**),
+   and press Run.
+
+The second run is a normal new version: the first one is not touched. Each version has its own comp script,
+so open one and bring in the EXRs of the other with a Read. *Start from* is not for this: it only adds the
+3D background.
+
+**Need the camera too?** Tick it in the second run, with the mattes: it uses them to mask out what moves, and
+the app cannot take them from another version. Without a depth pass in that run the point cloud is the simple one,
+only the points of the solve.
+
+On the command line:
+
+```bash
+liveaov run-shot path/to/plate --passes flow,depth,normals --out path/to/output
+liveaov run-shot path/to/plate --passes matte --out path/to/output
+```
 
 ### File naming
 
@@ -207,7 +236,7 @@ Every run writes `<shot>_v###.comp.nk` at the top of its version folder. Open it
 |---|---|
 | PLATE | the original plate Read, in the colourspace of the shot |
 | all passes / one per pass | the utility Read(s), `raw` (data, no colour conversion), and one labelled Shuffle2 per pass: every mask on its own, an "every mask" matte, depth / normals / position / flow to RGB, mattes and the splat background to RGBA |
-| camera | the solved Camera2, the point cloud (ReadGeo2 of `camera/<shot>_v###.cloud.obj`, coloured by `.cloud.png`) in a Scene, and a ScanlineRender over the plate: drop Cards on the points to check the track; `Track_check_half` shows the cloud at 50% over the plate, the quickest way to see whether the track sticks. With a depth pass in the run the cloud is the set itself, dense and in the plate's colours (lifted on dark plates), without the tracked people; without depth it is the solve's feature points |
+| camera | the solved Camera2, the point cloud (ReadGeo2 of `camera/<shot>_v###.cloud.obj`, coloured by `.cloud.png`) in a Scene, and a ScanlineRender over the plate: drop Cards on the points to check the track; `Track_check_half` shows the cloud at 50% over the plate, the quickest way to see whether the track sticks. With a depth pass in the run the cloud is the set itself, dense and in the plate's colours (lifted on dark plates), without the masked objects; without depth it is the solve's feature points |
 | example | with a splat and masks: a Keymix that replaces every masked object with the splat background (watch `splat.alpha`: areas the camera never saw are empty) |
 
 Paths are relative to the script, so a whole version folder can be copied to another machine. In Nuke our `mask.*` layer is called `mask_extra.*` (Nuke reserves `mask`); the script already uses the Nuke names. Use this script rather than a Read made by hand: a hand-made Read shows a mask only once you go to a frame where its object is in the picture.
