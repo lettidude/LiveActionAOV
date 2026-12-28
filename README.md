@@ -364,6 +364,6 @@ The AI models it downloads keep their own licences, listed in [Models, licences 
 **Leonardo Paolini**, VFX supervisor and 2D compositing supervisor. Framestore, MPC and others in London, now in Tenerife, building tools for comp.
 
 - Email: [LeonardoVFX@gmail.com](mailto:LeonardoVFX@gmail.com) (licences and questions)
-- GitHub: [@lettidude](https://github.com/lettidude) | LinkedIn: [leonardopaolinivfx](https://www.linkedin.com/in/leonardopaolinivfx/) | IMDb: [Leonardo Paolini](https://www.imdb.com/name/nm5886055/) | YouTube: [@LeonardoVFX](https://www.youtube.com/channel/UCZDR5tThQwo9OVVu-NmODbA)
+- GitHub: [@lettidude](https://github.com/lettidude) | LinkedIn: [leonardopaolinivfx](https://www.linkedin.com/in/leonardopaolinivfx/) | IMDb: [Leonardo Paolini](https://www.imdb.com/name/nm5886055/) | YouTube: [@Leonardo_VFX](https://www.youtube.com/channel/UCZDR5tThQwo9OVVu-NmODbA)
 
 Developed with [Claude](https://claude.com/) (Anthropic). Test plates from the [ActionVFX practice footage library](https://www.actionvfx.com/collections/free-vfx/category), used under their licence, from a short film of mine, and one crowd clip from Pexels.
