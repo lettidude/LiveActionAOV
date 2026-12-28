@@ -6,7 +6,7 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.13.0] — 2026-12-25
+## [0.13.0] — 2026-12-29
 
 Mattes that keep the small and late people, a steadier depth in metres, part of a shot instead of the
 whole plate, PNG, JPG, TIFF and movie plates, and a batch you can steer while it runs.
