@@ -151,9 +151,18 @@ def setup(
             "uv there; git comes from https://git-scm.com."
         )
     root.mkdir(parents=True, exist_ok=True)
+    run_steps(steps(root, torch_backend), "setup-sam31", echo=echo, runner=runner)
+    return env_python(root)
+
+
+def run_steps(
+    plan: list[Step], command: str, *, echo: Callable[[str], None] = print, runner: Runner = _run
+) -> None:
+    """Run what is not done yet. `command` is the `liveaov` command to name when
+    a step fails (`setup-head` builds its environment here too)."""
     before = dict(os.environ)
     try:
-        return _build(root, torch_backend, echo, runner)
+        _run_steps(plan, command, echo, runner)
     finally:  # the certificate settings are for this build only
         for name in windows_certificates(before):
             if name in before:
@@ -162,8 +171,7 @@ def setup(
                 os.environ.pop(name, None)
 
 
-def _build(root: Path, torch_backend: str, echo: Callable[[str], None], runner: Runner) -> Path:
-    plan = steps(root, torch_backend)
+def _run_steps(plan: list[Step], command: str, echo: Callable[[str], None], runner: Runner) -> None:
     switched = False
     for i, step in enumerate(plan, 1):
         if step.done():
@@ -189,21 +197,37 @@ def _build(root: Path, torch_backend: str, echo: Callable[[str], None], runner: 
         if rc != 0:
             raise RuntimeError(
                 f"'{step.title}' failed (exit {rc}): {' '.join(step.cmd)}\n"
-                "Fix the cause and run `liveaov setup-sam31` again: finished steps are skipped."
+                f"Fix the cause and run `liveaov {command}` again: finished steps are skipped."
             )
-    return env_python(root)
 
 
-def remember(python: Path, *, echo: Callable[[str], None] = print, runner: Runner = _run) -> None:
+def remember(
+    python: Path,
+    *,
+    echo: Callable[[str], None] = print,
+    runner: Runner = _run,
+    default: Path | None = None,
+    var: str = ENV_PYTHON,
+) -> None:
     """A custom folder is not found by itself: store its interpreter in the
-    user's environment (Windows), or say what to export."""
-    if env_python(default_dir()) == python:
+    user's environment (Windows), or say what to export. `default` / `var`:
+    another tool's own folder and variable (`setup-head`)."""
+    if env_python(default or default_dir()) == python:
         return
     if os.name == "nt":
-        if runner(["setx", ENV_PYTHON, str(python)]) == 0:
-            echo(f"{ENV_PYTHON} set for new terminals and for the GUI's next start.")
+        if runner(["setx", var, str(python)]) == 0:
+            echo(f"{var} set for new terminals and for the GUI's next start.")
             return
-    echo(f"Set {ENV_PYTHON}={python} in your environment.")
+    echo(f"Set {var}={python} in your environment.")
 
 
-__all__ = ["SAM3_COMMIT", "SAM3_REPO", "Step", "missing_tools", "remember", "setup", "steps"]
+__all__ = [
+    "SAM3_COMMIT",
+    "SAM3_REPO",
+    "Step",
+    "missing_tools",
+    "remember",
+    "run_steps",
+    "setup",
+    "steps",
+]

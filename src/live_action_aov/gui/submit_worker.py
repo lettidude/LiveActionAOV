@@ -36,7 +36,12 @@ from live_action_aov.core.output_layout import next_version_dir, run_dir
 from live_action_aov.core.pass_base import DisplayTransformParams
 from live_action_aov.core.run_report import SKIPPED_BY_YOU, skipped_by_user
 from live_action_aov.executors.local import LocalExecutor
-from live_action_aov.gui.pass_catalog import STEADY_NORMALS, expand_models, pass_label
+from live_action_aov.gui.pass_catalog import (
+    STEADY_NORMALS,
+    entry_params,
+    expand_models,
+    pass_label,
+)
 from live_action_aov.gui.shot_state import ClickInstance, ShotState
 from live_action_aov.io.channels import CH_N_X, CH_N_Y, CH_N_Z
 
@@ -573,6 +578,8 @@ def _build_pass_configs(state: ShotState) -> list[PassConfig]:
             out.append(PassConfig(name=n, params=sp))
         elif n == "moge3":
             out.append(PassConfig(name=n, params=_moge3_params(state.enabled_models)))
+        elif extra := entry_params(state.enabled_models, n):
+            out.append(PassConfig(name=n, params=extra))
         elif n in ("flow", "flow_megaflow") and state.tracker_proxy:
             # Trackers want the flow's forward-backward error with the proxy.
             out.append(PassConfig(name=n, params={"fb_residual": True}))

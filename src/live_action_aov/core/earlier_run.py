@@ -32,6 +32,7 @@ from live_action_aov.core import older_run
 from live_action_aov.core.output_layout import LOGS_DIR, version_dirs
 from live_action_aov.core.run_record import (
     EarlierRunError,
+    HeadFiles,
     PassFiles,
     frame_file,
     plate_files,
@@ -555,6 +556,8 @@ class CompParts:
     camera_nuke: Path | None = None
     points: str = ""
     points_colours: str = ""
+    head_camera: Path | None = None
+    head: HeadFiles | None = None
     matte_engine: str = ""
     mask_detector: str = ""
     soft_masks: bool = False
@@ -610,6 +613,9 @@ def comp_parts(run: EarlierRun, new_channels: set[str]) -> CompParts:
             out.camera_nuke = r.path(files.camera_nuke)
             out.points = up(files.points) if files.points else ""
             out.points_colours = up(files.points_colours) if files.points_colours else ""
+        if files.head is not None and out.head is None:
+            out.head_camera = r.path(files.head.camera_nuke)
+            out.head = files.head.model_copy(update={"mesh": up(files.head.mesh)})
         if files.matte_engine and not out.matte_engine:
             out.matte_engine, out.soft_masks = files.matte_engine, files.soft_masks
         out.mask_detector = out.mask_detector or files.mask_detector

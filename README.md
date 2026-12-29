@@ -104,6 +104,7 @@ Plate, passes, camera, point cloud, every layer shuffled out. Open it and start 
 | **Albedo** | `albedo.rgb`, the colour without the lighting. Experimental, and not in the recommended set | Marigold V2, in its own install ([how](docs/passes.md#albedo-experimental)) |
 | **Motion** | Forward and backward vectors in pixels, Nuke VectorBlur names included | RAFT or MegaFlow |
 | **Camera** | A Nuke `Camera2` with its error and coverage in the label, the same camera as **USD**, a coloured point cloud of the set, COLMAP model | COLMAP on the static background, with the moving objects found in the Masks tab masked out; nodal and depth-anchored fallbacks when parallax is short |
+| **Head track** (optional) | A 3D head that follows the actor: matte, normals, depth and texture coordinates, plus the animated mesh as USD and OBJ | Google GNM, on the CPU in its own environment |
 | **Splat background** | The set behind the masked objects, re-rendered through the solved camera: a soft fill to start a patch from | 3D Gaussian splat trained on the plate |
 | **Nuke script** | `<shot>_v001.comp.nk`: Reads, the camera, the point cloud, a ScanlineRender, every layer shuffled out | written at the end of each run |
 
@@ -394,6 +395,7 @@ LiveActionAOV is glue and comp sense on top of research that other people publis
 | [COLMAP](https://github.com/colmap/colmap) / pycolmap | camera track | Johannes Schönberger and contributors, ETH Zurich and UNC Chapel Hill | BSD-3-Clause | yes |
 | [gsplat](https://github.com/nerfstudio-project/gsplat) | splat background | the nerfstudio project | Apache-2.0 | yes |
 | [Depth Anything V2](https://github.com/DepthAnything/Depth-Anything-V2), [Video Depth Anything](https://github.com/DepthAnything/Video-Depth-Anything) | the default depth (Video Depth Anything, with the metres from MoGe-3), and a per-frame one | the Depth Anything team (HKU, ByteDance) | Apache-2.0 for the **Small** models, the only ones the tool loads | yes |
+| [GNM](https://github.com/google/GNM) (GNM, GMR and GLR v4) | head track | Google | Apache-2.0 | yes |
 | [Cryptomatte](https://github.com/Psyop/Cryptomatte) | the ID matte format | Psyop | BSD-3-Clause | yes |
 | [Robust Video Matting](https://github.com/PeterL1n/RobustVideoMatting) | alternative matte engine | Shanchuan Lin and co-authors, ByteDance | GPL-3.0 | the mattes yes; the model is fetched from its repository and must not be shipped inside a closed bundle |
 

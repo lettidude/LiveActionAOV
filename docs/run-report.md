@@ -35,7 +35,8 @@ does not go in `needs_human`.
 pass did not run the engine it was asked for), `non_commercial`, `matte_collapse` (an object lost or shrunk to a
 sliver on frames X-Y), `simpler_matte` (LTX did not find a main object on these frames, so it got a plainer
 matte), `camera_gap` (frames without a camera pose), `no_background` (frames without a 3D background: the
-camera was not solved there), `concept_not_found`.
+camera was not solved there), `concept_not_found`, and from the head
+track `head_occluded`, `head_fast_motion`, `head_unsteady` (frames of the head to check by eye).
 
 ## Verdicts and thresholds
 

@@ -194,6 +194,7 @@ chroma_key         = "live_action_aov.passes.matte.chroma_key:ChromaKeyPass"
 screen_pull        = "live_action_aov.passes.matte.screen_pull:ScreenPullPass"
 matanyone2         = "live_action_aov.passes.matte.matanyone2:MatAnyone2RefinerPass"
 cryptomatte        = "live_action_aov.passes.matte.cryptomatte:CryptomattePass"
+head_track         = "live_action_aov.passes.head.head_track:HeadTrackPass"
 marigold_v2_albedo           = "live_action_aov.passes.intrinsic.marigold_v2:MarigoldV2AlbedoPass"
 marigold_v2_depth_seethrough = "live_action_aov.passes.intrinsic.marigold_v2:MarigoldV2SeeThroughDepthPass"
 
@@ -203,6 +204,7 @@ temporal_stabilise   = "live_action_aov.post.temporal_stabilise:TemporalStabilis
 position_from_depth  = "live_action_aov.post.position_from_depth:PositionFromDepth"
 ssao                 = "live_action_aov.post.ssao:SSAOPost"
 matte_layering       = "live_action_aov.post.matte_layering:MatteLayeringPost"
+head_matte           = "live_action_aov.post.head_matte:HeadMattePost"
 holdout              = "live_action_aov.post.holdout:HoldoutPost"
 
 [project.entry-points."live_action_aov.executors"]
