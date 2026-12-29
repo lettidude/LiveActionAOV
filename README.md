@@ -11,6 +11,7 @@ It gives you mattes, Cryptomatte, depth, normals, motion, a solved camera and th
   <a href="#what-you-get"><b>What you get</b></a> &nbsp;·&nbsp;
   <a href="#is-it-for-you"><b>Is it for you?</b></a> &nbsp;·&nbsp;
   <a href="#quick-start"><b>Install</b></a> &nbsp;·&nbsp;
+  <a href="#why-these-models"><b>Why these models</b></a> &nbsp;·&nbsp;
   <a href="#pro-version-in-the-works"><b>Pro version</b></a> &nbsp;·&nbsp;
   <a href="#license"><b>Licence</b></a>
 </p>
@@ -100,6 +101,7 @@ Plate, passes, camera, point cloud, every layer shuffled out. Open it and start 
 | **Cryptomatte** | Every object as a pickable ID, like a CG render | from the same tracks |
 | **Depth** | `Z` in metres, plus `P`, the camera-space position | Video Depth Anything in metres (steadier, default), MoGe-3 (sharp, per frame), Depth Anything V2, Video Depth Anything |
 | **Normals** | Camera-space `N` | MoGe-3, with *Steady normals* on by default in the app |
+| **Albedo** | `albedo.rgb`, the colour without the lighting. Experimental, and not in the recommended set | Marigold V2, in its own install ([how](docs/passes.md#albedo-experimental)) |
 | **Motion** | Forward and backward vectors in pixels, Nuke VectorBlur names included | RAFT or MegaFlow |
 | **Camera** | A Nuke `Camera2` with its error and coverage in the label, the same camera as **USD**, a coloured point cloud of the set, COLMAP model | COLMAP on the static background, with the moving objects found in the Masks tab masked out; nodal and depth-anchored fallbacks when parallax is short |
 | **Splat background** | The set behind the masked objects, re-rendered through the solved camera: a soft fill to start a patch from | 3D Gaussian splat trained on the plate |
@@ -126,6 +128,8 @@ How each pass works, and where it stops: [The passes, closer](docs/passes.md).
 </p>
 
 **Your plates stay with you.** Everything runs on your own machine. The only time a plate goes over the network is the optional LTX step, and only if you point it at a ComfyUI on another box.
+
+**The licences are part of the choice.** Each model was picked for what it does and for what you are allowed to do with it. [Why these models](#why-these-models).
 
 **What you need**
 
@@ -268,23 +272,42 @@ Or pick one root for the whole session in the Output tab (`--out` on the command
 
 **The Pro version is not in this download, and it is not out yet.** Everything else on this page is in the download, free under the [licence](#license).
 
-**Clean-up nodes for Nuke.** One click, and they're gone.
+The free version gives you the passes. Pro is the set of tools that use them: Nuke nodes that already know who is who, how far they are and how the camera moves, so you skip the setup and get to the shot.
+
+**Clean-up.** Take out people and things that move through the shot. The clean plate comes back in your script, ready to comp. One click, and they're gone.
 
 <p align="center">
   <img src="docs/img/pro-cleanup.gif" alt="Pro version, in the works: two men wading in a lake, then the same lake with nobody in it" width="900">
 </p>
 
-**A relight that also casts shadows.**
+**A relight that also casts shadows.** Put the light on the picture or in a 3D view of the shot. It falls off with distance, and what is in front throws a shadow on what is behind.
 
 <p align="center">
   <img src="docs/img/pro-relight.gif" alt="Pro version, in the works: a man with a helmet under a concrete ceiling, first the original shot, then relit: the moving light throws a shadow on the wall behind him" width="900">
 </p>
 
-**Tracking.** Still work in progress, but already quite advanced.
+**Tracking.** Pick a point, a box, four corners or an area that bends, on any frame, and get the track as normal Nuke nodes. Still work in progress, but already quite advanced.
 
 <p align="center">
   <img src="docs/img/pro-tracking.gif" alt="Pro version, in the works: small track marks that stay on the face of a woman while she and the camera move" width="900">
 </p>
+
+**And the rest of the box:**
+
+| Tool | What it does for you |
+|---|---|
+| **Fix a frame** | Draw an area on a still, say what to remove, replace or add, and a local AI model does it. Then the tracking makes it stick to the shot |
+| **Camera check** | Goes through a camera frame by frame against the plate, also one that comes from a vendor, and lists the frames to redo |
+| **Scene build** | Simple 3D geometry of the set, in metres, with a projection setup ready for your painting |
+| **Steady passes** | Calms normals, position and depth over time, live in Nuke, nothing to bake |
+| **Upscale** | Makes a plate, a clean plate or a generated still bigger, and can clean the noise |
+
+**Planned next, not built yet:**
+
+- **DaVinci Resolve.** For editors and colourists: send a clip from the timeline, get the mattes, the depth and the normals back next to it, without going through Nuke.
+- **Run the passes from inside Nuke,** on whatever is above the node.
+
+Everything runs on your own machine, like the free version. Some of the Pro tools use AI models too, and the same rule applies: the licence comes first.
 
 **Tell me what you'd need.** [Open an issue](https://github.com/lettidude/LiveActionAOV/issues) or write to [LeonardoVFX@gmail.com](mailto:LeonardoVFX@gmail.com).
 
@@ -318,6 +341,39 @@ Version 0.13, in development since April 2026 and tested for months on real shot
 
 Older NVIDIA cards (Pascal, Volta) and manual overrides: [docs/install.md](docs/install.md#alternate-gpu-configurations).
 
+## Why these models
+
+Every month there is a new model with an amazing demo. These are the ones I kept, and the licence is the first thing I read, before the demo. A great pass you can't use on a paid job is not much help.
+
+Three questions, in this order:
+
+1. **Can you use it on paid work?** The models the tool starts with say yes. Where there is a condition, like a revenue limit, the app tells you.
+2. **Does it run on your own machine?** Your plates are not mine to send around.
+3. **Does it hold on a moving shot?** One nice frame is easy. Comp needs all of them.
+
+| For | The choice | Why this one |
+|---|---|---|
+| Finding the objects | **SAM 3.1**, or SAM 3 | You ask by name, "person" or "train", and it follows each one through the shot. Meta's licence allows paid work |
+| Soft edges | **LTX-2.5 Alpha** | It is a video model, so it sees the movement: hair and motion blur come out soft. Free under USD 10M of yearly revenue |
+| Soft edges, no ComfyUI | **ViTMatte** | Lighter, nothing extra to set up, free for paid work |
+| Depth | **Video Depth Anything** + **MoGe-3** | The first keeps it steady over the shot, the second gives the metres. Only the Small Depth Anything models are used: the bigger ones are not for paid work |
+| Normals, position | **MoGe-3** | The detail, in hair and faces. MIT licence |
+| Motion | **RAFT**, or **MegaFlow** | RAFT is solid and quick, MegaFlow is there for fast action. Both free for paid work |
+| Camera | **COLMAP** | Not AI: proper photogrammetry, trusted for years. The tool then checks the result for you |
+| The set in 3D | **gsplat** | The Gaussian splat code with a licence that allows paid work. The original research code does not |
+| Albedo | **Marigold V2** | The plate with the lighting taken out, and Apache-2.0. Big and slow, so it is optional: [see below](#albedo-with-marigold-v2-experimental) |
+| Suggest names | **Qwen3.5 4B** | Small enough to run next to everything else, and Apache-2.0 |
+
+**And the ones left out of the normal list.** DepthCrafter, Depth Pro, DSINE and MatAnyone are good work, but for research only. They are hidden until you ask for them, so nobody uses one on a client job by mistake.
+
+The licence also travels with the picture: every EXR says which model made each layer, and under which terms. If production asks, the answer is in the file.
+
+### Albedo with Marigold V2, experimental
+
+Albedo is the colour of things without the light on them, a good start for a relight or a colour change. [Marigold V2](https://github.com/huawei-bayerlab/marigold-v2) makes it, and it can also give you a depth that looks through glass and water.
+
+It is not in the recommended set, and I want to be clear why: it is a very big model, it works one frame at a time, so expect some flicker, and it needs its own install (about 70 GB) and a card with 24 GB. Try it on a few frames first. [How to set it up](docs/passes.md#albedo-experimental).
+
 ## Models, licences and thanks
 
 LiveActionAOV is glue and comp sense on top of research that other people published openly. None of these models is ours, none ships inside the installer: each one is downloaded from its makers the first time a pass needs it, under its own licence. If the tool is useful to you, star and cite their work.
@@ -332,11 +388,12 @@ LiveActionAOV is glue and comp sense on top of research that other people publis
 | [MoGe-3](https://github.com/microsoft/MoGe) | depth in metres, normals, position | Microsoft Research | MIT | yes |
 | [DINOv2](https://github.com/facebookresearch/dinov2) | backbone of MoGe-3 and MegaFlow | Meta AI | Apache-2.0 | yes |
 | [NormalCrafter](https://github.com/Binyr/NormalCrafter) | alternative normals, over the whole clip | Yanrui Bin and co-authors | labelled Apache-2.0 (weights), MIT (code); its base model, Stable Video Diffusion, follows the [Stability AI Community License](https://stability.ai/community-license) | yes under USD 1M of yearly revenue, after a free registration with Stability AI; a Stability AI licence above |
+| [Marigold V2](https://github.com/huawei-bayerlab/marigold-v2) | albedo, and depth through glass and water; optional, experimental | Huawei Bayer Lab, EPFL, University of Bologna | Apache-2.0, also its base model, [Qwen-Image-Edit-2509](https://huggingface.co/Qwen/Qwen-Image-Edit-2509) (Alibaba) | yes |
 | [RAFT](https://github.com/princeton-vl/RAFT) | motion vectors | Princeton Vision & Learning Lab | BSD-3-Clause | yes |
 | [MegaFlow](https://github.com/cvg/megaflow) | motion on fast action | ETH Zurich, Computer Vision and Geometry Lab | Apache-2.0 | yes |
 | [COLMAP](https://github.com/colmap/colmap) / pycolmap | camera track | Johannes Schönberger and contributors, ETH Zurich and UNC Chapel Hill | BSD-3-Clause | yes |
 | [gsplat](https://github.com/nerfstudio-project/gsplat) | splat background | the nerfstudio project | Apache-2.0 | yes |
-| [Depth Anything V2](https://github.com/DepthAnything/Depth-Anything-V2), [Video Depth Anything](https://github.com/DepthAnything/Video-Depth-Anything) | alternative depth | the Depth Anything team (HKU, ByteDance) | Apache-2.0 for the **Small** models, the only ones the tool loads | yes |
+| [Depth Anything V2](https://github.com/DepthAnything/Depth-Anything-V2), [Video Depth Anything](https://github.com/DepthAnything/Video-Depth-Anything) | the default depth (Video Depth Anything, with the metres from MoGe-3), and a per-frame one | the Depth Anything team (HKU, ByteDance) | Apache-2.0 for the **Small** models, the only ones the tool loads | yes |
 | [Cryptomatte](https://github.com/Psyop/Cryptomatte) | the ID matte format | Psyop | BSD-3-Clause | yes |
 | [Robust Video Matting](https://github.com/PeterL1n/RobustVideoMatting) | alternative matte engine | Shanchuan Lin and co-authors, ByteDance | GPL-3.0 | the mattes yes; the model is fetched from its repository and must not be shipped inside a closed bundle |
 
@@ -346,7 +403,7 @@ For research only, not for paid work: [DSINE](https://github.com/baegwangbin/DSI
 
 Under the hood: [OpenImageIO](https://github.com/AcademySoftwareFoundation/OpenImageIO), [OpenColorIO](https://github.com/AcademySoftwareFoundation/OpenColorIO) and OpenEXR from the Academy Software Foundation, PyTorch, Hugging Face `transformers`, Qt for Python, `uv`, [OpenCV](https://github.com/opencv/opencv-python) and the LGPL-2.1 FFmpeg builds that come with Qt for Python and OpenCV (they decode movie plates), and [ComfyUI](https://github.com/comfyanonymous/ComfyUI), which runs LTX as your own separate server.
 
-Licences change. This table was checked against each repository on 12 November 2026 (Stability AI's terms on 24 December 2026); the terms in the model's own repository are the ones that count, and every sidecar EXR records which model and licence made each layer.
+Licences change. This table was checked against each repository on 12 November 2026 (Stability AI's terms on 24 December 2026, Marigold V2 on 29 December 2026); the terms in the model's own repository are the ones that count, and every sidecar EXR records which model and licence made each layer.
 
 ## License
 

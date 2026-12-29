@@ -289,6 +289,8 @@ If you update from 0.12, read the first list: those are the defaults that change
 - **Models window: Verify counts what is here, missing and damaged.** With nothing downloaded it said
   that all files match.
 - `install.bat` shows the graphics card and its memory, and how big the download is.
+- **Docs: why each model was chosen**, with its licence, in the README, and how to set up Marigold V2 for the
+  optional albedo pass ([the passes, closer](docs/passes.md#albedo-experimental)).
 
 ## [0.12.0] — 2026-11-08
 

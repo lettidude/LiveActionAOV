@@ -36,6 +36,26 @@ Depth defaults to **Video Depth Anything** with **Real metres** on, because a de
   <img src="img/geometry-passes.gif" alt="Two people in a dark handheld shot, three panels: depth in metres, camera-space normals, camera-space position" width="900">
 </p>
 
+## Albedo, experimental
+
+Albedo is the base colour of the plate with the lighting taken out, written to `albedo.rgb` in linear. [Marigold V2](https://github.com/huawei-bayerlab/marigold-v2) makes it (Apache-2.0, fine for paid work). The same install also gives **Marigold V2 - relative, through glass** in the Depth menu: a depth that looks through glass and water, relative and not in metres.
+
+It works one frame at a time, so expect some flicker, more on water and on moving things. It is slow and wants a 24 GB card. Try a few frames first, with the frame range in **This shot**.
+
+It runs in its own environment, about 70 GB on disk, and the installer does not set it up. Its makers support Linux; these are the steps for Windows. Open PowerShell in the folder where you want it:
+
+```powershell
+git clone https://github.com/huawei-bayerlab/marigold-v2
+cd marigold-v2
+uv venv --python 3.11 .venv
+uv pip install --python .venv\Scripts\python.exe torch==2.10.0 torchvision==0.25.0 --index-url https://download.pytorch.org/whl/cu128
+uv pip install --python .venv\Scripts\python.exe -e .
+.venv\Scripts\python.exe scripts\download_assets.py --skip-datasets
+setx LAAOV_MARIGOLD_V2_DIR "$PWD"
+```
+
+Then close the app and open it again. **Marigold V2 albedo (heavy)** in the Passes tab no longer says "not installed". On Linux use the same steps with `.venv/bin/python`, and set `LAAOV_MARIGOLD_V2_DIR` in your shell.
+
 ## Camera track
 
 Pick **Camera + point cloud** and the shot gets a matchmove: COLMAP structure-from-motion on the static background, with the moving objects found in the Masks tab (people, vehicles, animals) masked out. Something that moves and has no mask stays in the solve, so add it there first. You get a Nuke `Camera2`, the same camera as a `.usda` for other 3D software, a point cloud and the COLMAP model. With a depth pass in the same run the point cloud is dense and coloured from the plate, so the set is recognisable in the 3D viewer; without one it is the solve's feature points. Checked in Nuke 16 by reprojecting the solved points.
