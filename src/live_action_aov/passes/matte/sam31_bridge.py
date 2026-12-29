@@ -38,6 +38,8 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import child
+from live_action_aov.core.runtime_env import load_local_first
 from live_action_aov.core.work_dir import make_work_dir
 
 _log = logging.getLogger(__name__)
@@ -223,7 +225,7 @@ def _run_worker(cmd: list[str], env: dict[str, str], timeout_s: float, device: s
     warn_if_commit_is_short(device)
     with _LowestCommit() as commit:
         try:
-            proc = subprocess.run(
+            proc = child.run(
                 cmd, capture_output=True, text=True, timeout=timeout_s, env=env, check=False
             )
         except subprocess.TimeoutExpired as e:
@@ -240,6 +242,17 @@ def _run_worker(cmd: list[str], env: dict[str, str], timeout_s: float, device: s
         raise RuntimeError(
             f"SAM 3.1 worker failed (exit {proc.returncode}): {worker_error(proc.stderr or '')}"
         )
+
+
+def checkpoint_file(given: str = "") -> str:
+    """The SAM 3.1 weights: the file asked for, else the one in the cache, else
+    downloaded here. The worker's own environment has no say in certificates
+    and cannot name the reason when a download fails."""
+    if given:
+        return given
+    from huggingface_hub import hf_hub_download
+
+    return str(load_local_first(hf_hub_download, "facebook/sam3.1", "sam3.1_multiplex.pt"))
 
 
 def run_sam31(
@@ -263,6 +276,7 @@ def run_sam31(
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "VIRTUAL_ENV"))}
     env["PYTHONUTF8"] = "1"
     device_args, device_env = worker_device(device, env)  # refuses before any work
+    checkpoint = checkpoint_file(checkpoint)
     env.update(device_env)
     work = make_work_dir("laov_sam31_")
     try:
@@ -437,7 +451,7 @@ def run_sam31_small(
         "max_objects": max_objects,
         "post_batch": post_batch,
         "timeout_s": timeout_s,
-        "checkpoint": checkpoint,
+        "checkpoint": checkpoint_file(checkpoint),
         "tile_max_objects": tile_max_objects,
         "free_between": free_between,
         "device": device,

@@ -17,6 +17,10 @@ Every step is skipped when its result is already there, so running the
 command again after a failure (or on an existing install) is cheap. The
 checkpoint itself is gated on Hugging Face and downloads at the first run;
 this never touches tokens.
+
+On Windows, a step stopped by a certificate (an antivirus or a company proxy
+signs the connection again) is tried once more with the certificates Windows
+trusts, as `install.bat` does. The check stays on.
 """
 
 from __future__ import annotations
@@ -24,7 +28,8 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-from collections.abc import Callable
+import tempfile
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -89,6 +94,46 @@ def missing_tools() -> list[str]:
     return [t for t in ("uv", "git") if shutil.which(t) is None]
 
 
+def windows_certificates(env: Mapping[str, str]) -> dict[str, str]:
+    """What to add to `env` so that git and uv ask Windows about certificates.
+    Settings the user already hands to git stay."""
+    n = int(env.get("GIT_CONFIG_COUNT") or 0)
+    return {
+        "UV_SYSTEM_CERTS": "1",
+        "UV_NATIVE_TLS": "1",  # the same for older uv
+        f"GIT_CONFIG_KEY_{n}": "http.sslBackend",
+        f"GIT_CONFIG_VALUE_{n}": "schannel",
+        "GIT_CONFIG_COUNT": str(n + 1),
+    }
+
+
+def certificate_refused(tool: str) -> bool:
+    """Ask once with git or uv, installing nothing: does a certificate stop it?"""
+    with tempfile.TemporaryDirectory() as tmp:
+        cmd = {
+            "git": ["git", "-C", tmp, "ls-remote", SAM3_REPO, "HEAD"],
+            "uv": [
+                *["uv", "pip", "install", "--dry-run", "--no-deps", "--no-cache", "--target"],
+                str(Path(tmp) / "t"),
+                "pip",
+            ],
+        }.get(tool)
+        if cmd is None:
+            return False
+        try:
+            r = subprocess.run(
+                cmd, capture_output=True, text=True, errors="replace", timeout=120, check=False
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+    said = r.stderr.lower()
+    return r.returncode != 0 and ("certificate" in said or "schannel:" in said)
+
+
+def _on_windows() -> bool:
+    return os.name == "nt"
+
+
 def setup(
     root: Path | None = None,
     *,
@@ -106,13 +151,41 @@ def setup(
             "uv there; git comes from https://git-scm.com."
         )
     root.mkdir(parents=True, exist_ok=True)
+    before = dict(os.environ)
+    try:
+        return _build(root, torch_backend, echo, runner)
+    finally:  # the certificate settings are for this build only
+        for name in windows_certificates(before):
+            if name in before:
+                os.environ[name] = before[name]
+            else:
+                os.environ.pop(name, None)
+
+
+def _build(root: Path, torch_backend: str, echo: Callable[[str], None], runner: Runner) -> Path:
     plan = steps(root, torch_backend)
+    switched = False
     for i, step in enumerate(plan, 1):
         if step.done():
             echo(f"[{i}/{len(plan)}] {step.title}: already there")
             continue
         echo(f"[{i}/{len(plan)}] {step.title}...")
         rc = runner(step.cmd)
+        refused = rc != 0 and _on_windows() and certificate_refused(step.cmd[0])
+        if refused and not switched:
+            echo(
+                "This connection is not trusted. Trying once more with the certificates of Windows..."
+            )
+            os.environ.update(windows_certificates(os.environ))
+            switched = True
+            rc = runner(step.cmd)
+            refused = rc != 0 and certificate_refused(step.cmd[0])
+        if refused:
+            raise RuntimeError(
+                f"'{step.title}' failed: an antivirus or a company proxy signs the connection "
+                "with its own certificate, and this machine does not trust it. See 'Antivirus "
+                "or company proxy' in docs/install.md."
+            )
         if rc != 0:
             raise RuntimeError(
                 f"'{step.title}' failed (exit {rc}): {' '.join(step.cmd)}\n"

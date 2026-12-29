@@ -53,7 +53,9 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import cancel
 from live_action_aov.core.device import cuda_index, forced_device, pick_device
+from live_action_aov.core.downloads import LOGIN, DownloadError
 from live_action_aov.core.pass_base import (
     DeviceSupport,
     License,
@@ -78,6 +80,7 @@ from live_action_aov.passes.matte.rank import (
     HeroOverride,
     Instance,
     RankWeights,
+    is_only_scenery,
     is_scenery_label,
     mean_coverage,
     rank_and_assign,
@@ -209,10 +212,10 @@ def _warn_unmatched_concepts(concepts: list[str], found_labels: set[str]) -> Non
             )
 
 
-def _wrap_if_gated_repo(repo: str, exc: BaseException) -> RuntimeError | None:
+def _wrap_if_gated_repo(repo: str, exc: BaseException) -> DownloadError | None:
     """Translate a Hugging Face gated-repo / 401 error into actionable guidance.
 
-    Returns a ``RuntimeError`` with setup steps if ``exc`` is recognisable
+    Returns a ``DownloadError`` with setup steps if ``exc`` is recognisable
     as an HF gated-repo failure, or ``None`` if it's some other exception
     (network blip, bad model_id, torch issue) that should propagate unchanged.
 
@@ -222,7 +225,7 @@ def _wrap_if_gated_repo(repo: str, exc: BaseException) -> RuntimeError | None:
     transformers path. The substring fallback is what handles real-world
     cases. The typed check still helps for direct ``huggingface_hub`` calls.
     """
-    is_gated = False
+    is_gated = getattr(exc, "kind", "") in ("login", "access")  # core.downloads.DownloadError
     try:
         from huggingface_hub.errors import GatedRepoError
 
@@ -240,18 +243,17 @@ def _wrap_if_gated_repo(repo: str, exc: BaseException) -> RuntimeError | None:
             is_gated = True
     if not is_gated:
         return None
-    return RuntimeError(
-        f"Hugging Face model '{repo}' is gated — you need to request access "
-        "and authenticate before it can download.\n\n"
-        f"  1. Request access at https://huggingface.co/{repo}\n"
+    return DownloadError(
+        str(getattr(exc, "kind", "") or LOGIN),
+        f"{repo} needs a Hugging Face login: accept its terms, log in once, then run again.\n\n"
+        f"  1. Accept the terms at https://huggingface.co/{repo}\n"
         "  2. Create a token at https://huggingface.co/settings/tokens "
-        "('Read' scope is sufficient).\n"
-        "  3. Authenticate locally:\n"
-        "         uv run hf auth login\n"
-        "     (or `uv run huggingface-cli login` on older huggingface_hub).\n"
-        "     Paste your token when prompted.\n\n"
+        "(type 'Read').\n"
+        "  3. Double-click login.bat in the LiveActionAOV folder and paste the token\n"
+        "     (Linux: `uv run liveaov login` in a terminal in that folder).\n\n"
+        "Being logged in in the browser is not enough: this program needs its own login.\n\n"
         "Full instructions: docs/install.md → "
-        "'Hugging Face authentication for gated models'."
+        "'Hugging Face authentication for gated models'.",
     )
 
 
@@ -406,6 +408,9 @@ class SAM3MattePass(UtilityPass):
         # take them in. "auto" = the scenery words in rank.SCENERY_WORDS, or
         # a list of labels. A user click is never scenery.
         "scenery_labels": "auto",
+        # False = scenery gets no hero slot as long as the shot has a subject;
+        # True = it takes the slots the subjects leave free.
+        "scenery_slots": True,
         # Ranking weights (RankWeights schema).
         "ranking": {
             "area": 0.4,
@@ -533,7 +538,9 @@ class SAM3MattePass(UtilityPass):
         # person inside a group mask: not merged). "auto" = "tracks" when
         # there is more than one session, else "duplicates".
         "sam31_max_objects": 64,
-        "sam31_post_batch": 0,  # frames post-processed at once; 0 = the model's
+        # Frames SAM 3.1 turns into masks at once: smaller needs less memory,
+        # same masks. 0 = the model's own.
+        "sam31_post_batch": 2,
         "sam31_seed_frames": "auto",
         # Several seed frames ("multi") are for close-ups with small parts
         # such as ears that one seed frame misses; slower (one session per
@@ -692,7 +699,7 @@ class SAM3MattePass(UtilityPass):
         # SAM 3 (and other Meta releases) are gated on the HF Hub. The raw
         # `OSError: You are trying to access a gated repo.` PyTorch surfaces
         # is unhelpful — users don't know they need to (a) request access
-        # and (b) `hf auth login` locally. Wrap the four `from_pretrained`
+        # and (b) `liveaov login` locally. Wrap the four `from_pretrained`
         # calls and translate gated-repo / 401 errors into actionable
         # guidance pointing at `docs/install.md`.
         try:
@@ -1080,6 +1087,7 @@ class SAM3MattePass(UtilityPass):
             present — defensive against minor API drift between versions.
             """
             for step in step_iter:
+                cancel.stop_point()
                 frame_idx = getattr(step, "frame_idx", None)
                 if frame_idx is None:
                     frame_idx = getattr(step, "frame_index", None)
@@ -1720,6 +1728,7 @@ class SAM3MattePass(UtilityPass):
 
         def _consume(step_iter: Any) -> None:
             for step in step_iter:
+                cancel.stop_point()
                 fi = getattr(step, "frame_idx", None)
                 if fi is None:
                     fi = getattr(step, "frame_index", None)
@@ -2333,8 +2342,12 @@ class SAM3MattePass(UtilityPass):
             self._to_rank_instance(inst, n_frames, plate_h, plate_w, first)
             for inst in self._instances
         ]
+        for_slots = ranked_input
+        if not self.params.get("scenery_slots", True):
+            subjects = [i for i in ranked_input if not i.scenery]
+            for_slots = subjects or ranked_input
         self._heroes = rank_and_assign(
-            ranked_input,
+            for_slots,
             rank_weights,
             n_clip_frames=n_frames,
             max_heroes=int(self.params["max_heroes"]),
@@ -2352,7 +2365,9 @@ class SAM3MattePass(UtilityPass):
             )
         hero_ids = {h.track_id for h in self._heroes}
         held = [i for i in ranked_input if i.scenery and i.track_id not in hero_ids]
-        if held and len(self._heroes) == int(self.params["max_heroes"]):
+        if held and (
+            len(self._heroes) == int(self.params["max_heroes"]) or for_slots is not ranked_input
+        ):
             _log.info(
                 "SAM3 matte: %d scenery track(s) kept out of the hero slots (%s); "
                 "they keep their mask.<label> channel and Cryptomatte id.",
@@ -2473,7 +2488,11 @@ class SAM3MattePass(UtilityPass):
             centrality=_mean_or_zero(centralities),
             motion_energy=_mean_or_zero(motion_energies),
             user_priority=0.0,
-            scenery=self._is_scenery(inst.track_id, inst.label),
+            scenery=(
+                self._is_scenery(inst.track_id, inst.label)
+                if self.params.get("scenery_slots", True)
+                else self._gets_no_slot(inst.track_id, inst.label)
+            ),
         )
 
     def _is_scenery(self, track_id: int, label: str) -> bool:
@@ -2481,6 +2500,21 @@ class SAM3MattePass(UtilityPass):
         if self._priority.get(track_id) == 1:
             return False
         return _scenery_label_test(self.params.get("scenery_labels", "auto"))(label)
+
+    def _gets_no_slot(self, track_id: int, label: str) -> bool:
+        """`scenery_slots` off: scenery by its whole name (a "rock climber" is
+        a subject), not a user click, nor a part of something that is no
+        scenery (the window of a car)."""
+        if self._priority.get(track_id) == 1:
+            return False
+        spec = self.params.get("scenery_labels", "auto")
+        is_scenery = is_only_scenery if spec == "auto" else _scenery_label_test(spec)
+        whole = self._parent.get(track_id)
+        if whole is not None:
+            names = [i.label for i in self._instances if i.track_id == whole]
+            if names and not is_scenery(names[0]):
+                return False
+        return is_scenery(label)
 
     # ------------------------------------------------------------------
     # Artifact emission
@@ -2507,6 +2541,8 @@ class SAM3MattePass(UtilityPass):
                     "area": area,
                     "parent": self._parent.get(inst.track_id),
                     "from_click": self._priority.get(inst.track_id) == 1,
+                    "front_to_back": self._layer.get(inst.track_id),
+                    "scenery": self._is_scenery(inst.track_id, inst.label),
                 }
             )
         concepts = [str(c) for c in (self.params.get("concepts") or [])]
@@ -2602,6 +2638,8 @@ class SAM3MattePass(UtilityPass):
                     # Scenery (sky, building, …): refiners keep SAM's edge
                     # and never grow another object's crop to take it in.
                     "scenery": self._is_scenery(inst.track_id, inst.label),
+                    # Drawn by the user: always cut out of the background.
+                    "from_click": self._priority.get(inst.track_id) == 1,
                 }
         except MemoryError as exc:
             # The pre-flight in run_shot should catch this first, but if the

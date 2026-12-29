@@ -36,6 +36,7 @@ from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from live_action_aov.core.run_record import RunFiles, RunInput
 from live_action_aov.core.verdicts import (
     Thresholds,
     collapse_spans,
@@ -52,7 +53,12 @@ REPORT_KIND = "liveaov.run_report"
 REPORT_SUFFIX = ".run_report.json"
 
 PassStatus = Literal["ran", "fell_back", "skipped", "failed", "not_run"]
-RunStatus = Literal["done", "failed", "cancelled", "running"]
+RunStatus = Literal["done", "failed", "cancelled", "skipped", "running"]
+
+#: `PassReport.reason` of a pass the artist skipped, and the key in its
+#: `extra` that says so (only there when it happened).
+SKIPPED_BY_YOU = "skipped by you"
+BY_USER = "skipped_by_user"
 
 NOTES = [
     "seconds: wall clock of the pass, model load included.",
@@ -92,7 +98,8 @@ class NeedsHuman(BaseModel):
 
 
 class Check(BaseModel):
-    """One metric judged against `core.verdicts` limits."""
+    """One metric judged against `core.verdicts` limits. `verdict` is empty when
+    the pass judged itself: then the number is there to read, not to judge."""
 
     metric: str
     value: float
@@ -143,6 +150,10 @@ class PassReport(BaseModel):
     extra: dict[str, Any] = Field(default_factory=dict)
 
 
+def skipped_by_user(p: PassReport) -> bool:
+    return p.status == "skipped" and bool(p.extra.get(BY_USER))
+
+
 class ShotInfo(BaseModel):
     name: str
     run: str = ""  # <shot>_v###
@@ -184,6 +195,15 @@ class RunReport(BaseModel):
     summaries: dict[str, dict[str, Any]] = Field(default_factory=dict)
     needs_human: list[NeedsHuman] = Field(default_factory=list)
     sidecars: dict[str, str] = Field(default_factory=dict)
+    #: How the plate was read, and the run's own files (`core.run_record`).
+    #: None in a report written before they existed, or when the run stopped
+    #: before them.
+    input: RunInput | None = None
+    files: RunFiles | None = None
+    #: The earlier version this run was added to ("v003", next to this one).
+    adds_to: str = ""
+    #: Cancelled or skipped by the user before any output file was written.
+    nothing_written: bool = False
     thresholds: dict[str, Any] = Field(default_factory=dict)
     summary: str = ""
     notes: list[str] = Field(default_factory=lambda: list(NOTES))
@@ -320,6 +340,10 @@ class RunReportBuilder:
         self.ram = PeakRamSampler().start()
         self._vram_peak: float | None = None
         self._pass_t0: dict[str, float] = {}
+        # Set by the executor (`core.run_record`, `core.earlier_run`).
+        self.input: RunInput | None = None
+        self.files: RunFiles | None = None
+        self.adds_to = ""
 
     # --- passes ---------------------------------------------------------
 
@@ -333,6 +357,10 @@ class RunReportBuilder:
                 license=str(lic.spdx),
                 commercial=bool(lic.commercial_use),
             )
+            if lic.conditions:
+                self.passes[name].extra.update(
+                    license_conditions=lic.conditions, license_terms_url=lic.terms_url
+                )
         except Exception:
             _log.debug("run report: declare %s failed", name, exc_info=True)
             self.passes[name] = PassReport(name=name)
@@ -417,6 +445,15 @@ class RunReportBuilder:
         pr = self.passes.setdefault(name, PassReport(name=name))
         pr.status, pr.reason = "skipped", _short(reason)
 
+    def pass_skipped_by_user(self, name: str, reason: str = SKIPPED_BY_YOU) -> None:
+        """The artist skipped it, or a pass it needs. Nobody has to look at it."""
+        try:
+            pr = self._end(name, None, None, None)
+            pr.status, pr.reason = "skipped", _short(reason)
+            pr.extra[BY_USER] = True
+        except Exception:
+            _log.warning("run report: could not record %s", name, exc_info=True)
+
     def _contribute(self, pr: PassReport, instance: Any) -> None:
         hook = getattr(instance, "report_fields", None)
         if instance is None or not callable(hook):
@@ -482,7 +519,11 @@ class RunReportBuilder:
             full = [f for f in pr.fallbacks if not f.partial]
             if pr.status == "ran" and full:
                 pr.status = "fell_back"
-            if pr.status in ("failed", "skipped") and pol.get("failed_needs_human", True):
+            if (
+                pr.status in ("failed", "skipped")
+                and not skipped_by_user(pr)
+                and pol.get("failed_needs_human", True)
+            ):
                 human.append(
                     NeedsHuman(
                         source=pr.name,
@@ -527,7 +568,15 @@ class RunReportBuilder:
                         reason=f"{pr.name} is non-commercial ({pr.license}): not for paid work",
                     )
                 )
-        human.extend(self.extra_human)
+        # A pass that failed never looked: "matched no object" would blame the name.
+        failed = {p.name for p in self.passes.values() if p.status == "failed"}
+        human.extend(
+            n
+            for n in self.extra_human
+            if not (n.kind == "concept_not_found" and n.source in failed)
+        )
+        if pol.get("simpler_matte_needs_human", True):
+            human[:0] = [n for pr in self.passes.values() for n in _simpler_mattes(pr)]
         if status == "failed":
             human.insert(
                 0, NeedsHuman(source="run", kind="run_failed", reason=_short(error) or "failed")
@@ -535,7 +584,8 @@ class RunReportBuilder:
         rep = RunReport(
             job_id=str(getattr(self.job, "job_id", "")),
             status=cast(
-                RunStatus, status if status in ("done", "failed", "cancelled") else "running"
+                RunStatus,
+                status if status in ("done", "failed", "cancelled", "skipped") else "running",
             ),
             error=_short(error),
             started=self.started,
@@ -549,6 +599,10 @@ class RunReportBuilder:
             summaries=self.summaries,
             needs_human=human,
             sidecars={k: str(v) for k, v in (getattr(shot, "sidecars", {}) or {}).items()},
+            input=self.input,
+            files=self.files,
+            adds_to=self.adds_to,
+            nothing_written=status in ("cancelled", "skipped") and not _has_outputs(shot),
             thresholds=th.as_dict(),
         )
         rep.summary = one_line(rep)
@@ -589,6 +643,7 @@ class RunReportBuilder:
 
     def _judge(self, pr: PassReport) -> None:
         pr.checks = []
+        judged_itself = bool(pr.verdict)
         for metric, raw in pr.metrics.items():
             lim = self.thresholds.limits.get(metric)
             if lim is None:
@@ -603,15 +658,15 @@ class RunReportBuilder:
                 Check(
                     metric=metric,
                     value=float(value),
-                    verdict=lim.judge(float(value)),
+                    verdict="" if judged_itself else lim.judge(float(value)),
                     good=lim.good,
                     weak=lim.weak,
                     higher_is_better=lim.higher_is_better,
                     frames=frames,
                 )
             )
-        if pr.verdict or not pr.checks:
-            return  # the pass judged itself, or nothing to judge
+        if judged_itself or not pr.checks:
+            return
         pr.verdict = worst([c.verdict for c in pr.checks])
         bad = [c for c in pr.checks if c.verdict == pr.verdict and c.verdict != "GOOD"]
         pr.verdict_reason = "; ".join(
@@ -660,7 +715,7 @@ def one_line(rep: RunReport) -> str:
     for p in rep.passes:
         counts.setdefault(p.status, []).append(p)
     bits: list[str] = []
-    if counts.get("ran"):
+    if counts.get("ran") and not rep.nothing_written:
         bits.append(f"{len(counts['ran'])} ran")
     if counts.get("fell_back"):
         fb = ", ".join(
@@ -668,12 +723,20 @@ def one_line(rep: RunReport) -> str:
             for p in counts["fell_back"]
         )
         bits.append(f"{len(counts['fell_back'])} fell back ({fb})")
-    for st in ("failed", "skipped", "not_run"):
+    by_user = [p for p in counts.get("skipped", []) if skipped_by_user(p)]
+    counts["skipped"] = [p for p in counts.get("skipped", []) if not skipped_by_user(p)]
+    counts["skipped by you"] = by_user
+    for st in ("failed", "skipped", "skipped by you", "not_run"):
         if counts.get(st):
             names = ", ".join(p.name for p in counts[st])
             bits.append(f"{len(counts[st])} {st.replace('_', ' ')} ({names})")
-    head = f"{rep.shot.run or rep.shot.name} {rep.status}: " + (", ".join(bits) or "no passes")
-    parts = [head]
+    head = f"{rep.shot.run or rep.shot.name} {rep.status}"
+    if rep.nothing_written:
+        n = len(counts.get("ran", [])) + len(counts.get("fell_back", []))
+        done = f" ({n} step{'s' if n != 1 else ''} had finished)" if n else ""
+        parts = [f"{head}, nothing written{done}", *([", ".join(bits)] if bits else [])]
+    else:
+        parts = [f"{head}: " + (", ".join(bits) or "no passes")]
     verdicts = [f"{p.name} {p.verdict}" for p in rep.passes if p.verdict]
     if verdicts:
         parts.append(", ".join(verdicts))
@@ -693,6 +756,26 @@ def one_line(rep: RunReport) -> str:
 # ----------------------------------------------------------------------
 
 
+def _simpler_mattes(pr: PassReport) -> list[NeedsHuman]:
+    """One line per object that got a plainer matte than asked on some frames
+    (`extra["simpler"]`: a list of `{object, frames}`, one per window)."""
+    frames: dict[str, set[int]] = {}
+    for e in pr.extra.get("simpler") or []:
+        a, b = e["frames"]
+        frames.setdefault(str(e["object"]), set()).update(range(int(a), int(b) + 1))
+    out = []
+    for name, fr in frames.items():
+        where = ", ".join(f"{a}-{b}" if a != b else str(a) for a, b in frame_spans(sorted(fr)))
+        out.append(
+            NeedsHuman(
+                source=pr.name,
+                kind="simpler_matte",
+                reason=f"frame{'s' if len(fr) > 1 else ''} {where}: simpler matte for {name}",
+            )
+        )
+    return out
+
+
 def _now() -> str:
     return _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds")
 
@@ -705,6 +788,14 @@ def _dur(s: float) -> str:
 def _short(text: str, n: int = 600) -> str:
     text = str(text or "").strip()
     return text if len(text) <= n else text[: n - 3] + "..."
+
+
+def _has_outputs(shot: Any) -> bool:
+    """Whether the run folder holds any file besides the logs."""
+    from live_action_aov.core.output_layout import LOGS_DIR, run_dir
+
+    root = run_dir(shot)
+    return any(p.is_file() and p.relative_to(root).parts[0] != LOGS_DIR for p in root.rglob("*"))
 
 
 def _shot_info(shot: Any) -> ShotInfo:

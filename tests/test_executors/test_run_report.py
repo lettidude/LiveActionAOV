@@ -194,3 +194,38 @@ def test_stability_qc_is_off_by_default_and_changes_no_pixel(
     a, b = _sidecar_pixels(tmp_path / "off"), _sidecar_pixels(tmp_path / "on")
     assert a.keys() == b.keys() and a
     assert all(np.array_equal(a[k], b[k]) for k in a)
+
+
+def test_conditions_for_paid_work_are_kept_and_other_passes_get_nothing_new(
+    tmp_path: Path, test_plate_1080p: Path
+) -> None:
+    """A licence with conditions leaves them in the header and in the report; a
+    pass without conditions has no extra key in either."""
+    from typer.testing import CliRunner
+
+    from live_action_aov.cli.app import app
+    from live_action_aov.io.oiio_io import read_exr
+
+    terms = License(spdx="X", commercial_use=True, conditions="Do this first", terms_url="u")
+
+    class _Terms(_Depth):
+        name = "rr_terms"
+        license = terms
+
+    get_registry().register_pass("rr_terms", _Terms)
+    get_registry().register_pass("rr_plain", type("_Plain", (_Depth,), {"name": "rr_plain"}))
+    for name, kept in (("rr_terms", True), ("rr_plain", False)):
+        out = tmp_path / name
+        r = CliRunner().invoke(
+            app, ["run-shot", str(test_plate_1080p), "--out", str(out), "--passes", name]
+        )
+        assert r.exit_code == 0, r.output
+        assert ("Do this first" in r.output) is kept
+        _, attrs = read_exr(next(out.rglob("*.exr")))
+        found = {k: v for k, v in attrs.items() if k.endswith("/license_conditions")}
+        assert list(found.values()) == (["Do this first"] if kept else [])
+        report = load_report(next(out.rglob("*.run_report.json")))
+        assert report.passes[0].commercial and not report.needs_human
+        assert report.passes[0].extra == (
+            {"license_conditions": "Do this first", "license_terms_url": "u"} if kept else {}
+        )

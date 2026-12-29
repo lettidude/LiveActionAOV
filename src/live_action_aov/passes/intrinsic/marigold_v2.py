@@ -45,12 +45,12 @@ from __future__ import annotations
 import logging
 import os
 import shutil
-import subprocess
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import child
 from live_action_aov.core.pass_base import (
     ChannelSpec,
     DeviceSupport,
@@ -247,7 +247,7 @@ class _MarigoldV2BridgeBase(UtilityPass):
         _log.info("%s: %s", self.name, " ".join(cmd))
         env = dict(os.environ)
         env.setdefault("DEPTH_ASSETS_DIR", str(self._repo() / "assets"))
-        proc = subprocess.run(
+        proc = child.run(
             cmd,
             cwd=str(self._repo()),
             env=env,

@@ -3,6 +3,7 @@ not their autosaved session, not their settings, not their ComfyUI."""
 
 from __future__ import annotations
 
+import gc
 import socket
 from collections.abc import Iterator
 from pathlib import Path
@@ -15,6 +16,13 @@ from PySide6.QtWidgets import QApplication
 
 from live_action_aov.gui import comfy_dialog, comfy_status, main_window
 from live_action_aov.gui.cuda_check import CudaState
+
+
+def pytest_runtest_logfinish() -> None:
+    """After each test here, once pytest has let go of its fixtures: free the windows
+    it leaves behind in this thread. Later, Python might do it in another test's
+    worker thread, and Qt crashes."""
+    gc.collect()
 
 
 @pytest.fixture

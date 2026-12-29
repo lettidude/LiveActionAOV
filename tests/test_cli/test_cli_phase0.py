@@ -61,6 +61,17 @@ def test_run_shot_without_out_writes_next_to_the_plate(test_plate_1080p: Path) -
 
 
 @pytest.mark.skipif(not HAS_OIIO, reason="OpenImageIO not installed")
+def test_run_shot_says_the_frames_it_runs(test_plate_1080p: Path, tmp_path: Path) -> None:
+    first = min(int(p.stem.split(".")[-1]) for p in test_plate_1080p.glob("*.exr"))
+    span = ["--first", str(first + 1), "--last", str(first + 2)]
+    base = ["run-shot", str(test_plate_1080p), "--out", str(tmp_path), "--passes", "noop"]
+    result = runner.invoke(app, [*base, *span])
+    assert result.exit_code == 0, result.stdout
+    assert f"frames {first + 1}..{first + 2} " in result.stdout
+    assert len(list(tmp_path.rglob("*.utility.*.exr"))) == 2
+
+
+@pytest.mark.skipif(not HAS_OIIO, reason="OpenImageIO not installed")
 def test_run_shot_proxy_and_window_options(test_plate_1080p: Path, tmp_path: Path) -> None:
     base = ["run-shot", str(test_plate_1080p), "--out", str(tmp_path), "--passes", "noop"]
     ok = runner.invoke(app, [*base, "--proxy", "320", "--window", "off"])

@@ -31,7 +31,7 @@ _ROOT_HELP = (
     "<root>/torch/hub. Run with HF_HOME=<root>/huggingface and TORCH_HOME=<root>/torch."
 )
 _ACCEPT_HELP = (
-    "Say yes to a non-commercial or GPL licence: a model id, a licence id, or `all`. "
+    "Say yes to a research-only or GPL licence: a model id, a licence id, or `all`. "
     "Comma-separated or repeated. Read the licence first: it is printed."
 )
 
@@ -99,8 +99,12 @@ def models_list(
     n_restricted = sum(1 for m in manifest.models if m.licence.restricted)
     console.print(
         f"{len(manifest.models)} models, {sum(len(m.files) for m in manifest.models)} files; "
-        f"{n_restricted} non-commercial or GPL (download them only with --accept-licence)."
+        f"{n_restricted} research-only or GPL (to download them, add --accept-licence)."
     )
+    for m in manifest.models:
+        if m.licence.conditions:
+            lic = m.licence
+            _say(f"{m.id} - {lic.conditions} ({lic.terms_url}). {lic.attribution}.")
 
 
 @models_app.command("verify")
@@ -146,7 +150,7 @@ def models_download(
     root: Annotated[Path | None, typer.Option("--root", help=_ROOT_HELP)] = None,
 ) -> None:
     """Download models at their pinned revision. The licence is printed first;
-    non-commercial and GPL models need --accept-licence."""
+    research-only and GPL models need --accept-licence."""
     if not ids and not default:
         console.print("Name the models to download, or use --default. See `liveaov models list`.")
         raise typer.Exit(code=2)

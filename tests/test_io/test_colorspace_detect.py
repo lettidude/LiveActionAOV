@@ -9,6 +9,7 @@ which is fine — but it should be a deliberate change, not a silent one.
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from live_action_aov.io.colorspace_detect import (
     SUPPORTED_COLORSPACES,
@@ -258,3 +259,75 @@ def test_oiio_default_stamp_is_not_confident():
     d = detect_colorspace({"oiio:ColorSpace": "lin_rec709"})
     assert d.confident is False
     assert detect_colorspace({"oiio:ColorSpace": "ACEScg"}).confident is True
+
+
+# --- The plate's own name -------------------------------------------------
+
+STAMP = {"oiio:ColorSpace": "lin_rec709"}  # OpenImageIO's default: says nothing
+
+
+@pytest.mark.parametrize(
+    ("name", "space"),
+    [
+        ("shot_ACEScg.####.exr", "acescg"),
+        ("plateACEScg.####.exr", "acescg"),
+        ("shot_lin_ap1.####.exr", "acescg"),
+        ("shot_ACES_AP1.####.exr", "acescg"),  # the longer word settles "ACES"
+        ("shot-ACES2065-1.####.exr", "aces2065_1"),
+        ("shot_AP0.####.exr", "aces2065_1"),
+        ("shot_LogC4.####.exr", "arri_logc4"),
+        ("shot_LogC3_EI800.####.exr", "arri_logc3"),
+        ("shot_LogC_4K.####.exr", "arri_logc3"),  # 4K is a size
+        ("shot_S-Log3_S-Gamut3.Cine.####.exr", "sony_slog3_cine"),
+        ("shot_venice_slog3.####.exr", "sony_slog3_venice"),
+    ],
+)
+def test_the_name_is_a_guess_when_the_header_says_nothing(name: str, space: str) -> None:
+    for attrs in (STAMP, {}):
+        d = detect_colorspace(attrs, names=(name, "plates"))
+        assert d.detected == space and not d.confident and not d.choices
+        assert d.short_label() == f"auto: {space}? (from the name)"
+    assert detect_colorspace(STAMP, names=("shot.####.exr", name)).detected == space  # folder
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["shot_REC709.####.exr", "shot_sRGB.####.exr", "snap10.####.exr", "places.####.exr", ""],
+)
+def test_names_that_must_not_change_an_exr(name: str) -> None:
+    assert detect_colorspace(STAMP, names=(name,)) == detect_colorspace(STAMP)
+
+
+def test_bare_aces_asks_the_artist() -> None:
+    d = detect_colorspace(STAMP, names=("shot_ACES.####.exr", "shot"))
+    assert d.choices == ("acescg", "aces2065_1") and d.detected == "lin_rec709"
+    assert "please choose" in d.short_label()
+    # Two different answers in one name are no answer either.
+    assert detect_colorspace(STAMP, names=("logc4_to_acescg.####.exr",)).choices
+
+
+def test_real_tags_and_camera_metadata_beat_the_name() -> None:
+    names = ("shot_ACEScg.####.exr", "shot_ACEScg")
+    for attrs, space in (
+        ({"camera_gamma": "LogC4", **STAMP}, "arri_logc4"),
+        ({"oiio:ColorSpace": "srgb"}, "srgb_display"),
+        ({"acesImageContainerFlag": 1}, "aces2065_1"),
+    ):
+        d = detect_colorspace(attrs, names=names)
+        assert d.detected == space and d.confident
+        assert "?" not in d.short_label()
+
+
+def test_a_log_name_on_a_picture_too_bright_for_log_asks() -> None:
+    names = ("shot_LogC4.####.exr",)
+    dim = np.full((32, 32, 3), 0.4, dtype=np.float32)
+    assert detect_colorspace(STAMP, dim, names=names).detected == "arri_logc4"
+    d = detect_colorspace(STAMP, dim * 10, names=names)
+    assert d.choices == ("arri_logc4", "lin_rec709") and d.detected == "lin_rec709"
+
+
+def test_the_name_is_not_read_for_stills() -> None:
+    d = detect_colorspace(
+        {"oiio:ColorSpace": "sRGB"}, image_format="png", names=("shot_ACEScg.####.png",)
+    )
+    assert d.detected == "srgb_display"

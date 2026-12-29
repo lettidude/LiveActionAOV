@@ -78,6 +78,8 @@ def start_comfyui(launcher: Path) -> None:
 
 def wants_ltx(shot: ShotState) -> bool:
     """Will this shot's run send something to ComfyUI?"""
+    if shot.add_to:
+        return False
     if "sam3_matte_on" in shot.enabled_models and shot.default_engine == "ltx_whole":
         return True
     return any(ci.refiner == "ltx" and ci.name for ci in shot.click_instances)

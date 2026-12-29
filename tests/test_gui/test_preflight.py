@@ -62,5 +62,5 @@ def test_passes_tab_marks_what_is_not_installed(monkeypatch: pytest.MonkeyPatch)
 
 def test_labels_are_the_artists_words() -> None:
     assert pass_label("ltx_alpha_refiner") == "LTX Alpha mattes"
-    assert pass_label("camera_pycolmap") == "Camera track (Nuke camera)"
+    assert pass_label("camera_pycolmap") == "Camera + point cloud"
     assert pass_label("something_else") == "something_else"

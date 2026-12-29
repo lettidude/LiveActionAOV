@@ -351,12 +351,18 @@ class ViewportPanel(QWidget):
         root.addLayout(mode_row)
         root.addWidget(self._canvas, stretch=1)
         root.addLayout(scrub_row)
+        self._root = root
 
         # Registry wiring last.
         self._registry.current_changed.connect(self._on_current_changed)
         self._registry.shot_updated.connect(self._on_shot_updated)
 
     # --- Registry → UI ---
+
+    def add_notice(self, notice: QWidget) -> None:
+        """A strip between the picture and the play controls. Shown or hidden, it
+        only changes the height of the picture: no control moves."""
+        self._root.insertWidget(self._root.indexOf(self._canvas) + 1, notice)
 
     def _on_current_changed(self, shot: ShotState | None) -> None:
         if shot is not self._current:

@@ -11,9 +11,7 @@ Two end-to-end tests using `NoOpPass` (no HF / torch download):
    convenient hook into the running executor) likewise raises at the
    next checkpoint and stamps cancelled status.
 
-We deliberately don't test mid-pass cancellation — torch inference
-calls hold the GIL in C++ land and the executor's documented
-guarantee is "between passes / before each sidecar write".
+Stopping INSIDE a pass is in `test_batch_skip.py`.
 """
 
 from __future__ import annotations

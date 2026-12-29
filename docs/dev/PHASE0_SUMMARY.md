@@ -1,5 +1,8 @@
 # Phase 0 — Scaffolding & NoOp Pipeline
 
+> **Historical development summary**, written when this phase was finished. LiveActionAOV is now under the
+> Business Source License 1.1: see [LICENSE](../../LICENSE) and [COMMERCIAL.md](../../COMMERCIAL.md).
+
 **Status:** ✅ Complete — awaiting confirmation to begin Phase 1.
 
 **Exit criterion (from spec §13):**

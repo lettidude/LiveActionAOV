@@ -30,11 +30,6 @@ write to the address below with a rough headcount and you get a quote back.
 Early-adopter companies and studios that send feedback and allow us to name
 them get a discount.
 
-## Support and integration
-
-Pipeline integration, training, custom passes and priority fixes are
-available separately, at a day rate.
-
 ## Contact
 
 LEONARDOVFX LIMITED - LeonardoVFX@gmail.com

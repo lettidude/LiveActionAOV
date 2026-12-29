@@ -108,7 +108,47 @@ def test_depthcrafter_gate_blocks_without_allow_noncommercial(
     assert "allow-noncommercial" in combined.lower() or "non-commercial" in combined.lower()
 
 
-def test_normalcrafter_gate_blocks_without_allow_noncommercial(
+def _gate(capsys: pytest.CaptureFixture[str], names: list[str], allow: bool = False) -> str:
+    """The licence gate alone: no plate, no model."""
+    from live_action_aov.cli.app import _licence_gate
+
+    _licence_gate(names, allow)
+    return " ".join(capsys.readouterr().out.split())
+
+
+def test_normalcrafter_clears_the_gate_and_says_its_conditions_once(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    out = _gate(capsys, ["normalcrafter", "flow", "normalcrafter"])
+    assert out.count("Paid work: free under US$1M") == 1
+    assert "https://stability.ai/community-license" in out
+    assert _gate(capsys, ["moge3", "flow", "sam3_matte", "vitmatte_refiner"]) == ""
+
+
+@pytest.mark.parametrize("name", ["dsine", "depthcrafter", "depthpro", "matanyone2"])
+def test_research_only_passes_still_need_the_flag(
+    capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    import typer
+
+    with pytest.raises(typer.Exit) as stop:
+        _gate(capsys, ["normalcrafter", name])
+    assert stop.value.exit_code == 2
+    out = capsys.readouterr().out
+    assert name in out and "--allow-noncommercial" in out and "normalcrafter" not in out
+    _gate(capsys, [name], allow=True)
+
+
+def test_run_shot_gets_normalcrafter_past_the_gate_without_the_flag(tmp_path: Path) -> None:
+    """The whole command on an empty folder: it stops at the plate, after the gate."""
+    args = ["run-shot", str(tmp_path), "--passes", "normals", "--normals-backend"]
+    ok = runner.invoke(app, [*args, "normalcrafter"])
+    assert "Paid work: free under US$1M" in " ".join(ok.output.split())
+    no = runner.invoke(app, [*args, "dsine"])
+    assert no.exit_code == 2 and "--allow-noncommercial" in no.output
+
+
+def test_dsine_gate_blocks_without_allow_noncommercial(
     test_plate_1080p: Path,
 ) -> None:
     result = runner.invoke(
@@ -121,7 +161,7 @@ def test_normalcrafter_gate_blocks_without_allow_noncommercial(
             "--passes",
             "normals",
             "--normals-backend",
-            "normalcrafter",
+            "dsine",
         ],
     )
     assert result.exit_code == 2
