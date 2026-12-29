@@ -84,6 +84,23 @@ def ask_setup(parent: QWidget | None, issues: list[SetupIssue], something_left: 
     return "models" if clicked is models else "cancel"
 
 
+def ask_colorspace(parent: QWidget | None, shots: list[str], choices: tuple[str, ...]) -> str:
+    """Only the artist can tell these plates' colourspace: the one they chose,
+    or "" (cancel)."""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Question)
+    box.setWindowTitle("Which colourspace?")
+    box.setText(
+        f"The file does not say, and the name does not settle it: {', '.join(shots)}.\n\n"
+        "Choose what the plate is. You can change it later in the Colour tab."
+    )
+    buttons = {box.addButton(c, QMessageBox.ButtonRole.AcceptRole): c for c in choices}
+    cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+    box.setDefaultButton(cancel)
+    box.exec()
+    return buttons.get(box.clickedButton(), "")  # type: ignore[call-overload,no-any-return,unused-ignore]
+
+
 def ask_ltx(parent: QWidget | None, why: str, shots: list[str], can_start: bool) -> str:
     """LTX is chosen and ComfyUI is not ready: "start", "continue" (with
     ViTMatte), "settings" or "cancel"."""
@@ -130,4 +147,4 @@ def wait_for_comfy(parent: QWidget | None, monitor: ComfyMonitor) -> None:
         dlg.deleteLater()
 
 
-__all__ = ["SetupIssue", "ask_ltx", "ask_setup", "check_setup", "wait_for_comfy"]
+__all__ = ["SetupIssue", "ask_colorspace", "ask_ltx", "ask_setup", "check_setup", "wait_for_comfy"]

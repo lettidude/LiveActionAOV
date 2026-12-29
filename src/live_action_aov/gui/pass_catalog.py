@@ -21,6 +21,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from live_action_aov.licences import STABILITY, Terms
+
 
 @dataclass(frozen=True)
 class ModelEntry:
@@ -30,11 +32,22 @@ class ModelEntry:
     # joined with " / " (tests/test_gui/test_licence_labels.py keeps them in
     # sync). An entry whose submit adds more passes may append " + <note>".
     license_tag: str
-    commercial: bool  # gates the non-commercial consent dialog
+    commercial: bool  # False = research only: hidden by default, asks at Run
     expansion: tuple[str, ...]  # concrete plugin names fed to the executor
     # Hidden entries stay resolvable (legacy sessions expand fine) but are
     # not rendered — the old per-engine Matte combos live on this way.
     hidden: bool = False
+    # A tick box under the entry, on by default: off runs `option_off` (the
+    # key of a hidden entry) instead of this one.
+    option: str = ""
+    option_off: str = ""
+    # One line under the entry, when the label is not enough.
+    note: str = ""
+    # A line shown only on a card under `core.hardware.SMALL_CARD_GB`.
+    small_card_note: str = ""
+    # Paid work is fine on these conditions: a line under the entry, a note the
+    # first time it is used. Same words as the pass's `License.conditions`.
+    terms: Terms | None = None
 
 
 # Grouped by category; rendering order inside a category is the list
@@ -53,6 +66,7 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
             "Apache-2.0",
             True,
             ("flow_megaflow",),
+            small_card_note="Can be very slow on this card. RAFT is the lighter one.",
         ),
     ],
     "Depth": [
@@ -60,14 +74,16 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
         # does not move frame to frame, P from it with MoGe-3's FOV.
         ModelEntry(
             "video_depth_steady",
-            "Video Depth Anything, metres (steady, softer)",
+            "Video Depth Anything - steadier, softer",
             "Apache-2.0 / MIT",
             True,
             ("video_depth_steady",),
+            option="Real metres (off: near / far only, no unit)",
+            option_off="video_depth_anything",
         ),
         ModelEntry(
             "depth_anything_v2",
-            "Depth Anything v2",
+            "Depth Anything v2 - relative, per frame",
             "Apache-2.0",
             True,
             ("depth_anything_v2",),
@@ -77,40 +93,43 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
         # to write (so it never overwrites another depth/normals backend).
         ModelEntry(
             "moge3_depth",
-            "MoGe-3 (metres + P, sharp, per frame)",
+            "MoGe-3 - metres, sharp, per frame",
             "MIT",
             True,
             ("moge3",),
         ),
         ModelEntry(
             "video_depth_anything",
-            "Video Depth Anything",
+            "Video Depth Anything, relative",
             "Apache-2.0",
             True,
             ("video_depth_anything",),
+            hidden=True,  # "Real metres" off, on the first entry
         ),
         ModelEntry(
             "depthcrafter",
-            "DepthCrafter",
+            "DepthCrafter - relative, steady",
             "LicenseRef-DepthCrafter-Tencent-NC",
             False,
             ("depthcrafter",),
         ),
         ModelEntry(
             "depthpro",
-            "DepthPro",
+            "DepthPro - metres, sharp",
             "Apple-ML-Research",
             False,
             ("depthpro",),
+            note="Works frame by frame.",
         ),
         # Bridge to an EXTERNAL env (A:/AI/marigold-v2): 20B backbone, per-
         # image, ~17 GB VRAM at 1024. Sees THROUGH glass/water.
         ModelEntry(
             "marigold_v2_depth_seethrough",
-            "Marigold V2 see-through (heavy)",
+            "Marigold V2 - relative, through glass",
             "Apache-2.0",
             True,
             ("marigold_v2_depth_seethrough",),
+            note="Heavy: slow, and it wants a big card.",
         ),
     ],
     "Albedo": [
@@ -123,14 +142,16 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
         ),
     ],
     "Normals": [
-        ModelEntry("moge3_normals", "MoGe-3 (sharp, stable)", "MIT", True, ("moge3",)),
+        ModelEntry("moge3_normals", "MoGe-3 - sharp, per frame", "MIT", True, ("moge3",)),
         ModelEntry("dsine", "DSINE", "LicenseRef-DSINE-Imperial-NC", False, ("dsine",)),
         ModelEntry(
             "normalcrafter",
-            "NormalCrafter",
+            "NormalCrafter - steady, whole clip",
             "MIT+Apache-2.0+SVD-Community",
-            False,
+            True,
             ("normalcrafter",),
+            note="Wants a big card (32 GB class); not tested on smaller ones.",
+            terms=STABILITY,
         ),
     ],
     "Matte": [
@@ -222,10 +243,11 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
     "Camera": [
         ModelEntry(
             "camera_pycolmap",
-            "Camera track (Nuke camera)",
+            "Camera + point cloud",
             "BSD-3-Clause",
             True,
             ("camera_pycolmap",),
+            note="The solved shot camera and a point cloud of the set, ready for Nuke.",
         ),
         # Gaussian splat of the static scene on top of the camera solve:
         # background (SAM 3 objects excluded) + multi-view depth. Expands
@@ -233,10 +255,15 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
         # gsplat wheel (docs/gaussian_splat.md).
         ModelEntry(
             "splat_gsplat",
-            "Camera + Gaussian splat (background)",
+            "Camera + point cloud + 3D background",
             "BSD-3-Clause / Apache-2.0",
             True,
             ("camera_pycolmap", "splat_gsplat"),
+            note="All of the above, plus the set behind the people as a Gaussian splat (slower).",
+        ),
+        # What a run added to an earlier one makes ("Start from").
+        ModelEntry(
+            "splat_only", "3D background only", "Apache-2.0", True, ("splat_gsplat",), hidden=True
         ),
     ],
     "Cryptomatte": [
@@ -251,12 +278,27 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
 }
 
 
+#: Normals that "Steady normals" works on: the per-frame ones (NormalCrafter
+#: already looks at the whole clip). Catalog key -> plugin.
+STEADY_NORMALS = {"moge3_normals": "moge3", "dsine": "dsine"}
+
+
 def find_entry(key: str) -> ModelEntry | None:
     for entries in PASS_CATALOG.values():
         for e in entries:
             if e.key == key:
                 return e
     return None
+
+
+def shown_as(key: str) -> tuple[str, bool]:
+    """(the entry the app shows for `key`, is its option ticked): a hidden
+    "option off" key belongs to the entry that carries the tick box."""
+    for entries in PASS_CATALOG.values():
+        for e in entries:
+            if e.option_off == key:
+                return e.key, False
+    return key, True
 
 
 def expand_models(keys: list[str]) -> list[str]:
@@ -287,6 +329,8 @@ _PLUGIN_LABEL = {
     "chroma_key": "Chroma key mattes",
     "moge3": "MoGe-3 (depth / normals)",
     "splat_gsplat": "Gaussian splat (background)",
+    "video_depth_steady": "Video Depth Anything (metres)",
+    "video_depth_anything": "Video Depth Anything (relative)",
 }
 
 
@@ -302,9 +346,8 @@ def pass_label(plugin: str) -> str:
 
 
 def has_noncommercial(keys: list[str]) -> list[ModelEntry]:
-    """Return the subset of enabled models that are non-commercial —
-    used by the per-submit consent dialog so we can list them
-    specifically rather than waving a generic warning.
+    """Return the subset of enabled models that are research-only — used by
+    the question before a run, which lists them by name.
     """
     out: list[ModelEntry] = []
     for k in keys:
@@ -330,10 +373,12 @@ def recommended_models(steady_depth: bool = True) -> list[str]:
 
 __all__ = [
     "PASS_CATALOG",
+    "STEADY_NORMALS",
     "ModelEntry",
     "expand_models",
     "find_entry",
     "has_noncommercial",
     "pass_label",
     "recommended_models",
+    "shown_as",
 ]

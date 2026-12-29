@@ -41,6 +41,7 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import cancel
 from live_action_aov.core.device import pick_device
 from live_action_aov.core.pass_base import (
     ChannelSpec,
@@ -331,16 +332,19 @@ class RVMRefinerPass(UtilityPass):
             return
         import torch
 
+        from live_action_aov.core.downloads import named_reason
+
         # RVM is not on the HF transformers registry — it's usually loaded
         # via `torch.hub.load('PeterL1n/RobustVideoMatting', variant)`. We
         # prefer torch.hub so there's no extra dep beyond the torch stack.
         variant = str(self.params.get("variant", "mobilenetv3"))
-        model = torch.hub.load(
-            "PeterL1n/RobustVideoMatting",
-            variant,
-            trust_repo=True,
-            skip_validation=True,
-        )
+        with named_reason("Robust Video Matting"):
+            model = torch.hub.load(
+                "PeterL1n/RobustVideoMatting",
+                variant,
+                trust_repo=True,
+                skip_validation=True,
+            )
         self._device = pick_device(self.device_support)
         self._dtype = (
             torch.float16
@@ -416,6 +420,7 @@ class RVMRefinerPass(UtilityPass):
         out_alpha = np.empty((T, H, W), dtype=np.float32)
 
         for t in range(T):
+            cancel.stop_point()
             # (1, 3, H, W) frame, masked by the (possibly dilated) seed.
             # Clip to [0, 1] — RVM was trained on sRGB display values and
             # produces zero / garbage alpha on scene-referred plates that

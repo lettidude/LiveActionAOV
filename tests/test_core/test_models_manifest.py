@@ -103,8 +103,38 @@ def test_default_set_is_commercial_safe_and_covers_prefetch_default() -> None:
 def test_restricted_models_are_counted() -> None:
     m = mm.load_manifest()
     restricted = {s.id for s in m.models if s.licence.restricted}
-    assert {"dsine", "rvm_mobilenetv3", "depthcrafter", "normalcrafter"} <= restricted
-    assert not ({"sam3", "moge3_vitl", "raft_large"} & restricted)
+    assert {"dsine", "rvm_mobilenetv3", "depthcrafter", "svd_xt", "depthpro"} <= restricted
+    assert not ({"sam3", "moge3_vitl", "raft_large", "normalcrafter"} & restricted)
+
+
+def test_depthcrafter_weights_have_the_licence_the_pass_declares() -> None:
+    lic = mm.load_manifest().get("depthcrafter").licence
+    assert lic.id == get_registry().get_pass("depthcrafter").declared_license().spdx
+    assert lic.restricted and not lic.commercial
+
+
+def test_normalcrafter_has_the_same_terms_everywhere() -> None:
+    from live_action_aov.licences import STABILITY
+
+    lic = mm.load_manifest().get("normalcrafter").licence
+    declared = get_registry().get_pass("normalcrafter").declared_license()
+    assert lic.conditions == declared.conditions == STABILITY.line
+    assert lic.terms_url == declared.terms_url == STABILITY.url
+    assert (lic.attribution, lic.folder) == (STABILITY.attribution, STABILITY.folder)
+    text = "\n".join(mm.licence_lines(mm.load_manifest().get("normalcrafter")))
+    assert STABILITY.line in text and STABILITY.url in text and "Apache-2.0" in text
+
+
+def test_the_stability_licence_and_notice_ship_with_the_app() -> None:
+    from live_action_aov.licences import STABILITY
+
+    licence = STABILITY.file("LICENSE.txt").read_text(encoding="utf-8")
+    notice = STABILITY.file("NOTICE.txt").read_text(encoding="utf-8")
+    assert "STABILITY AI COMMUNITY LICENSE AGREEMENT" in licence
+    # The sentence the licence asks for, word for word, and its attribution.
+    assert notice.splitlines()[0] in licence
+    assert notice.startswith("This Stability AI Model is licensed under")
+    assert STABILITY.attribution in licence and STABILITY.attribution in notice
 
 
 # ---------------------------------------------------------------- licence gate
@@ -159,7 +189,8 @@ def test_prefetch_all_skips_noncommercial_and_gpl() -> None:
 
     registry = get_registry()
     restricted = {n for n in _real_passes() if _restricted_licence(registry.get_pass(n))}
-    assert {"dsine", "rvm_refiner", "depthcrafter", "normalcrafter"} <= restricted
+    assert {"dsine", "rvm_refiner", "depthcrafter", "depthpro"} <= restricted
+    assert "normalcrafter" not in restricted
     assert not ({"sam3_matte", "moge3", "flow"} & restricted)
 
 
@@ -168,7 +199,8 @@ def test_cli_models_list_runs(tmp_path: Path) -> None:
 
     r = runner.invoke(app, ["models", "list", "--root", str(tmp_path)])
     assert r.exit_code == 0, r.stdout
-    assert "missing" in r.stdout and "non-commercial" in r.stdout
+    assert "missing" in r.stdout and "research-only" in r.stdout
+    assert "Powered by Stability AI" in " ".join(r.stdout.split())
 
 
 # ---------------------------------------------------------------- pack round trip
@@ -290,7 +322,7 @@ def test_export_import_round_trip(fake: tuple[mm.Manifest, mm.CacheDirs], tmp_pa
     assert paths[hf_rel]["licence"] == "MIT" and paths[hf_rel]["name"] == "w.safetensors"
     assert (pack / "laov/huggingface/hub/models--org--model/refs/main").read_text() == REV
     assert (pack / "LICENSES" / "laov_NC.txt").is_file()
-    assert "NO (non-commercial)" in (pack / "LICENSES" / "laov_NC.txt").read_text()
+    assert "research only" in (pack / "LICENSES" / "laov_NC.txt").read_text()
 
     # Import into an empty folder: same files, same hashes.
     empty = mm.CacheDirs.from_root(tmp_path / "empty")
@@ -406,3 +438,26 @@ def test_import_reports_stale_hub_code(hub_pack: tuple[mm.Manifest, Path], tmp_p
     assert any("other content" in r for r in rep.refused)
     assert "laov/torch/hub/own_repo_main/hubconf.py" not in rep.skipped
     assert (empty.torch_hub / "own_repo_main" / "hubconf.py").read_text() == "OLD = 1\n"
+
+
+def test_a_pack_carries_the_licence_copy_of_a_model_with_terms(
+    fake: tuple[mm.Manifest, mm.CacheDirs], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The pack hands the model on: agreement and notice go along, no tick asked."""
+    import dataclasses
+
+    from live_action_aov.licences import STABILITY
+
+    man, dirs = fake
+    terms = mm.Licence("T", "Terms", "u", True, False, "", "Do this", "t", "By T", STABILITY.folder)
+    spec = dataclasses.replace(man.get("hfm"), licence=terms)
+    with_terms = dataclasses.replace(man, models=(spec,), licences={"T": terms})
+    monkeypatch.setattr(mm, "load_manifest", lambda: with_terms)
+    pack = tmp_path / "pack"
+    mm.export_pack([spec], pack, dirs)
+    for name in ("LICENSE.txt", "NOTICE.txt"):
+        assert (pack / "LICENSES" / f"laov_T_{name}").read_bytes() == (
+            STABILITY.file(name).read_bytes()
+        )
+    assert "yes, with conditions. Do this (t)" in (pack / "LICENSES" / "laov_T.txt").read_text()
+    assert json.loads((pack / "MANIFEST.json").read_text())["licences"]["T"]["commercial"] is True

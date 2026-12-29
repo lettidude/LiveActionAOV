@@ -95,6 +95,18 @@ def test_tiers_follow_the_card() -> None:
     assert hd.proxy_long_edge is None
 
 
+def test_a_small_card_is_told_about_megaflow() -> None:
+    """A note, never a different setting; an 8 GB card (it reports 7.99) has none."""
+
+    def said(vram: float) -> bool:
+        s = hwm.suggest(Hardware("card", vram, 128.0, 100.0), UHD, 24)
+        assert (s.tier, s.proxy_long_edge, s.detector) == ("minimal", 960, "sam3")
+        return any("MegaFlow" in n and "RAFT" in n for n in s.notes)
+
+    assert said(6.0) and said(5.8)
+    assert not said(8.0) and not said(7.99)
+
+
 def test_sam31_only_when_installed_and_the_card_has_the_memory() -> None:
     big, mid = Hardware("a", 32.0, 128.0, 100.0), Hardware("b", 16.0, 128.0, 100.0)
     assert hwm.suggest(big, UHD, 24, sam31_installed=True).detector == "sam3.1"

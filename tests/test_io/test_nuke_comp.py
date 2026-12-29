@@ -231,3 +231,25 @@ def test_plate_read_carries_the_shot_colorspace(tmp_path: Path) -> None:
 def test_linear_plate_script_is_unchanged(tmp_path: Path) -> None:
     assert _script(tmp_path, plate_colorspace="lin_rec709") == _script(tmp_path)
     assert "colorManagement" not in _script(tmp_path)
+
+
+def test_note_only_when_asked() -> None:
+    """The mask detector's name is a label, never a note on the script."""
+
+    def comp(note: str = "") -> str:
+        return render_comp_script(
+            shot_name="sh",
+            plate_pattern="A:/plates/sh.####.exr",
+            frame_range=(1, 5),
+            resolution=(64, 36),
+            pixel_aspect=1.0,
+            reads=[CompRead("all passes", "passes/sh.utility.####.exr", ["mask.car", "matte.r"])],
+            matte_info=MatteInfo("ViTMatte", "SAM 3.1", False),
+            note=note,
+        )
+
+    plain = comp()
+    assert "StickyNote" not in plain and "SAM 3.1 hard mask" in plain
+    noted = comp("v002 adds to v001.\nKeep these folders next to each other.")
+    label = noted.split("StickyNote {")[1].split("}")[0]
+    assert "v002 adds to v001." in label and "hard mask" not in label

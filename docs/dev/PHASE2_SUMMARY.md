@@ -1,5 +1,14 @@
 # Phase 2 — Depth + Normals (round 1: commercial-safe backends)
 
+> **Historical development summary**, written when this phase was finished. LiveActionAOV is now under the
+> Business Source License 1.1: see [LICENSE](../../LICENSE) and [COMMERCIAL.md](../../COMMERCIAL.md).
+>
+> The DSINE licence was corrected here: it is Imperial College's own licence, non-commercial, not MIT.
+> DSINE is not for paid work and now needs `--allow-noncommercial`; use MoGe-3 normals instead.
+> Also corrected: only the Small version of Depth Anything V2 is Apache-2.0 (Base is non-commercial and is
+> now refused), and DepthCrafter is under Tencent's own licence, for research and education only.
+> For RVM (GPL-3.0), "commercial-safe" below means its mattes, not shipping RVM inside a closed product.
+
 **Status:** ✅ Complete — 57/57 tests pass in ~9 s. Awaiting confirmation to
 proceed to Phase 2 round 2 (DepthCrafter/NormalCrafter diffusers wiring) or
 Phase 3 (Matte pass).
@@ -16,9 +25,9 @@ smoother so `|N| = 1` survives flow-guided blending.
 
 | Backend | License | Status in round 1 |
 |---|---|---|
-| `depth_anything_v2` (Small/Base) | Apache-2.0 | **Full implementation** |
-| `dsine` | MIT | **Full implementation** |
-| `depthcrafter` | Apache-2.0 + SVD-NC | **License-gated stub** (gate works, inference in round 2) |
+| `depth_anything_v2` (Small/Base) | Small: Apache-2.0. Base: CC-BY-NC-4.0 | **Full implementation** |
+| `dsine` | Imperial College licence (non-commercial) | **Full implementation** |
+| `depthcrafter` | Tencent's own licence (non-commercial) | **License-gated stub** (gate works, inference in round 2) |
 | `normalcrafter` | Apache-2.0 + SVD-NC | **License-gated stub** |
 | `depth_pro` | Apple ML Research | **Deferred** — licensing review + code port |
 
@@ -38,8 +47,8 @@ with its own license gate.
 | `name` | `depth_anything_v2` |
 | `pass_type` | `GEOMETRIC` |
 | `temporal_mode` | `PER_FRAME` |
-| `license` | `Apache-2.0`, commercial OK |
-| Variants | `small`, `base` (refuses `large`/`giant`; those are CC-BY-NC-4.0) |
+| `license` | `Apache-2.0`, commercial OK (Small only) |
+| Variants | `small`. `base`, `large` and `giant` are CC-BY-NC-4.0 and refused (`base` was accepted at the time) |
 | Produces | `Z` (per-clip normalized, larger = nearer), `Z_raw` (raw model output) |
 | Artifacts | `depth_norm_min`, `depth_norm_max` (for sidecar metadata) |
 | Default params | `variant=small`, `inference_short_edge=518`, `smooth=auto` |
@@ -54,14 +63,14 @@ Backend: HuggingFace `transformers.AutoModelForDepthEstimation` +
 `-Base-hf`). Weights stream to `~/.cache/huggingface` on first use.
 
 ### `src/live_action_aov/passes/normals/dsine.py`
-`DSINEPass` — commercial-safe fallback normals backend.
+`DSINEPass` — fallback normals backend (non-commercial licence, not for paid work).
 
 | Field | Value |
 |---|---|
 | `name` | `dsine` |
 | `pass_type` | `GEOMETRIC` |
 | `temporal_mode` | `PER_FRAME` |
-| `license` | `MIT`, commercial OK |
+| `license` | Imperial College DSINE licence, non-commercial |
 | Produces | `N.x`, `N.y`, `N.z` — camera-space, [-1,1], **unit-length per pixel** |
 | Default params | `inference_short_edge=480`, `smooth=auto`, axes `opencv → opengl` |
 
@@ -177,8 +186,8 @@ $ uv run liveaov plugins list
  name              | type      | license           | commercial
 -------------------+-----------+-------------------+-----------
  depth_anything_v2 | geometric | Apache-2.0        | yes
- depthcrafter      | geometric | Apache-2.0+SVD-NC | no
- dsine             | geometric | MIT               | yes
+ depthcrafter      | geometric | Tencent (NC)      | no         (said Apache-2.0+SVD-NC at the time)
+ dsine             | geometric | Imperial (NC)     | no         (said MIT, yes at the time)
  flow              | motion    | BSD-3-Clause      | yes
  normalcrafter     | geometric | Apache-2.0+SVD-NC | no
 ```

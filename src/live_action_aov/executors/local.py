@@ -27,16 +27,23 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from live_action_aov.core import hardware
-from live_action_aov.core.cancel import CancelledError, CancelToken
+from live_action_aov.core import earlier_run, hardware
+from live_action_aov.core.cancel import CancelledError, CancelToken, StepStopped, running
 from live_action_aov.core.dag import PassNode, topological_sort
+from live_action_aov.core.downloads import reason_text
 from live_action_aov.core.job import Job, PassConfig, PostConfig, Shot
 from live_action_aov.core.logging_setup import RunLoggingSession
 from live_action_aov.core.output_layout import LOGS_DIR, file_name, frame_template
 from live_action_aov.core.output_layout import sidecar_template as layout_sidecar_template
 from live_action_aov.core.pass_base import TemporalMode, UtilityPass
 from live_action_aov.core.registry import get_registry
-from live_action_aov.core.run_report import RunReportBuilder, report_path, write_report
+from live_action_aov.core.run_record import PassFiles, RunFiles, record_input
+from live_action_aov.core.run_report import (
+    SKIPPED_BY_YOU,
+    RunReportBuilder,
+    report_path,
+    write_report,
+)
 from live_action_aov.core.work_dir import make_work_dir
 from live_action_aov.executors.base import Executor
 from live_action_aov.io.channels import (
@@ -53,6 +60,7 @@ from live_action_aov.io.channels import (
     FLOW_FB_CHANNELS,
     FLOW_VECTOR_CHANNELS,
 )
+from live_action_aov.io.colorspace_name import colorspace_from_name
 from live_action_aov.io.movie_ingest import read_sidecar as read_movie_sidecar
 from live_action_aov.io.oiio_io import OiioError
 from live_action_aov.io.readers.crop import wrap_if_crop
@@ -70,6 +78,7 @@ from live_action_aov.io.writers.nuke_comp import (
     matte_engine_label,
     pass_group,
 )
+from live_action_aov.post.ssao import NO_AO_ON_METRES
 from live_action_aov.shared.optical_flow.cache import FlowCache
 
 METADATA_NAMESPACE = "liveaov"
@@ -172,9 +181,9 @@ class LocalExecutor(Executor):
         Optional `cancel` is a `CancelToken` (see `core.cancel`). When
         set externally between checkpoints, the executor raises
         `CancelledError` at the next safe point and stamps the shot's
-        status as ``cancelled`` before re-raising. Mid-pass cancellation
-        is not supported — a torch inference call holds the GIL and we
-        only re-check the token after it returns."""
+        status as ``cancelled`` (or ``skipped``) before re-raising. Inside a
+        pass that is its next safe point, or at once for a child process; a
+        torch inference call holds the GIL and has to return first."""
         report = progress_callback or (lambda _f, _l: None)
         registry = get_registry()
         shot = job.shot
@@ -182,10 +191,21 @@ class LocalExecutor(Executor):
         # placed alongside the outputs. See `core/logging_setup.py` for why
         # we want both a sidecar-local log and a central mirror.
         sidecar_dir = shot.output_dir or shot.folder
+        # Added to an earlier run: compared with it and read back first, so a
+        # refusal loads nothing and leaves no version folder behind.
+        borrowed: earlier_run.Borrowed | None = None
+        if shot.add_to is not None:
+            borrowed = earlier_run.prepare(shot, list(job.passes))
+            for pc in job.passes:
+                missing = registry.get_pass(pc.name).missing_setup(pc.params)
+                if missing:
+                    raise earlier_run.EarlierRunError(missing)
         with RunLoggingSession(
             shot_name=shot.name, sidecar_dir=sidecar_dir / LOGS_DIR
         ) as log_paths:
-            return self._submit_logged(job, report, registry, shot, sidecar_dir, log_paths, cancel)
+            return self._submit_logged(
+                job, report, registry, shot, sidecar_dir, log_paths, cancel, borrowed
+            )
 
     def _submit_logged(
         self,
@@ -196,6 +216,7 @@ class LocalExecutor(Executor):
         sidecar_dir: Path,
         log_paths: Any,
         cancel: CancelToken | None,
+        borrowed: earlier_run.Borrowed | None = None,
     ) -> Job:
         """The run, then its `logs/<shot>_v###.run_report.json` - written
         whatever happened (done, failed, cancelled)."""
@@ -203,7 +224,7 @@ class LocalExecutor(Executor):
         error = ""
         try:
             return self._submit_run(
-                job, caller_report, registry, shot, sidecar_dir, log_paths, cancel, rr
+                job, caller_report, registry, shot, sidecar_dir, log_paths, cancel, rr, borrowed
             )
         except CancelledError:
             raise
@@ -211,8 +232,9 @@ class LocalExecutor(Executor):
             error = f"{type(e).__name__}: {e}"
             raise
         finally:
-            status = "failed" if error else ("cancelled" if shot.status == "cancelled" else "done")
-            if not error and shot.status not in ("done", "cancelled"):
+            stopped = shot.status in ("cancelled", "skipped")
+            status = "failed" if error else (shot.status if stopped else "done")
+            if not error and shot.status != "done" and not stopped:
                 status = "failed"
             _write_run_report(rr, shot, status, error)
 
@@ -226,6 +248,7 @@ class LocalExecutor(Executor):
         log_paths: Any,
         cancel: CancelToken | None,
         rr: RunReportBuilder,
+        borrowed: earlier_run.Borrowed | None = None,
     ) -> Job:
         _log.info(
             "passes=%s post=%s frames=%s colorspace=%s proxy=%s output=%s",
@@ -255,11 +278,29 @@ class LocalExecutor(Executor):
         for pc in job.passes:
             resolved.append((pc, registry.get_pass(pc.name)))
 
+        if borrowed is not None:
+            rr.adds_to = borrowed.run.label
+            for note in borrowed.notes:
+                _log.warning("%s", note)
+
         nodes = [_node_for(pc, cls) for (pc, cls) in resolved]
-        ordered = topological_sort(nodes)
+        ordered = topological_sort(
+            nodes, frozenset(borrowed.artifacts) if borrowed is not None else frozenset()
+        )
         resolved_by_name = {pc.name: (pc, cls) for (pc, cls) in resolved}
         for node in ordered:
             rr.declare(node.name, resolved_by_name[node.name][1])
+
+        if any(p.name == "ssao" for p in job.post):
+            # Before the first frame: the depth would only say so at the end.
+            for pc, cls in resolved:
+                merged = {
+                    **(getattr(cls, "DEFAULT_PARAMS", {}) or {}),
+                    **pc.params,
+                    **shot.pass_overrides.get(pc.name, {}),
+                }
+                if cls.depth_in_metres(merged):
+                    raise ValueError(NO_AO_ON_METRES)
 
         if shot.crop is not None:
             whole = [pc.name for pc, cls in resolved if getattr(cls, "needs_full_frame", False)]
@@ -313,6 +354,8 @@ class LocalExecutor(Executor):
             reader = wrapped
         else:
             reader = raw_reader
+        _warn_if_name_disagrees(shot, reader)
+        _record_input(rr, shot, reader, desqueezed)
         writer = ExrSidecarWriter(
             compression=shot.delivery_compression,
             dtype=shot.delivery_dtype,
@@ -320,7 +363,23 @@ class LocalExecutor(Executor):
 
         # Shared state published between passes and post-processors.
         artifacts: dict[str, dict[int, Any]] = {}
+        if borrowed is not None:
+            artifacts.update(borrowed.artifacts)
         failed_passes: dict[str, str] = {}
+        run_notes: dict[str, dict[str, Any]] = {}
+        # The ones in there because the artist skipped them (or what they need).
+        by_user: set[str] = set()
+        token = cancel if cancel is not None else CancelToken()
+
+        def user_skipped(name: str) -> None:
+            why = SKIPPED_BY_YOU
+            if (pr := rr.passes.get(name)) is not None and pr.channels:
+                why += "; only the first frames have it"  # a long clip, in windows
+            _log.info("%s: %s, the rest of the run is kept.", name, why)
+            failed_passes[name] = why
+            by_user.add(name)
+            rr.pass_skipped_by_user(name, why)
+
         total_passes = max(1, len(ordered))
         sidecar_template = layout_sidecar_template(shot)
         per_pass = getattr(shot, "delivery_layout", "multilayer") == "per_pass"
@@ -337,6 +396,7 @@ class LocalExecutor(Executor):
             arts: dict[str, dict[int, Any]],
             flows: FlowCache,
             extra_params: dict[str, Any],
+            core_range: tuple[int, int] | None = None,
         ) -> set[str]:
             """Run one pass on `frame_range`; returns the channels it wrote
             (empty when it failed on this footage or was skipped)."""
@@ -357,6 +417,13 @@ class LocalExecutor(Executor):
                     for n in failed_passes
                     if set(resolved_by_name[n][1].provides_artifacts) & set(missing)
                 ]
+            if missing and culprits and by_user.issuperset(culprits):
+                why = f"needs {', '.join(culprits)}, {SKIPPED_BY_YOU}"
+                _log.info("%s skipped: %s", node.name, why)
+                failed_passes[node.name] = why
+                by_user.add(node.name)
+                rr.pass_skipped_by_user(node.name, why)
+                return set()
             if missing and culprits:
                 # Its input came from a pass that failed on this footage.
                 _log.warning(
@@ -374,11 +441,23 @@ class LocalExecutor(Executor):
             pass_params.update(shot.pass_overrides.get(node.name, {}))
             pass_params.update(extra_params)
             instance = cls(pass_params)
+            instance.run_notes = run_notes.setdefault(node.name, {})
+            instance.core_range = core_range
             rr.pass_started(node.name)
             try:
-                wrote = self._run_pass(
-                    instance, cls, node.name, reader, shot, arts, channels_out, flows, frame_range
-                )
+                with running(cancel), token.step(node.name):
+                    wrote = self._run_pass(
+                        instance,
+                        cls,
+                        node.name,
+                        reader,
+                        shot,
+                        arts,
+                        channels_out,
+                        flows,
+                        frame_range,
+                        token,
+                    )
                 # Before `unload`: the pass's own report fields read its state.
                 rr.pass_done(
                     node.name,
@@ -388,12 +467,17 @@ class LocalExecutor(Executor):
                     instance=instance,
                 )
                 return wrote
+            except StepStopped as e:
+                if token.is_cancelled():
+                    raise CancelledError(token.reason()) from e
+                user_skipped(node.name)
+                return set()
             except CancelledError:
                 raise
             except Exception as e:
                 rr.pass_failed(
                     node.name,
-                    f"{type(e).__name__}: {e}" if not cls.footage_dependent else str(e),
+                    reason_text(e) if not cls.footage_dependent else str(e),
                     frame_range=frame_range,
                     vram_gb=_vram_peak_gib(),
                     instance=instance,
@@ -412,9 +496,7 @@ class LocalExecutor(Executor):
                     node.name,
                     exc_info=True,
                 )
-                failed_passes[node.name] = (
-                    str(e) if cls.footage_dependent else f"{type(e).__name__}: {e}"
-                )
+                failed_passes[node.name] = str(e) if cls.footage_dependent else reason_text(e)
                 return set()
             finally:
                 # Free this pass's GPU model before the next one loads. Peak
@@ -454,7 +536,15 @@ class LocalExecutor(Executor):
 
         def probe_or_fail(node: PassNode) -> dict[str, Any]:
             try:
-                return probe_node(node)
+                with running(cancel), token.step(node.name):
+                    pinned = probe_node(node)
+                    token.close_step()
+                return pinned
+            except StepStopped as e:
+                if token.is_cancelled():
+                    raise CancelledError(token.reason()) from e
+                user_skipped(node.name)
+                return {}
             except CancelledError:
                 raise
             except Exception as e:
@@ -462,7 +552,7 @@ class LocalExecutor(Executor):
                     raise
                 _log.error("%s failed, the rest of the run is kept: %s", node.name, e)
                 _log.error("%s traceback", node.name, exc_info=True)
-                failed_passes[node.name] = f"{type(e).__name__}: {e}"
+                failed_passes[node.name] = reason_text(e)
                 rr.pass_failed(node.name, failed_passes[node.name])
                 return {}
 
@@ -486,15 +576,6 @@ class LocalExecutor(Executor):
             # free once depth exists. See post/position_from_depth.py for
             # the intrinsics-source priority chain.
             from live_action_aov.io.channels import (
-                CH_N_X as _CH_N_X,
-            )
-            from live_action_aov.io.channels import (
-                CH_N_Y as _CH_N_Y,
-            )
-            from live_action_aov.io.channels import (
-                CH_N_Z as _CH_N_Z,
-            )
-            from live_action_aov.io.channels import (
                 CH_Z as _CH_Z,
             )
 
@@ -502,25 +583,14 @@ class LocalExecutor(Executor):
             if has_depth and "position_from_depth" not in existing_post_names:
                 auto_post.append(PostConfig(name="position_from_depth", params={}))
 
-            # Auto-wire SSAO when both depth and a full normal triplet
-            # landed in `per_frame_channels`. Hemispheric sampling gives
-            # compers a baked ambient-occlusion channel for free — no
-            # catalog entry needed on the GUI side yet. Defaults are
-            # conservative (16 samples); users can override via a
-            # manual post config in the Job YAML.
-            has_normals = any(
-                _CH_N_X in ch and _CH_N_Y in ch and _CH_N_Z in ch
-                for ch in per_frame_channels.values()
-            )
-            if has_depth and has_normals and "ssao" not in existing_post_names:
-                auto_post.append(PostConfig(name="ssao", params={}))
-
             # --- Opt-in flow-warped window stabiliser (`stabilise: median |
             # mean | blend` on any pass). Replaces that pass's EMA and runs
-            # before the derived posts (P, AO) so they see the steady values.
+            # before the derived posts (P) so they see the steady values.
             # Off by default: with no pass asking, nothing here changes.
             stab_post: list[PostConfig] = []
             stabilised: set[str] = set()
+            # `stabilise_channels` narrows it; the rest of the pass keeps its EMA.
+            narrowed: dict[str, set[str]] = {}
             for node in ordered:
                 pc, cls = resolved_by_name[node.name]
                 stab_mode = _stabilise_mode(
@@ -536,6 +606,9 @@ class LocalExecutor(Executor):
                     continue
                 merged = {**getattr(cls, "DEFAULT_PARAMS", {}), **pc.params}
                 chans = cls.stabilisable_for(merged)
+                only = merged.get("stabilise_channels")
+                if only:
+                    chans = [c for c in chans if c in only]
                 if not chans:
                     continue
                 stab_post.append(
@@ -551,10 +624,18 @@ class LocalExecutor(Executor):
                                 if stab_mode == "median_mean"
                                 else {}
                             ),
+                            **(
+                                {"soft_edges": True}
+                                if stab_mode == "blend" and merged.get("stabilise_soft_edges")
+                                else {}
+                            ),
                         },
                     )
                 )
-                stabilised.add(node.name)
+                if only:
+                    narrowed[node.name] = set(chans)
+                else:
+                    stabilised.add(node.name)
             # Flow-confidence mode of the flow pass, handed on to the
             # auto-wired smoothers so both read the same forward-backward test.
             # Absolute (the default) adds nothing: params and output unchanged.
@@ -593,6 +674,8 @@ class LocalExecutor(Executor):
                         smoothable = cls.smoothable_for(merged)
                     else:
                         smoothable = list(getattr(cls, "smoothable_channels", []) or [])
+                    if node.name in narrowed:
+                        smoothable = [c for c in smoothable if c not in narrowed[node.name]]
                     if not smoothable:
                         continue
                     auto_name = f"temporal_smooth::{node.name}"
@@ -684,6 +767,8 @@ class LocalExecutor(Executor):
                         shot.pixel_aspect
                     )
                     attrs_base[f"{METADATA_NAMESPACE}/input/processing"] = "desqueezed"
+                if borrowed is not None:
+                    attrs_base[f"{METADATA_NAMESPACE}/adds_to"] = borrowed.run.label
             if whole:
                 report(0.9, "Writing sidecars…")
 
@@ -812,6 +897,8 @@ class LocalExecutor(Executor):
                     attrs[f"{METADATA_NAMESPACE}/{key}/version"] = cls.version
                     attrs[f"{METADATA_NAMESPACE}/{key}/license"] = lic.spdx
                     attrs[f"{METADATA_NAMESPACE}/{key}/commercial"] = lic.commercial_use
+                    if lic.conditions:
+                        attrs[f"{METADATA_NAMESPACE}/{key}/license_conditions"] = lic.conditions
                 if matte_refiner_cls is not None:
                     # `matte/commercial` is a downstream QC shortcut: the
                     # deliverable is commercial-safe iff the refiner is
@@ -880,6 +967,17 @@ class LocalExecutor(Executor):
                         f"Pass {pass_idx + 1}/{total_passes}: {node.name}",
                     )
                     run_node(node, shot.frame_range, per_frame_channels, artifacts, flow_cache, {})
+                if borrowed is not None:
+                    # The post steps work on this run's passes only.
+                    for name in borrowed.artifacts:
+                        artifacts.pop(name, None)
+                    empty = earlier_run.fill_empty_frames(per_frame_channels, shot.frame_range)
+                    if empty:
+                        _log.warning(
+                            "No camera on %d frames: they are written empty (from %d).",
+                            len(empty),
+                            empty[0],
+                        )
                 per_frame_channels, applied = apply_posts(per_frame_channels, artifacts, flow_cache)
                 write_frames(per_frame_channels, artifacts, applied, None, True)
                 del per_frame_channels
@@ -942,6 +1040,7 @@ class LocalExecutor(Executor):
                                 arts_w,
                                 flows_w,
                                 pinned.get(node.name, {}),
+                                (core_a, core_b),
                             )
                             if getattr(resolved_by_name[node.name][1], "window_crossfade", False):
                                 fade_names |= names
@@ -963,7 +1062,16 @@ class LocalExecutor(Executor):
                 finally:
                     shutil.rmtree(spill, ignore_errors=True)
 
-            if job.keep_going and ordered and len(failed_passes) == len(ordered):
+            all_by_user = bool(by_user) and len(by_user) == len(ordered)
+            if all_by_user and first_written is None:
+                token.skip_shot()  # nothing left of this shot
+                token.raise_if_cancelled()
+            if (
+                job.keep_going
+                and ordered
+                and len(failed_passes) == len(ordered)
+                and not all_by_user
+            ):
                 raise RuntimeError("no pass worked. " + _failure_lines(failed_passes))
             shot.sidecars["utility"] = first_written or sidecar_dir
             try:
@@ -972,7 +1080,7 @@ class LocalExecutor(Executor):
                 # The camera, its points and the USD are already on disk.
                 _log.warning("could not write the display point cloud", exc_info=True)
             try:
-                comp = _write_comp_script(
+                files = _run_files(
                     shot,
                     sidecar_dir,
                     sidecar_template,
@@ -980,6 +1088,14 @@ class LocalExecutor(Executor):
                     per_pass,
                     writer._delivery_corrupts_crypto(),
                     _matte_info(ordered, resolved_by_name, shot, rr),
+                )
+                rr.files = files
+                comp = _write_comp_script(
+                    shot,
+                    sidecar_dir,
+                    files,
+                    borrowed.run if borrowed is not None else None,
+                    [n.name for n in ordered if n.name in by_user],
                 )
                 if comp is not None:
                     shot.sidecars["comp"] = comp
@@ -1003,8 +1119,8 @@ class LocalExecutor(Executor):
             # Partial sidecars on disk are accepted as the price of
             # cancelling — cleaning them up automatically would surprise
             # users who wanted to inspect what got written.
-            shot.status = "cancelled"
-            _log.info("Cancelled by user (token raised at safe checkpoint).")
+            shot.status = "skipped" if token.outcome == "skipped" else "cancelled"
+            _log.info("Shot skipped by you." if shot.status == "skipped" else "Cancelled by you.")
             raise
         except Exception:
             shot.status = "failed"
@@ -1022,6 +1138,7 @@ class LocalExecutor(Executor):
         per_frame_channels: dict[int, dict[str, Any]],
         flow_cache: FlowCache,
         frame_range: tuple[int, int] | None = None,
+        token: CancelToken | None = None,
     ) -> set[str]:
         """One pass: feed artifacts in, run it on `frame_range` (default:
         the shot's), collect its channels, artifacts and sidecars. Returns
@@ -1043,6 +1160,8 @@ class LocalExecutor(Executor):
             pass_reader = LinearizedReader(reader)
         _reset_vram_peak()
         frame_outputs = instance.run_shot(pass_reader, frame_range or shot.frame_range)
+        if token is not None:
+            token.close_step()  # skipped until now: nothing of it is kept
         peak = _vram_peak_gib()
         if peak is not None:
             # Which pass decides the GPU a job needs (small cards).
@@ -1385,24 +1504,32 @@ def _write_display_cloud(
     _log.info("Display point cloud: %s", cloud.note)
 
 
-def _write_comp_script(
+def _record_input(rr: RunReportBuilder, shot: Shot, reader: Any, desqueezed: bool) -> None:
+    """The report's `input` block. Never raises: a report must not fail a run."""
+    try:
+        rr.input = record_input(shot, reader, desqueezed)
+    except Exception:
+        _log.warning("could not record how the plate was read", exc_info=True)
+
+
+def _run_files(
     shot: Shot,
     sidecar_dir: Path,
     sidecar_template: str,
     written_channels: dict[str, Path],
     per_pass: bool,
     crypto_split: bool,
-    matte_info: MatteInfo | None = None,
-) -> Path | None:
-    """`<shot>.comp.nk`: every output of the run wired up in Nuke."""
-    from live_action_aov.io.writers.nuke_comp import CompRead, write_comp_script
-
-    if not written_channels and "camera_nk" not in shot.sidecars:
-        return None
+    matte_info: MatteInfo,
+) -> RunFiles:
+    """The files this run wrote, as paths inside its version folder: for its
+    comp script, its report, and a later run added to it."""
     pattern = _hash_pattern(sidecar_template)
     crypto = [c for c in written_channels if c.lower().startswith("crypto")]
-    reads: list[CompRead] = []
-    crypto_rel: str | None = None
+    out = RunFiles(
+        matte_engine=matte_info.matte,
+        mask_detector=matte_info.detector,
+        soft_masks=matte_info.soft_masks,
+    )
     if per_pass:
         groups: dict[str, list[str]] = {}
         for ch in written_channels:
@@ -1410,49 +1537,96 @@ def _write_comp_script(
                 continue
             groups.setdefault(pass_group(ch), []).append(ch)
         for g, chs in groups.items():
-            reads.append(
-                CompRead(
-                    group=g, rel_pattern=_hash_pattern(frame_template(shot, g, sub=g)), channels=chs
+            out.passes.append(
+                PassFiles(
+                    label=g, pattern=_hash_pattern(frame_template(shot, g, sub=g)), channels=chs
                 )
             )
         if crypto:
             cg = pass_group(crypto[0])
-            crypto_rel = _hash_pattern(
+            out.cryptomatte = _hash_pattern(
                 frame_template(shot, "crypto" if crypto_split else cg, sub=cg)
             )
     else:
         main = [c for c in written_channels if c not in crypto]
         if main:
-            reads.append(CompRead(group="all passes", rel_pattern=pattern, channels=main))
+            out.passes.append(PassFiles(label="all passes", pattern=pattern, channels=main))
         if crypto:
-            crypto_rel = _hash_pattern(frame_template(shot, "crypto")) if crypto_split else pattern
-    plate = (Path(shot.folder) / shot.sequence_pattern).as_posix()
-    cam = shot.sidecars.get("camera_nk")
-    # The cloud made for looking at when there is one, else the solve's points.
-    pts = shot.sidecars.get("camera_cloud_obj") or shot.sidecars.get("camera_points_obj")
-    tex = shot.sidecars.get("camera_cloud_tex") if "camera_cloud_obj" in shot.sidecars else None
-    pts_rel = tex_rel = None
-    if pts is not None:
+            out.cryptomatte = (
+                _hash_pattern(frame_template(shot, "crypto")) if crypto_split else pattern
+            )
+
+    def inside(path: Path | None) -> str:
+        if path is None:
+            return ""
         try:
-            pts_rel = Path(pts).relative_to(sidecar_dir).as_posix()
-            tex_rel = Path(tex).relative_to(sidecar_dir).as_posix() if tex is not None else None
+            return Path(path).relative_to(sidecar_dir).as_posix()
         except ValueError:
-            pts_rel = tex_rel = None
+            return ""
+
+    out.camera = inside(shot.sidecars.get("camera"))
+    out.camera_nuke = inside(shot.sidecars.get("camera_nk"))
+    # The cloud made for looking at when there is one, else the solve's points.
+    out.points = inside(
+        shot.sidecars.get("camera_cloud_obj") or shot.sidecars.get("camera_points_obj")
+    )
+    if out.points and "camera_cloud_obj" in shot.sidecars:
+        out.points_colours = inside(shot.sidecars.get("camera_cloud_tex"))
+    return out
+
+
+def _write_comp_script(
+    shot: Shot,
+    sidecar_dir: Path,
+    files: RunFiles,
+    earlier: earlier_run.EarlierRun | None = None,
+    skipped: list[str] | None = None,
+) -> Path | None:
+    """`<shot>.comp.nk`: every output of the run wired up in Nuke, with the
+    passes of the run it was added to (`earlier`)."""
+    from live_action_aov.io.writers.nuke_comp import CompRead, write_comp_script
+
+    cam = shot.sidecars.get("camera_nk")
+    if not files.passes and not files.cryptomatte and cam is None:
+        return None
+    reads = [
+        CompRead(group=p.label, rel_pattern=p.pattern, channels=p.channels) for p in files.passes
+    ]
+    camera_nk = Path(cam) if cam is not None else None
+    crypto, points, colours = files.cryptomatte, files.points, files.points_colours
+    info = MatteInfo(files.matte_engine, files.mask_detector, files.soft_masks)
+    note = ""
+    if earlier is not None:
+        parts = earlier_run.comp_parts(earlier, {c for p in files.passes for c in p.channels})
+        label = Path(sidecar_dir).name
+        reads = [CompRead(f"{r.group} {label}", r.rel_pattern, r.channels) for r in reads] + [
+            CompRead(p.label, p.pattern, p.channels) for p in parts.passes
+        ]
+        crypto = crypto or parts.cryptomatte
+        if camera_nk is None:
+            camera_nk = parts.camera_nuke
+            points, colours = parts.points, parts.points_colours
+        info = MatteInfo(parts.matte_engine, parts.mask_detector, parts.soft_masks)
+        bases = " and ".join(r.label for r in earlier.chain())
+        note = f"{label} adds to {bases}.\nKeep these folders next to each other."
+    if skipped:
+        note = "\n".join(filter(None, [note, f"Skipped by you: {', '.join(skipped)}"]))
     out = Path(sidecar_dir) / file_name(shot, "comp", "nk")
     return write_comp_script(
         out,
         shot_name=shot.name,
-        plate_pattern=plate,
+        plate_pattern=(Path(shot.folder) / shot.sequence_pattern).as_posix(),
         frame_range=tuple(shot.frame_range),
         resolution=tuple(shot.resolution),
         pixel_aspect=float(shot.pixel_aspect),
         reads=reads,
-        camera_nk=Path(cam) if cam is not None else None,
-        points_obj_rel=pts_rel,
-        points_tex_rel=tex_rel,
-        crypto_rel_pattern=crypto_rel,
-        matte_info=matte_info,
+        camera_nk=camera_nk,
+        points_obj_rel=points or None,
+        points_tex_rel=colours or None,
+        crypto_rel_pattern=crypto or None,
+        matte_info=info,
         plate_colorspace=shot.colorspace,
+        note=note,
     )
 
 
@@ -1617,6 +1791,8 @@ def _base_attrs(
         base[f"{METADATA_NAMESPACE}/smooth/{key}/applied_to"] = ",".join(p["applied_to"])
         base[f"{METADATA_NAMESPACE}/smooth/{key}/mode"] = str(p["params"].get("mode", ""))
         base[f"{METADATA_NAMESPACE}/smooth/{key}/window"] = int(p["params"].get("window", 0))
+        if p["params"].get("soft_edges"):
+            base[f"{METADATA_NAMESPACE}/smooth/{key}/soft_edges"] = 1
 
     # Position derivation — lives under `position/`.
     positions = [p for p in applied_post if p["name"] == "position_from_depth"]
@@ -1720,6 +1896,30 @@ def _upscale_channels_to_plate(
         for i, c in enumerate(NORMAL_XYZ):
             upscaled[c] = n[..., i].astype(np.float32)
     return upscaled
+
+
+def _warn_if_name_disagrees(shot: Shot, reader: Any) -> None:
+    """Colourspace on auto (command line, job files): the run keeps to the
+    file's own header, but says so when the plate's name tells another story."""
+    if shot.colorspace and shot.colorspace != "auto":
+        return
+    hint = colorspace_from_name(shot.sequence_pattern, Path(shot.folder).name)
+    if hint is None:
+        return
+    if isinstance(reader, DisplayTransformedReader):
+        used = reader._resolve_colorspace()
+        if used in hint.choices:
+            return
+        what = f"this run reads it as {used}"
+    else:
+        what = "this run gives the pixels to the passes as they are"
+    _log.warning(
+        "Colourspace: the plate's name says %s, but %s. If the name is right, set it with "
+        "--colorspace %s (and --display-transform).",
+        hint.said,
+        what,
+        " or ".join(hint.choices),
+    )
 
 
 def _desqueeze_wanted(shot: Shot, classes: list[type[UtilityPass]]) -> bool:

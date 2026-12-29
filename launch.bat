@@ -6,7 +6,7 @@ REM uv, Python and the GUI print on the way up and the way down.
 cd /d "%~dp0"
 
 echo ======================================================================
-echo  LiveActionAOV — launcher
+echo  LiveActionAOV - launcher
 echo ======================================================================
 echo  Folder      : %CD%
 echo  Date / time : %date% %time%

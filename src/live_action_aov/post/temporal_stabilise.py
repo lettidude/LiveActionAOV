@@ -46,6 +46,13 @@ Channel handling (by channel name):
   to 0-1.
 - anything else: relative spread.
 
+`soft_edges` (`blend` only, off by default): steps 2 and 3 fade a neighbour
+out instead of switching it off, and the fade is feathered over a few pixels.
+With the hard switch two touching pixels can mix different frames, which
+leaves torn bits where something is being uncovered. The frame's own value
+always counts, so a single-frame pop is calmed only as far as its neighbours
+are still close to it, never replaced.
+
 The output for frame t is computed from the UNSTABILISED neighbours (not
 recursive), so one bad frame cannot propagate along the clip.
 
@@ -115,6 +122,7 @@ class TemporalStabiliser:
         "spread_normal_deg": 20.0,  # degrees
         "spread_matte": 0.25,  # alpha units
         "spread_other": 0.15,  # relative to |value|
+        "soft_edges": False,  # `blend` only: fade neighbours out, no hard switch
         "device": "auto",  # auto | cpu | cuda
         # `median_mean` only:
         "photo_threshold": 0.04,  # plate luma difference that refuses a step (0 = off)
@@ -159,6 +167,7 @@ class TemporalStabiliser:
         if mode not in MODES:
             raise ValueError(f"temporal_stabilise: mode must be one of {MODES}, got {mode!r}")
         radius = window // 2
+        soft = bool(self.params.get("soft_edges")) and mode == "blend"
 
         import torch
 
@@ -192,11 +201,18 @@ class TemporalStabiliser:
             groups = _groups(names)
             shape = per_frame_channels[t][names[0]].shape
             chains = _build_chains(
-                flow_cache, shot_id, t, radius, frame_set, shape, self.params, device
+                flow_cache, shot_id, t, radius, frame_set, shape, self.params, device, soft=soft
             )
             if not chains:
                 continue
             for group in groups:
+                if soft:
+                    arrs = _soft_blend_group(
+                        group, t, chains, per_frame_channels, radius, self.params, device
+                    )
+                    if arrs is not None:
+                        out[t].update(zip(group, arrs, strict=True))
+                    continue
                 res = _stabilise_group(
                     group, t, chains, per_frame_channels, mode, radius, self.params, device
                 )
@@ -394,6 +410,7 @@ def _build_chains(
     *,
     rule: str = "absolute",
     luma: Any = None,
+    soft: bool = False,
 ) -> list[tuple[int, Any, Any]]:
     """[(offset, pos (H, W, 2), valid (H, W) bool)] for every reachable neighbour.
 
@@ -403,6 +420,9 @@ def _build_chains(
     (`rule="absolute"`), or within a tolerance that grows with the motion
     (`rule="relative"`). With `luma` (frame -> (H, W) plate luma) a step is
     also refused where the plate does not warp onto itself.
+
+    With `soft`, `valid` is a float weight 0-1 instead: it fades out around
+    the round-trip limit and towards the frame border.
     """
     import torch
 
@@ -418,7 +438,7 @@ def _build_chains(
     chains: list[tuple[int, Any, Any]] = []
     for sign, step_dir, back_dir in ((-1, "backward", "forward"), (1, "forward", "backward")):
         pos = base.clone()
-        valid = torch.ones((h, w), dtype=torch.bool, device=device)
+        valid = torch.ones((h, w), dtype=torch.float32 if soft else torch.bool, device=device)
         for k in range(1, radius + 1):
             src = t + sign * (k - 1)
             dst = t + sign * k
@@ -431,6 +451,14 @@ def _build_chains(
             f = _sample(step[None], pos[None])[0]  # (2, H, W) at the chain position
             nxt = pos + f.permute(1, 2, 0)
             b = _sample(back[None], nxt[None])[0]
+            if soft:
+                err = torch.sqrt((f[0] + b[0]) ** 2 + (f[1] + b[1]) ** 2)
+                x, y = nxt[..., 0], nxt[..., 1]
+                border = torch.minimum(torch.minimum(x, w - 1 - x), torch.minimum(y, h - 1 - y))
+                valid = valid * _fade(err, 0.5 * thr, 1.5 * thr) * (border / 4).clamp(0.0, 1.0)
+                pos = nxt
+                chains.append((sign * k, pos.clone(), valid.clone()))
+                continue
             if rule == "relative":
                 s2 = (f[0] + b[0]) ** 2 + (f[1] + b[1]) ** 2
                 fb_ok = s2 < 0.01 * ((f**2).sum(dim=0) + (b**2).sum(dim=0)) + 0.5
@@ -554,6 +582,90 @@ def _stabilise_group(
             r = np.where(np.isfinite(raw), r, raw)
         outs.append(r.astype(np.float32, copy=False))
     return outs, n_rep, int(shape[0] * shape[1])
+
+
+def _soft_blend_group(
+    group: tuple[str, ...],
+    t: int,
+    chains: list[tuple[int, Any, Any]],
+    frames: dict[int, dict[str, np.ndarray]],
+    radius: int,
+    params: dict[str, Any],
+    device: Any,
+) -> list[np.ndarray] | None:
+    """`blend` with `soft_edges` for one channel group at frame t: the frame's
+    own value plus every neighbour weighted by how far its motion is trusted
+    and how close its value is, both faded and feathered."""
+    import torch
+
+    kind = "normal" if len(group) == 3 else channel_kind(group[0])
+    centre_np = [frames[t][c] for c in group]
+    shape = centre_np[0].shape
+    if any(a.shape != shape for a in centre_np) or len(shape) != 2:
+        return None
+
+    def to_space(arrs: list[np.ndarray]) -> Any:
+        x = torch.from_numpy(np.stack(arrs).astype(np.float32, copy=False)).to(device)
+        if kind == "depth":
+            x = torch.where(x > 0, torch.log(torch.clamp(x, min=1e-12)), torch.nan)
+        return torch.where(torch.isfinite(x), x, torch.nan)
+
+    centre = to_space(centre_np)  # (C, H, W)
+    centre_fin = torch.isfinite(centre).all(dim=0)
+    base = torch.nan_to_num(centre, nan=0.0)
+    tol = _tol_map(1.5 * _tolerance(kind, params), base, kind)
+    num = base * (radius + 1)
+    den = torch.full(shape, float(radius + 1), device=device)
+    for off, pos, trust in chains:
+        src = frames.get(t + off, {})
+        if not all(c in src and src[c].shape == shape for c in group):
+            continue
+        neigh = to_space([src[c] for c in group])
+        fin = torch.isfinite(neigh).all(dim=0).float()
+        warped = _sample(torch.nan_to_num(neigh, nan=0.0)[None], pos[None])[0]
+        touched = _sample(fin[None, None], pos[None])[0, 0] > 0.999
+        near = _fade(_distance(warped[None], base, kind)[0], 0.5 * tol, tol)
+        wk = _feather(trust * near * touched) * touched * (radius + 1 - abs(off))
+        num = num + warped * wk[None]
+        den = den + wk
+    # Where the frame's own value is not usable (sky in log space, NaN), keep it.
+    res = torch.where(centre_fin[None], num / den[None], centre)
+
+    if kind == "depth":
+        res = torch.exp(res)
+    elif kind == "normal":
+        res = res / torch.linalg.vector_norm(res, dim=0, keepdim=True).clamp(min=1e-6)
+    elif kind == "matte":
+        res = res.clamp(0.0, 1.0)
+    res_np = res.cpu().numpy().astype(np.float32, copy=False)
+    outs = []
+    for r, raw in zip(res_np, centre_np, strict=True):
+        usable = np.isfinite(raw) & (raw > 0) if kind == "depth" else np.isfinite(raw)
+        outs.append(np.where(usable, r, raw).astype(np.float32, copy=False))
+    return outs
+
+
+def _fade(x: Any, lo: Any, hi: Any) -> Any:
+    """1 up to `lo`, 0 from `hi` on, a smooth ramp in between."""
+    y = ((hi - x) / (hi - lo)).clamp(0.0, 1.0)
+    return y * y * (3.0 - 2.0 * y)
+
+
+def _feather(weight: Any) -> Any:
+    """Shrink a (H, W) weight map a little, then blur it: no hard edge, and
+    nothing leaks into the refused side. 1 px at 2K, more on larger frames."""
+    import torch
+
+    k = max(1.0, max(weight.shape) / 1920.0)
+    r = int(k + 0.5)
+    m = -torch.nn.functional.max_pool2d(-weight[None, None], 2 * r + 1, stride=1, padding=r)
+    half = int(3 * k)
+    x = torch.arange(-half, half + 1, device=weight.device, dtype=torch.float32)
+    g = torch.exp(-(x**2) / (2 * k * k))
+    g = g / g.sum()
+    m = torch.nn.functional.pad(m, (half,) * 4, mode="replicate")
+    m = torch.nn.functional.conv2d(m, g[None, None, None])
+    return torch.nn.functional.conv2d(m, g[None, None, :, None])[0, 0]
 
 
 def _mm_step(

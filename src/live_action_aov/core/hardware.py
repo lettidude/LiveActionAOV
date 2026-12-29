@@ -40,6 +40,8 @@ RAM_OVERHEAD = 1.3
 #: smoother) have their neighbours; the cut is in the middle of it.
 WINDOW_OVERLAP = 16
 MIN_WINDOW = 24
+#: A card under this gets a note where a heavy pass is picked.
+SMALL_CARD_GB = 8.0
 
 
 @dataclass(frozen=True)
@@ -63,6 +65,12 @@ class Hardware:
         )
         ram = f"{self.ram_gb:.0f} GB RAM" if self.ram_gb else "RAM unknown"
         return f"{gpu}, {ram}"
+
+
+def small_card(hw: Hardware) -> bool:
+    """An NVIDIA card under `SMALL_CARD_GB`. An 8 GB card reports a little less
+    than 8, so the nearest whole number counts."""
+    return hw.vram_gb is not None and round(hw.vram_gb) < SMALL_CARD_GB
 
 
 @dataclass(frozen=True)
@@ -287,6 +295,8 @@ def suggest(
             if sam31_installed
             else "SAM 3: SAM 3.1 is not installed (`liveaov setup-sam31`)."
         )
+    if small_card(hw):
+        notes.append("Motion: MegaFlow can be very slow on this card. RAFT is the lighter one.")
     window = plan_windows(resolution, n_frames, hw.ram_free_gb, proxy, channels)
     if window is not None:
         need = estimate_ram_gb(resolution, n_frames, proxy, channels)
@@ -325,6 +335,7 @@ __all__ = [
     "DEFAULT_CHANNELS",
     "MIN_WINDOW",
     "PROXY_STEPS",
+    "SMALL_CARD_GB",
     "WINDOW_OVERLAP",
     "Hardware",
     "Suggestion",
@@ -333,6 +344,7 @@ __all__ = [
     "estimate_ram_gb",
     "plan_windows",
     "proxy_size",
+    "small_card",
     "suggest",
     "window_spans",
 ]

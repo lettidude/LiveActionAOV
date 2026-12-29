@@ -189,3 +189,15 @@ def test_smoother_relative_mode_keeps_fast_motion_smoothed() -> None:
     assert float(occ_rel[inner].mean()) < 0.6 * float(occ_abs[inner].mean())
     # bwd moves -20 px: the first 19 columns leave the frame -> occluded.
     assert np.all(occ_rel[:, :19] == 1.0)
+
+
+def test_a_plate_smaller_than_the_flow_size_keeps_the_normal_tolerance() -> None:
+    """The flow ran at the plate's own size, so there is no upscale to allow for."""
+    fwd = np.zeros((2, 32, 48), np.float32)
+    bwd = np.full((2, 32, 48), 0.2, np.float32)
+    at = {
+        r: _fb_occlusion(fwd, bwd, threshold_px=1.0, mode="relative", inference_resolution=r)
+        for r in (24, 48, 1024)
+    }
+    assert np.array_equal(at[1024], at[48])
+    assert at[24].mean() < at[48].mean()

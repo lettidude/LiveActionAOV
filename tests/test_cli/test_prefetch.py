@@ -114,7 +114,7 @@ def test_offline_flag_sets_env(monkeypatch) -> None:
 
 def test_default_prefetch_covers_all_commercial_weight_passes() -> None:
     """The invariant behind FlamingFrames' BUGREPORT_prefetch: every
-    registered commercial-safe pass that loads weights must be in the
+    registered pass free for paid work that loads weights must be in the
     default prefetch set, or a plain `liveaov prefetch` prints "all
     cached" while an --offline run using the missing pass dies — the
     exact failure prefetch exists to prevent. (vitmatte_refiner and
@@ -132,7 +132,7 @@ def test_default_prefetch_covers_all_commercial_weight_passes() -> None:
             continue
         cls = registry.get_pass(name)
         has_weights = any("_load_model" in c.__dict__ for c in cls.__mro__ if c is not UtilityPass)
-        if has_weights and cls.declared_license().commercial_use:
+        if has_weights and cls.declared_license().level == "free":
             uncovered.append(name)
     assert not uncovered, (
         f"Commercial-safe weight-loading passes missing from _DEFAULT_PREFETCH: "

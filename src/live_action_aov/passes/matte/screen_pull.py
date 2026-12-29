@@ -51,6 +51,7 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import cancel
 from live_action_aov.core.pass_base import (
     ChannelSpec,
     DeviceSupport,
@@ -211,6 +212,7 @@ class ScreenPullPass(UtilityPass):
 
         out: dict[int, dict[str, np.ndarray]] = {}
         for f in range(first, last + 1):
+            cancel.stop_point()
             rgb = np.asarray(reader.read_frame(f)[0], dtype=np.float32)[..., :3]
             if not screen:
                 screen = self._detect_screen(rgb)

@@ -58,6 +58,8 @@ from typing import Literal
 
 from platformdirs import user_log_dir
 
+from live_action_aov.core.cancel import CancelledError
+
 # Passing `appauthor=False` to platformdirs stops the Windows path
 # from getting an extra `<APPDATA>\LiveActionAOV\LiveActionAOV\Logs`
 # double-nest; the result is the cleaner `<APPDATA>\LiveActionAOV\Logs`.
@@ -201,7 +203,10 @@ class RunLoggingSession:
         exc_tb: TracebackType | None,
     ) -> None:
         log = logging.getLogger("live_action_aov")
-        if exc_type is not None:
+        if isinstance(exc_val, CancelledError):
+            # The artist cancelled or skipped it: not an error, no traceback.
+            log.info("===== Submit stopped: %s (%s) =====", self._shot_name, exc_val)
+        elif exc_type is not None:
             # Capture the traceback into the files before the handlers
             # are torn down — otherwise the caller's except-block sees
             # the exception and the post-mortem has no record of why.
