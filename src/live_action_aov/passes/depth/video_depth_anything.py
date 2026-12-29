@@ -191,7 +191,8 @@ class VideoDepthAnythingPass(UtilityPass):
         except ImportError as e:
             raise RuntimeError(
                 "Video Depth Anything requires the `einops` and `easydict` "
-                "packages. Install via: pip install live-action-aov[video_depth_anything]"
+                "packages. "
+                "Close the app and run update.bat (update.sh on Linux): it installs what is missing."
             ) from e
         import torch
         from huggingface_hub import hf_hub_download

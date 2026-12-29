@@ -9,7 +9,7 @@ Backend: `diffusers` + the Tencent DepthCrafter weights (built on Stable
 Video Diffusion). The license stays non-commercial (SVD terms) until the
 upstream authors clear it, so the CLI gates this pass behind
 `--allow-noncommercial`. Weights and the `diffusers` dependency are
-optional extras — install via `pip install live-action-aov[depthcrafter]`.
+optional extras; install.bat and update.bat bring the dependency.
 
 Lifecycle:
 1. `run_shot` reads every frame in the requested range into memory.
@@ -137,7 +137,7 @@ class DepthCrafterPass(UtilityPass):
         except ImportError as e:
             raise RuntimeError(
                 "DepthCrafter requires the `diffusers` package. "
-                "Install via: pip install live-action-aov[depthcrafter]"
+                "Close the app and run update.bat (update.sh on Linux): it installs what is missing."
             ) from e
         import torch
 

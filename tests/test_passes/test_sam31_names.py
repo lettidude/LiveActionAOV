@@ -144,6 +144,7 @@ def test_the_worker_ends_when_the_app_is_gone(tmp_path: Path) -> None:
     time.sleep(1.5)
     assert worker.poll() is None
     app.kill()
+    app.wait()  # on Linux a killed program keeps its number until its parent collects it
     assert worker.wait(timeout=15) == 1
 
 

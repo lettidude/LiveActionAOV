@@ -12,6 +12,9 @@ import pytest
 
 pytest.importorskip("PySide6")
 
+from PySide6.QtCore import QPoint
+from PySide6.QtWidgets import QApplication, QRadioButton, QScrollBar, QWidget
+
 from live_action_aov.gui import comfy_dialog, comfy_status, main_window
 from live_action_aov.gui.comfy_status import DOWN, INCOMPLETE, READY, STARTING, ComfyMonitor
 from live_action_aov.gui.main_window import MainWindow, run_mark
@@ -153,6 +156,39 @@ def test_banner_hidden_until_it_goes_away_again(window: MainWindow) -> None:
     assert "ComfyUI ready" in window._comfy_light.text()
     window._comfy._set(DOWN, "gone")
     assert not window._comfy_banner.isHidden()
+
+
+@pytest.mark.parametrize("size", [(900, 560), (1200, 720)])
+def test_banner_moves_no_control(window: MainWindow, size: tuple[int, int]) -> None:
+    """It hides when a pass is picked: the next click must land where it was aimed."""
+    window._registry.add(_shot())
+    window.resize(*size)
+    window.show()
+    window._comfy.check_now()
+    app = QApplication.instance()
+    assert app is not None
+    app.processEvents()
+    bars = [s for s in window._inspector.findChildren(QScrollBar) if s.isVisible()]
+    for bar in bars:  # scrolled to the end is where a taller list would jump
+        bar.setValue(bar.maximum())
+    app.processEvents()
+
+    def places() -> dict[QWidget, tuple[int, int]]:
+        found: dict[QWidget, tuple[int, int]] = {}
+        for w in window.findChildren(QWidget):
+            kept = w is not window._viewport._canvas and not window._comfy_banner.isAncestorOf(w)
+            if kept and w is not window._comfy_banner and w.isVisible():
+                at = w.mapTo(window, QPoint(0, 0))
+                found[w] = (at.x(), at.y())
+        return found
+
+    assert window._comfy_banner.isVisible()
+    shown = places()
+    assert any(isinstance(w, QRadioButton) and w.text() == "RAFT" for w in shown)
+    window._dismiss_comfy_banner()
+    app.processEvents()
+    assert not window._comfy_banner.isVisible()
+    assert places() == shown
 
 
 # --- before Run ------------------------------------------------------------

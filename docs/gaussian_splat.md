@@ -4,7 +4,7 @@ Two passes in the **Camera** category of the Passes tab:
 
 | Pass | What you get | Needs |
 |---|---|---|
-| Camera track (`camera_pycolmap`) | `camera/<shot>_v###.camera.nk` (Nuke Camera2), `.camera.usda` (the same camera and the point cloud for Houdini, Maya, Blender, Unreal), `.camera.json`, `.cloud.obj` + `.cloud.png` (the point cloud Nuke shows), `.points.ply`, `_colmap/` | nothing extra (pycolmap is in the normal install) |
+| Camera track (`camera_pycolmap`) | `camera/<shot>_v###.camera.nk` (Nuke Camera2), `.camera.usda` (the same camera and the point cloud, for any 3D software that reads USD), `.camera.json`, `.cloud.obj` + `.cloud.png` (the point cloud Nuke shows), `.points.ply`, `_colmap/` | nothing extra (pycolmap is in the normal install) |
 | Gaussian splat (`splat_gsplat`) | EXR layer `splat` = the splat background (`splat.R/G/B`), coverage (`splat.A`), depth (`splat.Z`) + `splat/<shot>_v###.splat.ply` | the **gsplat wheel** (below), an NVIDIA GPU |
 
 Ticking *Gaussian splat* also runs the camera track (the splat is trained on
@@ -63,16 +63,15 @@ camera solved, its reprojection error, and the splat's quality on frames it was 
 
 ## Looking at the splat in 3D
 
-`splat/<shot>_v###.splat.ply` is a standard 3D Gaussian Splatting PLY, in the same Y-up world as
-the exported camera, so any tool that reads 3DGS PLY can fly around it:
+`splat/<shot>_v###.splat.ply` is a standard Gaussian Splatting PLY, in the same Y-up world as the
+exported camera. We have not tested these programs ourselves, so try one shot first:
 
-- **SuperSplat** (PlayCanvas, free): open the editor in a browser and drop the `.ply` on it. The
-  quickest look; for client plates prefer a tool installed on your machine.
-- **Blender** with a Gaussian-splat add-on (for example KIRI Engine's *3DGS Render*): import the
-  `.ply`, then import the camera to look through the shot camera.
-- **Nuke 17** and newer read Gaussian splats in the 3D system, next to the `Camera2` and the point
-  cloud this tool writes. In Nuke 16 and older use the `splat` EXR layer, already rendered through
+- **Nuke 17 and newer** can read Gaussian splats, `.ply` included, in the 3D system. In Nuke 16 and
+  older use the `splat` EXR layer, already rendered through the shot camera.
+- **A 3D program with a Gaussian-splat add-on:** import the `.ply`, then the camera, to look through
   the shot camera.
+- **SuperSplat** (PlayCanvas, free) is a splat editor that opens `.ply` files in the browser. For
+  client plates prefer a tool installed on your machine.
 
 Away from the path the camera took, the splat falls apart: it only knows what the plate saw.
 

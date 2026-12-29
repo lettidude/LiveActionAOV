@@ -12,7 +12,9 @@
 
 Both scripts will:
 
-1. Install `uv` (the dependency + venv manager) if missing.
+1. Check for Git (Windows): two of the dependencies come straight from their git
+   repository. Get it from [git-scm.com](https://git-scm.com/download/win).
+   Then install `uv` (the dependency + venv manager) if missing.
 2. Check for an NVIDIA driver.
 3. Provision Python 3.11 in a project-local `.venv`.
 4. Install all Python dependencies.
@@ -23,8 +25,12 @@ Both scripts will:
    on Blackwell so we standardised on cu128.
 6. Run a smoke test and verify `torch.cuda.is_available()`.
 
-When the script is done you should see `Installation complete.` and
-be able to launch:
+When the script is done you should see `Installation complete.` On
+Windows, double-click `login.bat` once (see
+[Hugging Face authentication](#hugging-face-authentication-for-gated-models)),
+then `launch.bat` to start the app. For the commands,
+open a **new** terminal in this folder first (one that was already open
+does not know `uv` yet):
 
 ```
 uv run liveaov --help       # CLI
@@ -40,7 +46,7 @@ uv run liveaov-gui          # three-panel prep GUI
   passes you run.
 - **GPU**: NVIDIA with CUDA 12-capable driver. RTX 20-series and newer
   all work; RTX 30 / 40 / 50-series are covered by the `cu128` wheel.
-  RTX 50-series (Blackwell) users: driver must be >= 560.x.
+  RTX 50-series (Blackwell) users: driver 570 or newer.
   NormalCrafter wants a big card (32 GB class); it has not been tested on
   smaller ones.
 - **macOS (Apple Silicon)**: experimental, not yet tested on a real
@@ -54,7 +60,7 @@ disk — they are **not** re-downloaded on later runs, and each model is
 stored once. Total size depends on which passes you use:
 
 - Default commercial-safe set (MoGe-3, Depth Anything V2 Small, SAM 3,
-  ViTMatte, BiRefNet): a few GB.
+  ViTMatte, BiRefNet, motion): about 10 GB.
 - Everything commercial-safe (`liveaov prefetch --all`): more, depending on
   the backends. Research-only and GPL models (DepthCrafter, DepthPro, DSINE,
   RVM) are never fetched by `--all`: see *Models window* below.
@@ -103,18 +109,10 @@ If you installed manually or suspect something's off:
 ```
 
 Expect `2.x+cu128 True`. If you see `2.x+cpu` or `False`, reinstall
-torch:
-
-```powershell
-.venv\Scripts\pip.exe install --reinstall torch torchvision `
-    --index-url https://download.pytorch.org/whl/cu128
-```
-
-Linux/macOS:
+torch (Windows and Linux):
 
 ```bash
-.venv/bin/pip install --reinstall torch torchvision \
-    --index-url https://download.pytorch.org/whl/cu128
+uv sync --extra all --reinstall-package torch --reinstall-package torchvision
 ```
 
 The GUI shows an amber banner and refuses to Submit when CUDA isn't
@@ -122,80 +120,26 @@ available — you won't discover the problem 20 minutes into a batch.
 
 ## Choosing an install: core vs. every pass
 
-LiveActionAOV ships its heavy optional models behind **extras** so a
-base install stays lean. Which dependencies you get depends on how you
-install — this is the single most common source of
-`ModuleNotFoundError` for a pass, so pick deliberately.
-
-### End-user install (`uv tool install` from GitHub)
-
-This is the recommended way to run the tool without cloning the repo.
-LiveActionAOV is distributed from its **public GitHub repo** (it is not
-on PyPI), so the install string is a `git+https://…@<tag>` URL.
-
-```bash
-# CORE — the commercial-safe default passes, nothing else:
-#   • Depth   → Depth Anything V2 (Apache-2.0)
-#   • Normals → MoGe-3 (MIT)
-#   • Matte   → SAM 3 + ViTMatte (SAM-License / MIT code, Apache-2.0 weights)
-uv tool install "git+https://github.com/lettidude/LiveActionAOV@v0.5.1" --torch-backend=auto
-
-# EVERY PASS — adds the optional backends (DepthCrafter, NormalCrafter,
-# Video Depth Anything, DepthPro, MatAnyone2). ~4 GB more for diffusers +
-# accelerate. Some are for research only (see licensing below).
-uv tool install "live-action-aov[all] @ git+https://github.com/lettidude/LiveActionAOV@v0.5.1" --torch-backend=auto
-```
-
-Use `@main` instead of `@v0.5.1` to track the latest development tip, or
-omit `--torch-backend=auto` only if you've already set up CUDA torch.
-
-> **`--torch-backend=auto` is not optional on Windows.** Without it the
-> install pulls the **CPU-only** torch wheel from PyPI on Windows
-> (`2.x+cpu`, `cuda False`) — the GUI then refuses to Submit
-> because no GPU is available. `--torch-backend=auto` detects your CUDA
-> driver and fetches the matching wheel (e.g. cu128 for RTX 50-series);
-> you can also pin it explicitly with `--torch-backend=cu128`. On Linux
-> the default PyPI torch already bundles CUDA, so this is a no-op there —
-> but pass it anyway so the same command works everywhere.
-
-After either, launch:
-
-```bash
-liveaov --help       # CLI
-liveaov-gui          # three-panel prep GUI
-```
-
-If you installed **core** and later click an optional pass in the GUI,
-you'll get a clear message telling you which extra it needs (e.g.
-`video_depth_anything`). Add it by reinstalling with that extra:
-
-```bash
-uv tool install "live-action-aov[video_depth_anything] @ git+https://github.com/lettidude/LiveActionAOV@v0.5.1"
-```
-
-> **Note on OpenCV:** the core install already includes
-> `opencv-python-headless` — you do **not** need `--with opencv-python`.
-> On a headless server, adding the full `opencv-python` can drag in GUI
-> libraries (`libGL.so.1` …) that aren't present.
-
-### Developer install (cloned repo)
+LiveActionAOV ships its heavy optional models behind **extras**. The
+installer takes all of them; a smaller set is possible, but then a pass
+can stop with `ModuleNotFoundError`.
 
 The `install.bat` / `install.sh` scripts (see [TL;DR](#tldr)) default to
 the `all` meta-extra, so every pass works immediately after a clean
-checkout. For a slim dev environment, skip `--extra all` and add only
-what you use:
+checkout. For a slim dev environment, skip `--extra all` and name only
+what you use, all in one command (`uv sync` removes what is not named):
 
 ```bash
-uv sync --extra dev                                      # core only
-uv pip install 'live-action-aov[depthcrafter]'           # research only (Tencent licence)
-uv pip install 'live-action-aov[normalcrafter]'          # paid work: free registration (Stability AI terms)
-uv pip install 'live-action-aov[video_depth_anything]'   # Apache-2.0
-uv pip install 'live-action-aov[depthpro]'               # research only (Apple ML Research licence)
-uv pip install 'live-action-aov[birefnet]'               # MIT (soft-edge matte refiner)
-uv pip install 'live-action-aov[matanyone2]'             # research only (NTU S-Lab licence)
+uv sync --extra dev                                  # core only
+uv sync --extra dev --extra video_depth_anything     # Apache-2.0
+uv sync --extra dev --extra birefnet                 # MIT (soft-edge matte refiner)
+uv sync --extra dev --extra normalcrafter            # paid work: free registration (Stability AI terms)
+uv sync --extra dev --extra depthcrafter             # research only (Tencent licence)
+uv sync --extra dev --extra depthpro                 # research only (Apple ML Research licence)
+uv sync --extra dev --extra matanyone2               # research only (NTU S-Lab licence)
 ```
 
-Combine later with the `all` meta if you want everything:
+Back to everything:
 `uv sync --extra dev --extra all`.
 
 ## Hugging Face authentication for gated models
@@ -225,20 +169,24 @@ It's a one-time setup, three steps:
 https://huggingface.co/settings/tokens:
 
 - Click **"Create new token"**.
-- Any name. **"Read" scope is sufficient** — no write/admin permissions
-  needed.
+- Pick the type **"Read"**, any name. No write/admin permissions needed.
 - Copy the token string.
 
-**3. Authenticate locally**, from the project root:
+**3. Log in on this machine.** Being logged in in the browser is not
+enough: this program needs its own login. On Windows, double-click
+`login.bat` in the LiveActionAOV folder. On Linux, from the same folder:
 
 ```bash
-uv run hf auth login
+uv run liveaov login
 ```
 
-(or `uv run huggingface-cli login` on older `huggingface_hub` versions).
-Paste the token when prompted. It's cached at
+Paste the token when prompted (it stays hidden). The last line says
+whether SAM 3 is open for your account. The login is cached at
 `~/.cache/huggingface/token` and the next run downloads the weights
-cleanly.
+cleanly. Run it again at any time to check;
+`uv run liveaov login --force` logs in again. It is the same login as Hugging Face's own
+`hf auth login`, and it also works behind an antivirus or a company proxy
+that checks secure connections.
 
 Prefer environment variables over the cached file? Set
 `HF_TOKEN=<your-token>` in your shell instead and skip step 3 — both
@@ -374,19 +322,15 @@ override.
 ### Older NVIDIA GPUs (Pascal / Volta — GTX 10-series, Tesla P100/V100)
 
 These don't support the cu128 wheel's compiled arches. Use cu121
-instead:
-
-```powershell
-# Windows
-.venv\Scripts\pip.exe install --reinstall torch torchvision ^
-    --index-url https://download.pytorch.org/whl/cu121
-```
+instead, the same command on Windows and Linux:
 
 ```bash
-# Linux
-.venv/bin/pip install --reinstall torch torchvision \
-    --index-url https://download.pytorch.org/whl/cu121
+uv pip install --reinstall torch torchvision --index-url https://download.pytorch.org/whl/cu121
 ```
+
+Then set `UV_NO_SYNC=1` before you start the app, otherwise `uv` puts the
+cu128 wheel back. `update.bat` / `update.sh` put it back too: run the command
+again after an update. We have not tried these cards ourselves.
 
 Note: Pascal/Volta don't have first-class fp16 support. Passes that
 load fp16 by default (DepthCrafter, NormalCrafter) will be slow or
@@ -438,8 +382,8 @@ any pass against them. If you want to experiment, install manually
 and expect rough edges:
 
 ```bash
-.venv/bin/pip install --reinstall torch torchvision \
-    --index-url https://download.pytorch.org/whl/rocm6.2
+uv pip install --reinstall torch torchvision --index-url https://download.pytorch.org/whl/rocm6.2
+export UV_NO_SYNC=1   # keeps uv from putting the default wheel back
 ```
 
 File issues with the model + error output; we'll mark tested
@@ -497,8 +441,47 @@ with `.utility.`, `.hero.`, or `.mask.` in the name (sidecars).
 
 ### `uv sync` stalls on torch
 
-The wheel is ~2 GB. Let it finish, or interrupt and re-run — `uv`
+The wheel is almost 3 GB. Let it finish, or interrupt and re-run — `uv`
 resumes cleanly. Consistent mid-download failures = network issue.
+
+### Antivirus or company proxy
+
+Some antivirus programs and company networks open secure connections to check
+them, and sign them again with their own certificate. Windows knows that
+certificate. Git and `uv` keep their own lists and may refuse, with a line like
+`SSL certificate problem: unable to get local issuer certificate` or
+`invalid peer certificate: UnknownIssuer`.
+
+- **The clone**: let Windows check the certificate, for this one command:
+
+  ```powershell
+  git -c http.sslBackend=schannel clone https://github.com/lettidude/LiveActionAOV
+  ```
+
+- **`install.bat`, `update.bat`**, `liveaov setup-sam31` and `setup-head` do the same by
+  themselves: when the certificate is refused, they try once more with the
+  certificates of Windows. This counts for that run only, your settings stay as
+  they are.
+- **Updating from 0.12**: its `update.bat` cannot do that yet and stops with
+  `git pull failed`. Fetch the new version by hand once, in the LiveActionAOV
+  folder, then run `update.bat` as usual:
+
+  ```powershell
+  git -c http.sslBackend=schannel pull origin main
+  .\update.bat
+  ```
+- **Still refused?** Then Windows does not know the certificate either. On a
+  company network, ask IT to install it on this machine. At home,
+  [open an issue](https://github.com/lettidude/LiveActionAOV/issues) with the
+  error lines from `install.log`.
+
+The app does the same for its models: on Windows it accepts the certificates
+Windows trusts, from the first download on. When a download still fails, the
+Models window and the run say why: certificate, login or no connection. In the
+Models window you can stop a download; the next try goes on from there.
+
+Please don't turn certificate checks off (`http.sslVerify=false`): then nobody
+checks who sends you the files.
 
 ### GUI launches but clicks do nothing
 

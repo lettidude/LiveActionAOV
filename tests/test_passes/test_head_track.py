@@ -4,6 +4,7 @@ pass draws, writes, flags and reports. No model, no external environment."""
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import threading
@@ -473,15 +474,34 @@ def test_the_worker_gets_no_gpu(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_setup_head_steps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from live_action_aov.core import head_setup
+    from live_action_aov.core import head_setup, sam31_setup
 
     monkeypatch.setattr(head_setup, "missing_tools", lambda: [])
+    monkeypatch.setattr(sam31_setup, "certificate_refused", lambda tool: False)
     ran: list[list[str]] = []
     head_setup.setup(tmp_path, echo=lambda s: None, runner=lambda c: ran.append(c) or 0)
     assert any(head_setup.GNM_COMMIT in c for c in ran)
     assert not any("torch" in a or "cuda" in a for c in ran for a in c)
     with pytest.raises(RuntimeError, match=r"(?s)Python 3.12.*setup-head"):
         head_setup.setup(tmp_path, echo=lambda s: None, runner=lambda c: 1)
+
+
+def test_setup_head_tries_the_certificates_of_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from live_action_aov.core import head_setup, sam31_setup
+
+    monkeypatch.delenv("UV_SYSTEM_CERTS", raising=False)
+    monkeypatch.setattr(head_setup, "missing_tools", lambda: [])
+    monkeypatch.setattr(sam31_setup, "_on_windows", lambda: True)
+    monkeypatch.setattr(sam31_setup, "certificate_refused", lambda tool: tool == "uv")
+
+    def behind_a_proxy(cmd: list[str]) -> int:
+        return int(cmd[0] == "uv" and "UV_SYSTEM_CERTS" not in os.environ)
+
+    python = head_setup.setup(tmp_path, echo=lambda s: None, runner=behind_a_proxy)
+    assert python == gnm_bridge.env_python(tmp_path)
+    assert "UV_SYSTEM_CERTS" not in os.environ
 
 
 # --- the GUI's two entries --------------------------------------------------

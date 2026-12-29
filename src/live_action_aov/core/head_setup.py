@@ -15,7 +15,8 @@ environment and LiveActionAOV runs it as a subprocess
 GNM is installed without its declared dependencies (it lists notebook and
 training packages the fit never imports); `PACKAGES` is what it does import,
 at the versions tested. Finished steps are skipped, so running the command
-again is cheap. The model files are not part of this: they are in the
+again is cheap, and a certificate Windows trusts is enough, as for
+`setup-sam31`. The model files are not part of this: they are in the
 Models window.
 """
 
@@ -24,7 +25,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from live_action_aov.core.sam31_setup import Runner, Step, _run, missing_tools
+from live_action_aov.core.sam31_setup import Runner, Step, _run, missing_tools, run_steps
 from live_action_aov.passes.head.gnm_bridge import default_dir, env_python
 
 GNM_REPO = "https://github.com/google/GNM"
@@ -98,18 +99,7 @@ def setup(
             "uv there; git comes from https://git-scm.com."
         )
     root.mkdir(parents=True, exist_ok=True)
-    plan = steps(root)
-    for i, step in enumerate(plan, 1):
-        if step.done():
-            echo(f"[{i}/{len(plan)}] {step.title}: already there")
-            continue
-        echo(f"[{i}/{len(plan)}] {step.title}...")
-        rc = runner(step.cmd)
-        if rc != 0:
-            raise RuntimeError(
-                f"'{step.title}' failed (exit {rc}): {' '.join(step.cmd)}\n"
-                "Fix the cause and run `liveaov setup-head` again: finished steps are skipped."
-            )
+    run_steps(steps(root), "setup-head", echo=echo, runner=runner)
     return env_python(root)
 
 

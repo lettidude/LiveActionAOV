@@ -40,7 +40,7 @@ track `head_occluded`, `head_fast_motion`, `head_unsteady` (frames of the head t
 
 ## Verdicts and thresholds
 
-A pass that judges itself (the camera's GOOD / WEAK / FAILED) keeps its own verdict. Everything else is judged by
+A pass that judges itself (the camera's GOOD / WEAK / FAILED) keeps its own verdict, and its numbers stand there without one. Everything else is judged by
 `live_action_aov.core.verdicts`: named limits per metric and a policy for `needs_human`. The defaults are generic.
 To use other values without touching code, give a JSON file in `LAOV_REPORT_THRESHOLDS`, or set
 `Job.report_thresholds` (same format, wins over the file). The shape (the values are placeholders):

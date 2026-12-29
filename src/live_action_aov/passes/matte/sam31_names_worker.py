@@ -32,7 +32,7 @@ NO_CARD, CARD_FULL = 3, 4
 def _stop_with(pid: int) -> None:
     """End when process `pid` (the app) ends. Not by reading stdin: on Windows
     a thread waiting there blocks torch while it loads."""
-    if os.name == "nt":
+    if sys.platform == "win32":
         import ctypes
 
         kernel32 = ctypes.WinDLL("kernel32")

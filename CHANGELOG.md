@@ -20,7 +20,7 @@ uses [semantic versioning](https://semver.org/).
 - Set it up once with `liveaov setup-head`, then get its models in the Models window. Nothing is
   downloaded without your click.
 
-## [0.13.0] — 2026-12-25
+## [0.13.0] — 2026-12-29
 
 Mattes that keep the small and late people, a steadier depth in metres, part of a shot instead of the
 whole plate, PNG, JPG, TIFF and movie plates, and a batch you can steer while it runs.
@@ -125,7 +125,8 @@ If you update from 0.12, read the first list: those are the defaults that change
   be judged.
 - **ComfyUI status for LTX Alpha.** A light in the status bar says whether ComfyUI is ready. When it is
   not, a banner and a question at **Run** let you start it, continue with ViTMatte, or cancel. Choose
-  once how to start it in *Models > ComfyUI for LTX Alpha*. The app never closes a ComfyUI.
+  once how to start it in *Models > ComfyUI for LTX Alpha*. The app never closes a ComfyUI. The banner
+  sits under the picture, so no control moves when it comes or goes.
 - **Skip**, next to Cancel while a batch runs. *Skip this step* leaves out the step that is running (and
   what needs it) and still writes the rest. *Skip this shot* goes on with the next one (only files
   already written stay). *Do it later* puts the shot at the end of the batch, where it starts again in a
@@ -190,6 +191,8 @@ If you update from 0.12, read the first list: those are the defaults that change
   flicker that comes from the model. It needs the Motion pass and turns it on; untick it for the normals
   frame by frame. Saved sessions keep what they had. NormalCrafter is already steady, so the box is greyed
   out there. Depth is not touched. On the command line it stays an option (`--stabilise`).
+- **MoGe-3 normals are faster**, with the same result.
+- **MoGe-3 works better on RTX 20 cards.**
 - **NormalCrafter for paid work.** It is free under US$1M of yearly revenue, after a free registration
   with Stability AI: a line under the pass says so, with the link, and a note explains it once. On the
   command line it no longer needs `--allow-noncommercial`. The run report and the EXR header keep the
@@ -228,6 +231,7 @@ If you update from 0.12, read the first list: those are the defaults that change
 - `camera/<shot>_v###_colmap.scale.json` says how the COLMAP model's pixels map to the passes.
 
 ### Motion
+- **On a card under 8 GB, MegaFlow says it can be very slow there** and names RAFT as the lighter one.
 - **Flow error for trackers**: `motion_fb.x/y` and `back_fb.x/y` (CLI `--flow-fb-error`).
 - **Tracker proxy**: a small EXR per frame in `passes/tracker/` with the flow, its error, Z and the
   mattes, much quicker to read (Output tab > *Tracker proxy*, CLI `--tracker-proxy`).
@@ -286,6 +290,21 @@ If you update from 0.12, read the first list: those are the defaults that change
   never saw are still a guess: check `splat.A`.
 - With SAM 3.1, a name with nothing to track gives an empty result instead of stopping the run.
 - Output tab: a long output path wraps, the tab no longer scrolls sideways.
+- **`install.bat`, `update.bat` and `liveaov setup-sam31` work behind an antivirus or a company proxy
+  that checks secure connections**, with certificate checks on. They also say so when Git for Windows is missing.
+- **Model downloads work there too**, on Windows. When a download fails, the Models window and the run
+  now say why: certificate, login or no connection.
+- **The Hugging Face login that SAM 3 needs is a double-click: `login.bat`** (Linux: `liveaov login`). It
+  names the two steps, says at the end whether SAM 3 is open for your account, and works there as well. Run
+  it again to check. A login made with `hf auth login` stays valid.
+- **Models window: a download you can follow.** One bar with the model, the speed and the time left, the
+  state of each model in the list, and Cancel. The next try goes on from there. One model that fails no
+  longer stops the others.
+- **Models window: Verify counts what is here, missing and damaged.** With nothing downloaded it said
+  that all files match.
+- `install.bat` shows the graphics card and its memory, and how big the download is.
+- **Docs: why each model was chosen**, with its licence, in the README, and how to set up Marigold V2 for the
+  optional albedo pass ([the passes, closer](docs/passes.md#albedo-experimental)).
 
 ## [0.12.0] — 2026-11-08
 

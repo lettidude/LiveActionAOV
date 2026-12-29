@@ -255,7 +255,7 @@ class MainWindow(QMainWindow):
         if banner is not None:
             central_layout.addWidget(banner)
         self._comfy_banner = self._build_comfy_banner()
-        central_layout.addWidget(self._comfy_banner)
+        self._viewport.add_notice(self._comfy_banner)
         central_layout.addWidget(splitter, stretch=1)
         central_layout.addLayout(bottom_row)
         central_layout.addWidget(self._log_panel)
@@ -443,20 +443,25 @@ class MainWindow(QMainWindow):
         return light
 
     def _build_comfy_banner(self) -> QFrame:
-        """A strip under the menu, shown while LTX is the matte engine and
-        ComfyUI is not ready. It blocks nothing."""
+        """A strip under the picture, shown while LTX is the matte engine and
+        ComfyUI is not ready. It blocks nothing, and it comes and goes with the
+        passes that are picked: it must not move them (`add_notice`)."""
         banner = QFrame(self)
         banner.setObjectName("comfyBanner")
         banner.setStyleSheet(
-            "QFrame#comfyBanner { background: #3a2a15; border-bottom: 1px solid #6a4820; }"
+            "QFrame#comfyBanner { background: #3a2a15; border: 1px solid #6a4820; }"
         )
-        banner.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        row = QHBoxLayout(banner)
-        row.setContentsMargins(12, 6, 12, 6)
+        # Ignored: its buttons must not widen the picture's column.
+        banner.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        column = QVBoxLayout(banner)
+        column.setContentsMargins(8, 6, 8, 6)
         self._comfy_text = QLabel("")
         self._comfy_text.setStyleSheet("color: #ffdca0;")
         self._comfy_text.setWordWrap(True)
-        row.addWidget(self._comfy_text, stretch=1)
+        column.addWidget(self._comfy_text)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        column.addLayout(row)
         self._comfy_start_btn = QPushButton("Start ComfyUI")
         self._comfy_start_btn.clicked.connect(lambda: self._start_comfy())
         self._comfy_settings_btn = QPushButton("ComfyUI settings…")

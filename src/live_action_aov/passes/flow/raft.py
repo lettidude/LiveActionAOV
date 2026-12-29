@@ -176,13 +176,17 @@ class RAFTPass(UtilityPass):
             raft_small,
         )
 
+        from live_action_aov.core.downloads import named_reason
+
         backend = self.params["backend"]
         if backend == "raft_large":
             weights = Raft_Large_Weights.DEFAULT
-            model = raft_large(weights=weights, progress=False)
+            with named_reason("RAFT"):
+                model = raft_large(weights=weights, progress=False)
         elif backend == "raft_small":
             weights = Raft_Small_Weights.DEFAULT
-            model = raft_small(weights=weights, progress=False)
+            with named_reason("RAFT"):
+                model = raft_small(weights=weights, progress=False)
         else:
             raise ValueError(f"Unknown RAFT backend: {backend!r}")
 

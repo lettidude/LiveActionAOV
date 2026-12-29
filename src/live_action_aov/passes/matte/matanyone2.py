@@ -157,13 +157,16 @@ class MatAnyone2RefinerPass(UtilityPass):
             return
         import torch
 
+        from live_action_aov.core.downloads import named_reason
+
         variant = str(self.params.get("variant", "matanyone2"))
-        model = torch.hub.load(
-            str(self.params["model_id"]),
-            variant,
-            trust_repo=True,
-            skip_validation=True,
-        )
+        with named_reason("MatAnyone 2"):
+            model = torch.hub.load(
+                str(self.params["model_id"]),
+                variant,
+                trust_repo=True,
+                skip_validation=True,
+            )
         self._device = pick_device(self.device_support)
         self._dtype = (
             torch.float16

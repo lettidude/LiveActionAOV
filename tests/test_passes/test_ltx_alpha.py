@@ -360,6 +360,20 @@ def test_resolve_finds_lora_and_vaes_in_sub_folders(monkeypatch: pytest.MonkeyPa
     assert models["unet"] == ("UNETLoader", "ltx-2.5-22b-distilled-transformer-bf16.safetensors")
 
 
+def test_missing_nodes_name_the_pack_they_come_from(monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+
+    from live_action_aov.passes.matte import ltx_alpha as la
+
+    monkeypatch.setattr(la.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(b"{}"))
+    ok, msg, _ = la._resolve({})
+    assert not ok
+    assert "node LTXICLoRALoaderModelOnly (ComfyUI-LTXVideo)" in msg
+    assert "node LTXAddVideoICLoRAGuide (ComfyUI-LTXVideo)" in msg
+    assert "node LTXVConditioning," in msg  # core ComfyUI: no pack to install
+    assert "node VHS_LoadImages (ComfyUI-VideoHelperSuite)" in msg
+
+
 def _two_actors(n: int, h: int = 120, w: int = 240) -> tuple[list[np.ndarray], dict]:
     """Two white squares side by side (tracks 1 and 2), SAM shrunk by 3 px
     (a missed shoulder), and a far bright prop nobody tracks."""

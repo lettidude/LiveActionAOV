@@ -106,7 +106,8 @@ _log = logging.getLogger(__name__)
 #: Distilled schedule of the LTX-2.5 alpha-gen workflow.
 _SIGMAS = "1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0"
 
-#: Nodes the graph needs (core ComfyUI + ComfyUI-VideoHelperSuite).
+#: Nodes the graph needs, next to ComfyUI-VideoHelperSuite's: core ComfyUI,
+#: and the ones in `_LTXVIDEO_NODES` from the pack ComfyUI-LTXVideo.
 _NODES = (
     "UNETLoader",
     "LTXICLoRALoaderModelOnly",
@@ -117,6 +118,7 @@ _NODES = (
     "LTXVSeparateAVLatent",
     "LTXVCropGuides",
 )
+_LTXVIDEO_NODES = ("LTXICLoRALoaderModelOnly", "LTXAddVideoICLoRAGuide")
 
 #: LTX-2.5 transformer / text encoder as GGUF (ComfyUI-GGUF), picked when no
 #: safetensors of the same model is on the server; best quality first. The
@@ -1298,7 +1300,11 @@ def _resolve(
             info, str(p["text_encoder"]), "CLIPLoader", "CLIPLoaderGGUF", "clip_name", _GGUF_TE
         ),
     }
-    missing = [f"node {n}" for n in _NODES if n not in info]
+    missing = [
+        f"node {n}" + (" (ComfyUI-LTXVideo)" if n in _LTXVIDEO_NODES else "")
+        for n in _NODES
+        if n not in info
+    ]
     if not any(n in info for n in ("VHS_LoadImagesPath", "VHS_LoadImages")):
         missing.append("node VHS_LoadImages (ComfyUI-VideoHelperSuite)")
     missing += [f"{p[k]} (or a GGUF of it)" for k, v in picked.items() if v is None]

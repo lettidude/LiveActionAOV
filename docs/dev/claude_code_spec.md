@@ -1068,7 +1068,7 @@ uv run utility-passes run-shot tests/fixtures/test_plate_1080p/ --passes flow
 **Module: `passes/depth/depth_anything_v2.py`** (commercial-safe fallback, build FIRST)
 
 - Source: [depth-anything/Depth-Anything-V2](https://github.com/DepthAnything/Depth-Anything-V2)
-- Ship with the **Small and Base variants only** in v1 (Apache 2.0). Gate Large/Giant behind `--allow-noncommercial` (CC-BY-NC-4.0).
+- Ship with the **Small and Base variants only** in v1 (Apache 2.0). Gate Large/Giant behind `--allow-noncommercial` (CC-BY-NC-4.0). (corrected: only Small is Apache-2.0, Base is CC-BY-NC-4.0 too)
 - Temporal mode: `PER_FRAME`
 - Produces: `Z` (relative-normalized-per-clip, not per-frame — important), `Z_raw`
 - Model native resolution: multiples of 14 (ViT patch size); resize to 518 on short edge typically
@@ -1076,7 +1076,7 @@ uv run utility-passes run-shot tests/fixtures/test_plate_1080p/ --passes flow
 **Module: `passes/depth/depth_pro.py`** (metric, commercial-safe)
 
 - Source: [apple/ml-depth-pro](https://github.com/apple/ml-depth-pro)
-- Apple ML Research License (read terms carefully, confirm commercial use before production)
+- Apple ML Research License (read terms carefully, confirm commercial use before production) (corrected: research only, so not commercial-safe)
 - Temporal mode: `PER_FRAME`
 - Produces: `Z` (metric, meters), `Z_raw`, optional `depth.confidence`
 - Metadata: `depth/space = "metric"`, `depth/units = "meters"`
@@ -1084,7 +1084,7 @@ uv run utility-passes run-shot tests/fixtures/test_plate_1080p/ --passes flow
 **Module: `passes/depth/depthcrafter.py`** (primary temporal, license-ambiguous)
 
 - Source: [Tencent/DepthCrafter](https://github.com/Tencent/DepthCrafter)
-- **License gating critical**: declare `License(spdx="apache-2.0+svd-nc", commercial_use=False, notes="Weights are Apache 2.0 but built on Stable Video Diffusion which has non-commercial terms. Verify with authors for commercial use.")`
+- **License gating critical**: declare `License(spdx="apache-2.0+svd-nc", commercial_use=False, notes="Weights are Apache 2.0 but built on Stable Video Diffusion which has non-commercial terms. Verify with authors for commercial use.")` (corrected: code and weights are under Tencent's own licence, research and education only)
 - Temporal mode: `VIDEO_CLIP` with sliding window (default window=110, overlap=25)
 - Produces: `Z` (relative-clip-normalized), `Z_raw`
 
@@ -1100,7 +1100,7 @@ uv run utility-passes run-shot tests/fixtures/test_plate_1080p/ --passes flow
 **Module: `passes/normals/dsine.py`** (commercial-safe fallback, build FIRST)
 
 - Source: [baegwangbin/DSINE](https://github.com/baegwangbin/DSINE)
-- License: MIT on weights
+- License: MIT on weights (corrected: Imperial College licence, non-commercial, so not commercial-safe)
 - Temporal mode: `PER_FRAME`
 - Produces: `N.x`, `N.y`, `N.z` (camera-space, [-1,1], unit-length)
 - Intrinsics handling: auto-read from `CameraMetadata` if present; fall back to "approximate" (50mm equivalent); **scale intrinsics by inference/plate ratio on resize** (design §8.4 — this is THE critical bug to not reproduce)
@@ -1197,7 +1197,7 @@ Plate → SAM 3 (concept detect + track) → hard masks + track IDs
 **`passes/matte/rvm.py`** — soft alpha refiner (commercial-safe fallback)
 
 - Source: [PeterL1n/RobustVideoMatting](https://github.com/PeterL1n/RobustVideoMatting)
-- License: `License(spdx="MIT", commercial_use=True)`
+- License: `License(spdx="MIT", commercial_use=True)` (corrected: RVM is GPL-3.0; its mattes are fine for paid work)
 - Older (2021), human-focused, but serviceable
 
 **`passes/matte/rank.py`** — hero ranking

@@ -360,8 +360,8 @@ class PyColmapCameraPass(UtilityPass):
                 import pycolmap  # noqa: F401
         except ImportError as e:  # pragma: no cover — optional extra
             raise ImportError(
-                "pycolmap is required for the camera track. Install with: "
-                "uv sync --extra all   (or pip install 'live-action-aov[camera]')"
+                "pycolmap is required for the camera track. "
+                "Close the app and run update.bat (update.sh on Linux): it installs what is missing."
             ) from e
         model = str(self.params["camera_model"]).upper()
         if model not in _SUPPORTED_MODELS:

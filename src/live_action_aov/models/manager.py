@@ -38,6 +38,14 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from live_action_aov.core.downloads import (
+    DownloadCancelledError,
+    Follow,
+    named_reason,
+    prepare_hub,
+    reason_text,
+)
+
 MANIFEST_NAME = "models_manifest.json"
 PACK_MANIFEST = "MANIFEST.json"
 PACK_FORMAT = "laov.models_pack/1"
@@ -433,6 +441,24 @@ def statuses(
     return out
 
 
+def verify_summary(sts: Iterable[ModelStatus]) -> str:
+    """One line after a check: how many are here, missing, damaged."""
+    groups = (
+        ("here and OK", ("verified", "installed"), False),
+        ("incomplete", ("partial",), True),
+        ("missing", ("missing",), True),
+        ("damaged", ("broken",), True),
+        ("not checked from here", ("external", "not pinned"), True),
+    )
+    sts = list(sts)
+    parts = []
+    for word, states, names in groups:
+        ids = [s.spec.id for s in sts if s.state in states]
+        if ids or word == "here and OK":
+            parts.append(f"{len(ids)} {word}" + (f" ({', '.join(ids)})" if names else ""))
+    return f"Verify: {', '.join(parts)}."
+
+
 def human_bytes(n: int | None) -> str:
     if not n:
         return "-"
@@ -470,7 +496,8 @@ def licence_lines(spec: ModelSpec) -> list[str]:
     if spec.gated:
         lines.append(
             f"  The page asks for a login: log in and agree on {spec.page} yourself, "
-            "then `hf auth login` on this machine."
+            "then double-click login.bat in the LiveActionAOV folder (Linux: `uv run liveaov "
+            "login`). Being logged in in the browser is not enough."
         )
     if spec.note:
         lines.append(f"  Note: {spec.note}")
@@ -513,30 +540,66 @@ def _write_ref_main(dirs: CacheDirs, spec: ModelSpec) -> None:
     ref.write_text(spec.revision, encoding="utf-8")
 
 
-def _download_url(url: str, dest: Path, expect_sha: str | None, progress: Progress) -> None:
-    """Stream a URL to a temp name beside `dest`, check the hash, then rename."""
+def _download_url(
+    url: str,
+    dest: Path,
+    expect_sha: str | None,
+    progress: Progress,
+    follow: Follow | None = None,
+    fresh: bool = False,
+) -> None:
+    """Stream a URL to a temp name beside `dest`, check the hash, then rename.
+    A half file of an earlier try is continued (`fresh`: not)."""
+    import urllib.error
     import urllib.request
 
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.name + ".part")
-    h = hashlib.sha256()
-    req = urllib.request.Request(url, headers={"User-Agent": "LiveActionAOV"})
-    with urllib.request.urlopen(req, timeout=120) as r, open(tmp, "wb") as out:
-        total = int(r.headers.get("Content-Length") or 0)
-        done = 0
-        last = 0
-        while True:
-            chunk = r.read(8 * 1024 * 1024)
-            if not chunk:
-                break
-            out.write(chunk)
-            h.update(chunk)
-            done += len(chunk)
-            if total and done - last > total // 10:
-                last = done
-                progress(f"  {dest.name}: {100 * done // total}%")
+    have = tmp.stat().st_size if expect_sha and not fresh and tmp.is_file() else 0
+    headers = {"User-Agent": "LiveActionAOV"} | ({"Range": f"bytes={have}-"} if have else {})
+    try:
+        r = urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=120)
+    except urllib.error.HTTPError as e:
+        if have and e.code == 416:  # the half file is no use to this server
+            _download_url(url, dest, expect_sha, progress, follow, fresh=True)
+            return
+        raise
+    with r:
+        if have and r.status != 206:  # it sends the whole file again
+            have = 0
+        h = hashlib.sha256()
+        if have:
+            with open(tmp, "rb") as part:
+                while chunk := part.read(8 * 1024 * 1024):
+                    h.update(chunk)
+        total = have + int(r.headers.get("Content-Length") or 0)
+        start = follow.done if follow else 0
+        if follow:
+            raw = getattr(getattr(r, "fp", None), "raw", None)
+            follow.use_socket(getattr(raw, "_sock", None))
+            follow.set_done(start + have, resumed=have > 0)
+        done = last = have
+        with open(tmp, "ab" if have else "wb") as out:
+            while chunk := r.read1(256 * 1024):
+                out.write(chunk)
+                h.update(chunk)
+                done += len(chunk)
+                if follow:
+                    follow.add(len(chunk))
+                elif total and done - last > total // 10:
+                    last = done
+                    progress(f"  {dest.name}: {100 * done // total}%")
+    if follow:
+        follow.check()
+    if done < total:  # keep what is there: the next try goes on
+        raise ConnectionError(f"{dest.name}: the connection ended early")
     if expect_sha and h.hexdigest() != expect_sha:
         tmp.unlink(missing_ok=True)
+        if have:  # the old half was bad
+            if follow:
+                follow.set_done(start)
+            _download_url(url, dest, expect_sha, progress, follow, fresh=True)
+            return
         raise RuntimeError(f"{dest.name}: downloaded file does not match its sha256")
     os.replace(tmp, dest)
 
@@ -569,12 +632,14 @@ def download(
     accepted: Iterable[str] = (),
     progress: Progress = _noop,
     show_licence: bool = True,
+    follow: Follow | None = None,
 ) -> ModelStatus:
     """Fetch one model at its pinned revision into the cache, then check every hash.
 
     Refuses (LicenceNotAcceptedError) a research-only / GPL model without an explicit
     yes, and refuses in offline mode. Files already there with the right hash are
-    not fetched again."""
+    not fetched again. `follow` hears the bytes and can stop it
+    (DownloadCancelledError); the next try goes on from there."""
     dirs = dirs or CacheDirs.default()
     if not spec.downloadable:
         raise RuntimeError(f"{spec.id}: cannot be downloaded from here ({spec.note or spec.kind})")
@@ -584,37 +649,99 @@ def download(
     if show_licence:
         for line in licence_lines(spec):
             progress(line)
+    if follow is not None:
+        with follow.active():
+            return _fetch(spec, dirs, progress, follow)
+    return _fetch(spec, dirs, progress, None)
+
+
+def _fetch(
+    spec: ModelSpec, dirs: CacheDirs, progress: Progress, follow: Follow | None
+) -> ModelStatus:
     current = model_status(spec, dirs, deep=True)
     need = [fs.file for fs in current.files if fs.state != OK]
+    if follow:
+        follow.begin(sum(f.bytes or 0 for f in need))
     if spec.kind == "hf":
         from huggingface_hub import hf_hub_download
 
-        for f in need:
-            progress(f"  downloading {spec.repo}/{f.path} ({human_bytes(f.bytes)})")
-            try:
+        def fetch(f: ModelFile, again: bool = False) -> None:
+            with named_reason(spec.repo):
                 hf_hub_download(
                     spec.repo,
                     f.path,
                     revision=spec.revision,
                     cache_dir=str(dirs.hf_hub),
+                    force_download=again,
+                    tqdm_class=follow.bar() if follow else None,
                 )
-            except Exception as e:
-                if spec.gated and ("401" in str(e) or "403" in str(e) or "gated" in str(e).lower()):
-                    raise RuntimeError(
-                        f"{spec.id}: the page asks for a login. Log in and agree on "
-                        f"{spec.page} yourself, run `hf auth login`, then try again."
-                    ) from e
-                raise
+
+        prepare_hub()
+        for f in need:
+            progress(f"  downloading {spec.repo}/{f.path} ({human_bytes(f.bytes)})")
+            fetch(f)
+        st = model_status(spec, dirs, deep=True)
+        bad = [fs.file for fs in st.files if fs.state in (WRONG_SIZE, BAD_HASH)]
+        if follow and bad:  # an old half file was bad: once more, from zero
+            follow.begin(sum(f.bytes or 0 for f in bad))
+            for f in bad:
+                fetch(f, again=True)
+            st = model_status(spec, dirs, deep=True)
         _write_ref_main(dirs, spec)
     else:
         url = str(spec.source["url"])
         for f in need:
             progress(f"  downloading {f.path} ({human_bytes(f.bytes)})")
-            _download_url(url, local_path(spec, f, dirs), f.sha256, progress)
-        _ensure_hub_code(spec, dirs, progress)
-    st = model_status(spec, dirs, deep=True)
+            with named_reason(spec.id):
+                _download_url(url, local_path(spec, f, dirs), f.sha256, progress, follow)
+        with named_reason(spec.id):
+            _ensure_hub_code(spec, dirs, progress)
+        st = model_status(spec, dirs, deep=True)
     progress(f"  {spec.id}: {st.state}")
     return st
+
+
+@dataclass
+class DownloadResult:
+    spec: ModelSpec
+    status: ModelStatus | None = None
+    error: str = ""  # "" = it is here
+
+    @property
+    def ok(self) -> bool:
+        return not self.error
+
+
+def download_all(
+    specs: Iterable[ModelSpec],
+    dirs: CacheDirs | None = None,
+    accepted: Iterable[str] = (),
+    follow: Follow | None = None,
+    progress: Progress = _noop,
+    starting: Callable[[ModelSpec], None] = lambda spec: None,
+    finished: Callable[[DownloadResult], None] = lambda result: None,
+) -> list[DownloadResult]:
+    """`download` for several models: one that fails does not stop the others.
+    After a cancel the list ends with the last finished one."""
+    out: list[DownloadResult] = []
+    accepted = list(accepted)
+    for spec in specs:
+        if follow and follow.cancelled:
+            break
+        starting(spec)
+        try:
+            st = download(spec, dirs, accepted, progress, show_licence=False, follow=follow)
+            bad = st.state not in ("verified", "installed")
+            result = DownloadResult(
+                spec, st, f"{spec.id}: the files on disk are {st.state}. Try again." if bad else ""
+            )
+        except DownloadCancelledError:
+            break
+        except Exception as e:
+            result = DownloadResult(spec, None, reason_text(e))
+        out.append(result)
+        finished(result)
+    return out
 
 
 # ---------------------------------------------------------------------------
