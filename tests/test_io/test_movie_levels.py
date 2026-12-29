@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import struct
 from pathlib import Path
 
@@ -413,3 +414,47 @@ def test_cli_runs_on_the_new_frames_and_says_so(tmp_path: Path, libav: None) -> 
     assert "tagged full range, read as full range" in text and "wrong levels or colours" in text
     assert (source.with_name("source_v002") / "log.1001.png").is_file()
     assert len(list((tmp_path / "log_utility" / "v001" / "passes").glob("*.exr"))) == 3
+
+
+def test_cli_leaves_out_the_frames_of_a_longer_movie_it_replaced(tmp_path: Path) -> None:
+    from typer.testing import CliRunner
+
+    from live_action_aov.cli.app import app
+
+    movie = tmp_path / "take.mp4"
+    for n, version in ((5, "v001"), (3, "v002")):
+        _y4m(tmp_path / "new.y4m", _grey_ramp(8), "422", None, n=n).replace(movie)
+        result = CliRunner().invoke(app, ["run-shot", str(movie), "--passes", "noop"])
+        assert result.exit_code == 0, result.stdout
+        passes = tmp_path / "take_utility" / version / "passes"
+        assert len(list(passes.glob("*.exr"))) == n
+
+
+# --- a movie replaced by another one ------------------------------------------
+
+
+def test_a_movie_replaced_within_the_same_second_converts_again(tmp_path: Path) -> None:
+    movie = _y4m(tmp_path / "a.y4m", _grey_ramp(8), "422", None)
+    second = 1_700_000_000 * 10**9
+    os.utime(movie, ns=(second, second + 100_000_000))
+    convert_movie(movie, tmp_path / "source")
+    assert convert_movie(movie, tmp_path / "source").reused
+    size = movie.stat().st_size
+    y, cb, cr = _grey_ramp(8)
+    _y4m(movie, [y[::-1], cb, cr], "422", None)
+    os.utime(movie, ns=(second, second + 600_000_000))
+    assert movie.stat().st_size == size
+    assert not convert_movie(movie, tmp_path / "source").reused
+
+
+def test_frames_with_the_older_whole_second_date_are_still_reused(tmp_path: Path) -> None:
+    movie = _y4m(tmp_path / "a.y4m", _grey_ramp(8), "422", None)
+    convert_movie(movie, tmp_path / "source")
+    sidecar = movie_ingest.sidecar_path(tmp_path / "source", "a")
+    data = json.loads(sidecar.read_text(encoding="utf-8"))
+    del data["source"]["mtime_ns"]
+    sidecar.write_text(json.dumps(data), encoding="utf-8")
+    assert convert_movie(movie, tmp_path / "source").reused
+    data["source"]["mtime"] -= 1
+    sidecar.write_text(json.dumps(data), encoding="utf-8")
+    assert not convert_movie(movie, tmp_path / "source").reused

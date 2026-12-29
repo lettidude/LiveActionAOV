@@ -459,7 +459,21 @@ def frame_pattern(stem: str) -> str:
 
 def _source_stamp(movie: Path) -> dict[str, Any]:
     st = movie.stat()
-    return {"path": str(movie.resolve()), "size": st.st_size, "mtime": int(st.st_mtime)}
+    return {
+        "path": str(movie.resolve()),
+        "size": st.st_size,
+        "mtime": int(st.st_mtime),
+        "mtime_ns": st.st_mtime_ns,
+    }
+
+
+def _made_from(data: dict[str, Any], movie: Path) -> bool:
+    """Were these frames decoded from the movie as it is on disk now?"""
+    was = data.get("source")
+    now = _source_stamp(movie)
+    if isinstance(was, dict) and "mtime_ns" not in was:
+        del now["mtime_ns"]  # frames of an earlier build: whole seconds only
+    return bool(was == now)
 
 
 def read_sidecar(folder: Path) -> dict[str, Any] | None:
@@ -574,7 +588,7 @@ def _folder_for(movie: Path, dest: Path, stem: str, recipe: _Recipe) -> tuple[Pa
     """
     folder, older, n = dest, None, 1
     while (data := _load_sidecar(folder, stem)) is not None and not _usable_for(data, recipe):
-        if data.get("source") == _source_stamp(movie):
+        if _made_from(data, movie):
             older = older or folder
         n += 1
         folder = dest.with_name(f"{dest.name}_v{n:03d}")
@@ -594,7 +608,7 @@ def _existing_conversion(
     data = _load_sidecar(dest, stem)
     if data is None:
         return None
-    if not _usable_for(data, recipe) or data.get("source") != _source_stamp(movie):
+    if not _usable_for(data, recipe) or not _made_from(data, movie):
         return None
     first, last = data["frame_range"]
     pattern = data["pattern"]

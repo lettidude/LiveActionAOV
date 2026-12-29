@@ -629,6 +629,7 @@ def run_shot(
     # A movie: decode it once into its shot folder, then run on the frames.
     shot_name = folder.name
     shot_root: Path | None = None
+    movie_range: tuple[int, int] | None = None
     if folder.is_file():
         from live_action_aov.io.media_scan import is_movie
         from live_action_aov.io.movie_ingest import (
@@ -660,9 +661,13 @@ def run_shot(
                 "them.[/yellow]"
             )
         folder = converted.folder
+        movie_range = converted.frame_range
 
     # Discover the sequence - find one plate frame, derive a `####` pattern.
     pattern, frame_range, resolution, pixel_aspect = _sniff_sequence(folder)
+    if movie_range is not None:
+        # The folder may still hold frames of a longer movie this one replaced.
+        frame_range = movie_range
     if shot_root is None:
         shot_root = out / folder.name if out is not None else plate_sibling_dir(folder)
     earlier: EarlierRun | None = None
