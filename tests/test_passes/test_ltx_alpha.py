@@ -13,8 +13,10 @@ from live_action_aov.passes.matte.ltx_alpha import (
     LTXAlphaRefinerPass,
     chunk_spans,
     crossfade_weight,
+    decode_temporal_size,
     grow_box,
     levels,
+    ltx_cache_key,
     pick_model,
     work_size,
 )
@@ -358,6 +360,20 @@ def test_resolve_finds_lora_and_vaes_in_sub_folders(monkeypatch: pytest.MonkeyPa
     assert models["unet"] == ("UNETLoader", "ltx-2.5-22b-distilled-transformer-bf16.safetensors")
 
 
+def test_missing_nodes_name_the_pack_they_come_from(monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+
+    from live_action_aov.passes.matte import ltx_alpha as la
+
+    monkeypatch.setattr(la.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(b"{}"))
+    ok, msg, _ = la._resolve({})
+    assert not ok
+    assert "node LTXICLoRALoaderModelOnly (ComfyUI-LTXVideo)" in msg
+    assert "node LTXAddVideoICLoRAGuide (ComfyUI-LTXVideo)" in msg
+    assert "node LTXVConditioning," in msg  # core ComfyUI: no pack to install
+    assert "node VHS_LoadImages (ComfyUI-VideoHelperSuite)" in msg
+
+
 def _two_actors(n: int, h: int = 120, w: int = 240) -> tuple[list[np.ndarray], dict]:
     """Two white squares side by side (tracks 1 and 2), SAM shrunk by 3 px
     (a missed shoulder), and a far bright prop nobody tracks."""
@@ -578,7 +594,7 @@ def test_ltx_cache_skips_the_second_run(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Scenery and the crop box (A65 couple-car plate, 2026-11-09: with the default
+# Scenery and the crop box (a two-person car plate: with the default
 # concepts every object's box grew to the whole 2K proxy, and LTX, one salient
 # foreground per crop, gave every object somebody else's alpha).
 # ---------------------------------------------------------------------------
@@ -704,3 +720,58 @@ def test_refine_all_skips_ltx_for_scenery_and_keeps_sam_mask(
     assert out[5]["matte.r"][60, 40] > 0.9
     skipped = [r for r in caplog.records if "is scenery" in r.getMessage()]
     assert len(skipped) == 1 and "track 2 'sky'" in skipped[0].getMessage()
+
+
+# ---------------------------------------------------------------------------
+# VAE decode in temporal tiles (decode_temporal_size)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("nf", [9, 49, 97, 121])
+def test_decode_64_keeps_the_old_temporal_tile(tmp_path: Path, nf: int) -> None:
+    p = LTXAlphaRefinerPass({"comfy_url": "http://127.0.0.1:8188", "decode_temporal_size": 64})
+    dec = p._graph(tmp_path, 512, 288, nf)["20"]["inputs"]
+    assert (dec["temporal_size"], dec["temporal_overlap"]) == (64, 8)
+    assert (dec["tile_size"], dec["overlap"]) == (512, 64)  # spatial tiling unchanged
+    assert p.report_fields()["extra"]["decode_temporal_size"] == 64
+
+
+def test_decode_is_one_piece_by_default(tmp_path: Path) -> None:
+    assert LTXAlphaRefinerPass.DEFAULT_PARAMS["decode_temporal_size"] == 0
+    p = LTXAlphaRefinerPass({"comfy_url": "http://127.0.0.1:8188"})
+    assert p._graph(tmp_path, 512, 288, 97)["20"]["inputs"]["temporal_size"] == 104
+    # Short calls (per-object chunks) decode exactly as before.
+    assert p._graph(tmp_path, 512, 288, 49)["20"]["inputs"]["temporal_size"] == 64
+    assert p.report_fields()["extra"]["decode_temporal_size"] == "auto"
+
+
+def test_auto_decode_takes_the_whole_call_in_one_temporal_tile(tmp_path: Path) -> None:
+    assert decode_temporal_size(97, 0) == 104
+    assert decode_temporal_size(121, 0) == 128
+    assert decode_temporal_size(49, 0) == 64  # short calls decode as before
+    assert decode_temporal_size(97, 32) == 32  # an explicit size is kept
+    p = LTXAlphaRefinerPass({"comfy_url": "http://127.0.0.1:8188", "decode_temporal_size": 0})
+    for nf in (9, 49, 97, 121):
+        dec = p._graph(tmp_path, 512, 288, nf)["20"]["inputs"]
+        # LTX's VAE packs 8 frames per latent frame: (nf - 1) / 8 + 1 of them.
+        assert dec["temporal_size"] // 8 >= (nf - 1) // 8 + 1
+        assert dec["temporal_size"] % 4 == 0  # the node's step
+        assert (dec["tile_size"], dec["overlap"]) == (512, 64)
+    p._comfy_ok = True
+    assert p.report_fields()["extra"]["decode_temporal_size"] == "auto"
+
+
+def test_cache_key_changes_only_when_the_decode_does(tmp_path: Path) -> None:
+    (tmp_path / "f_0000.png").write_bytes(b"png")
+    base = {**LTXAlphaRefinerPass.DEFAULT_PARAMS, "decode_temporal_size": 64}
+    auto = {**base, "decode_temporal_size": 0}
+    old = {k: v for k, v in base.items() if k != "decode_temporal_size"}  # pre-setting params
+    assert ltx_cache_key(tmp_path, 64, 64, 49, base, {}) == ltx_cache_key(
+        tmp_path, 64, 64, 49, old, {}
+    )
+    assert ltx_cache_key(tmp_path, 64, 64, 49, auto, {}) == ltx_cache_key(
+        tmp_path, 64, 64, 49, base, {}
+    )
+    assert ltx_cache_key(tmp_path, 64, 64, 97, auto, {}) != ltx_cache_key(
+        tmp_path, 64, 64, 97, base, {}
+    )

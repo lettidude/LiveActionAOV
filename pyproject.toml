@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "live-action-aov"
-version = "0.12.0"
+version = "0.13.0"
 description = "AI-driven VFX plate preprocessor: depth, normals, motion, mattes as sidecar EXRs"
 readme = "README.md"
 license = { text = "BUSL-1.1" }
@@ -60,7 +60,7 @@ dependencies = [
     # version-coupled — an older/newer build silently random-inits the SAM 3
     # text encoder (empty/black matte). Pin to the tested-good window.
     "huggingface-hub>=0.23",
-    "transformers>=5.5.4,<6",
+    "transformers>=5.5.4,<5.11",
     # GUI
     "PySide6>=6.6",
     # Misc
@@ -199,9 +199,11 @@ marigold_v2_depth_seethrough = "live_action_aov.passes.intrinsic.marigold_v2:Mar
 
 [project.entry-points."live_action_aov.post"]
 temporal_smooth      = "live_action_aov.post.temporal_smooth:TemporalSmoother"
+temporal_stabilise   = "live_action_aov.post.temporal_stabilise:TemporalStabiliser"
 position_from_depth  = "live_action_aov.post.position_from_depth:PositionFromDepth"
 ssao                 = "live_action_aov.post.ssao:SSAOPost"
 matte_layering       = "live_action_aov.post.matte_layering:MatteLayeringPost"
+holdout              = "live_action_aov.post.holdout:HoldoutPost"
 
 [project.entry-points."live_action_aov.executors"]
 local    = "live_action_aov.executors.local:LocalExecutor"
@@ -209,6 +211,7 @@ deadline = "live_action_aov.executors.deadline:DeadlineExecutorStub"
 
 [project.entry-points."live_action_aov.io.readers"]
 oiio_exr = "live_action_aov.io.readers.oiio_exr:OIIOExrReader"
+oiio_sequence = "live_action_aov.io.readers.oiio_sequence:OIIOImageSequenceReader"
 
 [project.entry-points."live_action_aov.io.writers"]
 exr  = "live_action_aov.io.writers.exr:ExrSidecarWriter"
@@ -342,9 +345,13 @@ python_files = ["test_*.py"]
 addopts = [
     "-ra",
     "--strict-markers",
+    # Real models on the graphics card only when asked for: `pytest -m gpu`,
+    # or `pytest -m ""` for everything (tests/conftest.py hides the card otherwise).
+    "-m",
+    "not gpu",
 ]
 markers = [
-    "gpu: tests that require a GPU (deselect with '-m \"not gpu\"')",
+    "gpu: tests that load real models on the graphics card (left out by default; run with '-m gpu')",
     "slow: tests that take >10s",
     "integration: full-pipeline tests",
 ]

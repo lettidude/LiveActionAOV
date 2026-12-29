@@ -27,6 +27,7 @@ from platformdirs import user_data_dir
 
 from live_action_aov.gui.shot_state import ClickInstance, ShotState
 from live_action_aov.io.colorspace_detect import DetectedColorspace
+from live_action_aov.io.movie_ingest import frames_are_outdated
 
 SESSION_VERSION = 1
 SESSION_SUFFIX = ".laov.json"
@@ -76,6 +77,8 @@ def shot_to_dict(s: ShotState) -> dict[str, Any]:
                 "detected": s.detected.detected,
                 "reason": s.detected.reason,
                 "confident": bool(s.detected.confident),
+                "source": s.detected.source,
+                "choices": list(s.detected.choices),
             }
             if s.detected is not None
             else None
@@ -92,8 +95,10 @@ def shot_to_dict(s: ShotState) -> dict[str, Any]:
         "refine_all_masks": bool(s.refine_all_masks),
         "refiner_outline": bool(s.refiner_outline),
         "small_objects": s.small_objects,
+        "crowd_mode": bool(s.crowd_mode),
         "detector": s.detector,
         "camera_pnp_fallback": bool(s.camera_pnp_fallback),
+        "steady_normals": bool(s.steady_normals),
         "work_range": None if s.work_range is None else [int(v) for v in s.work_range],
         "crop": None if s.crop is None else [int(v) for v in s.crop],
         "refiner_model": s.refiner_model,
@@ -115,7 +120,10 @@ def shot_to_dict(s: ShotState) -> dict[str, Any]:
             None if s.output_external_root is None else str(s.output_external_root)
         ),
         "output_external_name": s.output_external_name,
+        "source_movie": str(s.source_movie) if s.source_movie is not None else None,
         "proxy_long_edge": s.proxy_long_edge,
+        "desqueeze": bool(s.desqueeze),
+        "tracker_proxy": bool(s.tracker_proxy),
         "delivery_compression": s.delivery_compression,
         "delivery_dtype": s.delivery_dtype,
         "delivery_layout": s.delivery_layout,
@@ -131,6 +139,8 @@ def shot_from_dict(d: dict[str, Any]) -> ShotState:
             detected=str(det["detected"]),
             reason=str(det.get("reason", "restored from session")),
             confident=bool(det.get("confident", False)),
+            source=str(det.get("source", "")),
+            choices=tuple(str(c) for c in det.get("choices") or ()),
         )
         if det
         else None
@@ -169,8 +179,10 @@ def shot_from_dict(d: dict[str, Any]) -> ShotState:
         refine_all_masks=bool(d.get("refine_all_masks", False)),
         refiner_outline=bool(d.get("refiner_outline", False)),
         small_objects=str(d.get("small_objects", "auto")),
+        crowd_mode=bool(d.get("crowd_mode", False)),
         detector=str(d.get("detector", "sam3")),
         camera_pnp_fallback=bool(d.get("camera_pnp_fallback", True)),
+        steady_normals=bool(d.get("steady_normals", False)),
         work_range=(
             None if not d.get("work_range") else (int(d["work_range"][0]), int(d["work_range"][1]))
         ),
@@ -183,7 +195,10 @@ def shot_from_dict(d: dict[str, Any]) -> ShotState:
         output_mode=str(d.get("output_mode") or ("root" if ext_root else "plate")),
         output_external_root=(None if ext_root is None else Path(str(ext_root))),
         output_external_name=str(d.get("output_external_name", "")),
+        source_movie=Path(str(d["source_movie"])) if d.get("source_movie") else None,
         proxy_long_edge=d.get("proxy_long_edge"),
+        desqueeze=bool(d.get("desqueeze", True)),
+        tracker_proxy=bool(d.get("tracker_proxy", False)),
         # "zip" sessions move to "zips": same pixels and size, far faster to write.
         delivery_compression={"zip": "zips"}.get(
             str(d.get("delivery_compression", "zips")), str(d.get("delivery_compression", "zips"))
@@ -239,6 +254,11 @@ def load_session(path: Path) -> tuple[list[ShotState], list[str]]:
         if not shot.folder.is_dir():
             warnings.append(f"Skipped '{shot.name}' — plate folder missing: {shot.folder}")
             continue
+        if shot.source_movie is not None and frames_are_outdated(shot.folder):
+            warnings.append(
+                f"'{shot.name}' uses movie frames converted with wrong levels or colours "
+                "by an earlier version: import the movie again"
+            )
         shots.append(shot)
     return shots, warnings
 

@@ -61,7 +61,7 @@ def test_concepts_injected_onto_sam3_matte() -> None:
     configs = _build_pass_configs(state)
     by_name = {c.name: c for c in configs}
     # sam3_rvm expands to sam3_matte + rvm_refiner
-    assert by_name["sam3_matte"].params == {"concepts": ["person", "red car"]}
+    assert by_name["sam3_matte"].params["concepts"] == ["person", "red car"]
     # The refiner gets no concepts — only the detector is concept-driven.
     assert by_name["rvm_refiner"].params == {}
 
@@ -70,8 +70,8 @@ def test_empty_concepts_leaves_sam3_matte_on_defaults() -> None:
     state = _shot(enabled_models=["sam3_rvm"], sam3_concepts="")
     configs = _build_pass_configs(state)
     sam3 = next(c for c in configs if c.name == "sam3_matte")
-    # No params → pass uses its DEFAULT_PARAMS concept list.
-    assert sam3.params == {}
+    # No concepts → pass uses its DEFAULT_PARAMS concept list.
+    assert sam3.params == {"scenery_slots": False}
 
 
 def test_concepts_only_touch_sam3_matte_not_other_passes() -> None:
@@ -82,7 +82,7 @@ def test_concepts_only_touch_sam3_matte_not_other_passes() -> None:
     configs = _build_pass_configs(state)
     by_name = {c.name: c for c in configs}
     assert by_name["depth_anything_v2"].params == {}
-    assert by_name["sam3_matte"].params == {"concepts": ["person"]}
+    assert by_name["sam3_matte"].params["concepts"] == ["person"]
 
 
 # --- Single Matte switch (sam3_matte_on) -----------------------------

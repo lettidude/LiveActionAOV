@@ -38,7 +38,10 @@ Honest limits:
 
 from __future__ import annotations
 
+import dataclasses
 import importlib
+import importlib.metadata
+import importlib.util
 import json
 import logging
 import math
@@ -52,9 +55,12 @@ from typing import Any, NoReturn
 
 import numpy as np
 
+from live_action_aov.core import cancel, child
 from live_action_aov.core.output_layout import CAMERA_DIR, file_name, run_stem, sub_dir
 from live_action_aov.core.pass_base import (
+    DeviceSupport,
     License,
+    MacSupport,
     PassType,
     SidecarSpec,
     TemporalMode,
@@ -62,14 +68,18 @@ from live_action_aov.core.pass_base import (
 )
 from live_action_aov.core.work_dir import make_work_dir
 from live_action_aov.io.camera_schema import (
+    PLAUSIBLE_FOV_X_DEG,
     BackendInfo,
     CameraSolve,
     Conventions,
     Extrinsic,
     Intrinsics,
     Quality,
+    RefereeFrame,
     ScenePoint,
     ShotRef,
+    fov_x_deg,
+    plausible_fov_x,
 )
 from live_action_aov.io.writers.nuke_script import render_nuke_camera_script
 from live_action_aov.io.writers.usd import write_usd
@@ -79,6 +89,7 @@ from live_action_aov.passes.camera.moving_objects import (
     is_moving,
     measure_object_motion,
 )
+from live_action_aov.passes.matte.rank import kept_in_background
 
 _log = logging.getLogger(__name__)
 
@@ -100,6 +111,11 @@ class PyColmapCameraPass(UtilityPass):
         commercial_use=True,
         commercial_tool_resale=True,
         notes="pycolmap / COLMAP are BSD-3-Clause (SIFT patent expired 2020).",
+    )
+    device_support = DeviceSupport(
+        devices=("cpu",),
+        mac=MacSupport.CPU,
+        mac_notes="The COLMAP solve runs on the CPU. The PnP fallback needs MoGe-3: not on Mac.",
     )
     pass_type = PassType.CAMERA
     temporal_mode = TemporalMode.VIDEO_CLIP
@@ -127,10 +143,18 @@ class PyColmapCameraPass(UtilityPass):
         "mapper": "incremental",  # "incremental" | "global" (GLOMAP-style, pycolmap 4)
         # Fewer solved frames than this = no camera (the run keeps the rest).
         "min_registered_fraction": 0.5,
-        # The incremental mapper's initial pair is random: on the A65 car the
-        # same plate solved 100/100 or 3/100 half the time. Each attempt uses
-        # a fixed seed and re-runs only the mapping.
+        # The incremental mapper's initial pair is random, so the same plate
+        # can register every frame on one run and lose the track on the next.
+        # A short model is re-mapped with the next fixed seed (only the
+        # mapping re-runs), which keeps most frames registered where a single
+        # plain solve lost the track.
         "mapping_attempts": 4,
+        # COLMAP starts from two frames that see the scene from different
+        # places. When it finds no such pair, and the camera does not just
+        # turn either: map the same matches once more, content with this
+        # angle (degrees) between them. The camera is judged like any other
+        # and has to beat the depth-anchored one. 0 = off.
+        "small_start_angle_deg": 0.0,
         "camera_model": "SIMPLE_PINHOLE",
         # Long edge of the images SIFT sees. PF0081 (2048 wide): 2048 ->
         # 0.86 px / 62 s per 32 frames, 1024 -> 0.6 px@1K / 21 s. Handheld
@@ -148,6 +172,10 @@ class PyColmapCameraPass(UtilityPass):
         # SAM 3 exclusion: [] = every tracked object; or a list of labels.
         "mask_objects": True,
         "mask_labels": [],
+        # Tracked objects that are NOT excluded: [] = none; "auto" = scenery
+        # that stands still (tree, building, door: `matte.rank.STILL_WORDS`);
+        # or a list of labels. A label in `mask_labels` is always excluded.
+        "keep_labels": [],
         "mask_dilate_frac": 0.01,  # of the long edge, per side
         # Mask the SAM objects that MOVE (their flow against the motion the
         # camera predicts around them), whatever their label, plus every
@@ -185,6 +213,11 @@ class PyColmapCameraPass(UtilityPass):
         # Nuke film back (mm). Focal in mm is derived from this; the
         # vertical aperture follows the plate aspect.
         "haperture_mm": 24.892,
+        # Horizontal FOV range (degrees) of a real lens. A focal outside it
+        # (a solver that went wrong) is rejected: SfM's goes to the
+        # fallbacks, a partial solve's is not handed to PnP (MoGe-3's FOV
+        # instead), a camera that still has one is marked FAILED. None = off.
+        "lens_fov_x_deg_range": PLAUSIBLE_FOV_X_DEG,
         # No parallax (tripod pan / tilt, or a locked-off camera): COLMAP's
         # mapper gives up, so solve rotation only from its verified matches
         # (passes/camera/nodal.py). Accepted only if it fits that well.
@@ -208,6 +241,9 @@ class PyColmapCameraPass(UtilityPass):
         "pnp_good_frac": 0.0011,
         "pnp_weak_frac": 0.0027,
         "pnp_keep_failed": True,
+        # Per-frame referee in the camera json (`quality.frames`): a frame is
+        # `ok` when the referee tested it with at least this many points.
+        "referee_min_points": 20,
         "pnp_fov_x_deg": None,  # horizontal FOV of the plate; None = MoGe-3's estimate
         "pnp_max_corners": 6000,
         # FOV sweep x0.85..x1.15 scored on held-out points (skipped when
@@ -224,7 +260,29 @@ class PyColmapCameraPass(UtilityPass):
         # run, and the fallbacks still get their turn. 0 = no time limit.
         "colmap_subprocess": True,
         "colmap_timeout_s": 0,
+        # This process never loads pycolmap: everything that needs it runs
+        # in the COLMAP child, which hands the result back as plain data
+        # (passes/camera/colmap_plain.py). "auto" = on a Mac only, where
+        # pycolmap and PyTorch cannot share a process; True / False force it.
+        "colmap_isolate": "auto",
         "keep_workdir": False,
+        # Vendor-style world (passes/camera/world_frame.py): "off" (default,
+        # the camera stays in the solve's own frame) | "auto": metric scale
+        # from MoGe-3 on `world_samples` frames, ground at Y = 0, +Y up,
+        # origin under the camera at the reference frame, looking down -Z.
+        "world_frame": "off",
+        "world_units": "m",  # "m" | "cm"
+        "world_ref_frame": None,  # None = first reliable frame
+        "world_camera_height_m": 1.6,  # used only when no floor is in view (ASSUMED)
+        # Artist lock: {"points": [[x, y, z], [x, y, z]], "metres": d}, two
+        # points read in this camera's world output (same settings).
+        "world_known_distance": None,
+        "world_scale": None,  # metres per solve unit, typed by the artist (LOCKED)
+        "world_samples": 24,
+        # People seen whole (SAM "person" masks in the same job): "off"
+        # (default) | "check" = measured and reported in the world block |
+        # "ground" = also set the ground from their feet when no floor is in view.
+        "world_person": "off",
     }
 
     def __init__(self, params: dict[str, Any] | None = None) -> None:
@@ -244,11 +302,21 @@ class PyColmapCameraPass(UtilityPass):
         self._hard_masks: dict[int, dict[str, Any]] = {}
         self._workdir: Path | None = None
         self._sparse_dir: Path | None = None
+        # (solve frames' size, passes' size): the COLMAP model is in the
+        # solve frames' pixels, written next to it as a scale sidecar.
+        self._sizes: tuple[tuple[int, int], tuple[int, int]] | None = None
         self._masked_labels: list[str] = []
         self._lens_mm: float | None = None
         self._pnp_fov_source = ""
+        self._pnp_fov_hint: float | None = None
+        # Horizontal FOV of a partial solve rejected as no real lens, or None.
+        self._pnp_fov_rejected: float | None = None
         # Why the solve left plain SfM for the nodal / PnP route (run report).
         self._route_why = ""
+        # world_frame: the exported frames and COLMAP masks, and why it was not applied.
+        self._frame_list: list[tuple[int, str]] = []
+        self._mask_dir: Path | None = None
+        self._world_skipped = ""
 
     # --- per-frame hooks unused (VIDEO_CLIP) ---
     def preprocess(self, frames: np.ndarray) -> Any:  # pragma: no cover
@@ -272,7 +340,9 @@ class PyColmapCameraPass(UtilityPass):
         self, reader: Any, frame_range: tuple[int, int]
     ) -> dict[int, dict[str, np.ndarray]]:
         try:
-            return self._run_shot(reader, frame_range)
+            out = self._run_shot(reader, frame_range)
+            self._apply_world_frame(reader)
+            return out
         except BaseException:
             # The workdir holds plate frames: gone on any failure, whoever
             # the caller is (emit_sidecars only runs after a success).
@@ -283,25 +353,33 @@ class PyColmapCameraPass(UtilityPass):
         self, reader: Any, frame_range: tuple[int, int]
     ) -> dict[int, dict[str, np.ndarray]]:
         try:
-            import pycolmap  # noqa: F401
+            if pycolmap_isolated(self.params):
+                if importlib.util.find_spec("pycolmap") is None:
+                    raise ImportError("pycolmap")
+            else:
+                import pycolmap  # noqa: F401
         except ImportError as e:  # pragma: no cover — optional extra
             raise ImportError(
-                "pycolmap is required for the camera track. Install with: "
-                "uv sync --extra all   (or pip install 'live-action-aov[camera]')"
+                "pycolmap is required for the camera track. "
+                "Close the app and run update.bat (update.sh on Linux): it installs what is missing."
             ) from e
         model = str(self.params["camera_model"]).upper()
         if model not in _SUPPORTED_MODELS:
             raise ValueError(f"camera_model must be one of {_SUPPORTED_MODELS}, got {model!r}")
 
+        n = int(frame_range[1]) - int(frame_range[0]) + 1
+        cancel.tell("reading the frames", _SLOW_BASE_S + _SLOW_PER_FRAME_S * n)
         self._workdir = make_work_dir("laaov_colmap_")
         image_dir = self._workdir / "images"
         image_dir.mkdir(parents=True)
         frame_list, plate_wh, solve_wh = self._export_frames(reader, frame_range, image_dir)
+        self._sizes = (solve_wh, plate_wh)
         if len(frame_list) < 3:
             raise RuntimeError(f"Camera track needs at least 3 frames; got {len(frame_list)}.")
         if self.params.get("focal_from_metadata"):
             self._setup_lens_prior(plate_wh)
         mask_dir = self._export_masks(frame_list, solve_wh)
+        self._frame_list, self._mask_dir = frame_list, mask_dir
         if str(self.params.get("split_step", "off")).lower() == "masks":
             # First half of a split camera: the masks go next to the camera
             # (emit_sidecars), the CPU solve runs later in its own run.
@@ -319,6 +397,7 @@ class PyColmapCameraPass(UtilityPass):
             release_gpu_for_cpu_step("COLMAP")
         min_frac = float(self.params.get("min_registered_fraction", 0.5))
         failure: RuntimeError | None = None
+        prior_extra: dict[str, Any] | None = None
         try:
             solve_args = (self._workdir, image_dir, mask_dir, frame_list)
             prior_extra = self._colmap_lens_params(solve_wh, locked=False)
@@ -346,33 +425,58 @@ class PyColmapCameraPass(UtilityPass):
             and self._solve.quality.registered_frame_count
             < min_frac * self._solve.quality.total_frame_count
         )
+        sfm_fov = _fov_x_deg(self._solve) if self._solve is not None else None
+        bad_lens = self._solve is not None and not self._lens_ok(sfm_fov)
+        if bad_lens:
+            _log.warning(
+                "Camera solve: COLMAP's focal (horizontal FOV %s) is not a real lens - "
+                "rejected, trying the fallbacks.",
+                _fov_text(sfm_fov),
+            )
+            short = True
         if self._solve is None or short:
             self._route_why = (
                 f"SfM failed: {failure}"
                 if self._solve is None
+                else f"SfM focal is not a real lens (horizontal FOV {_fov_text(sfm_fov)})"
+                if bad_lens
                 else f"SfM registered {self._solve.quality.registered_frame_count}/"
                 f"{self._solve.quality.total_frame_count} frames"
             )
         if (self._solve is None or short) and self.params.get("nodal_fallback", True):
+            cancel.tell("next try: a camera that only turns")
             nodal = self._solve_nodal(
                 self._workdir / "database.db", frame_list, plate_wh, solve_wh, image_dir, mask_dir
             )
             if nodal is not None:
                 self._solve, self._sparse_dir = nodal, None
                 return {}
+        second = self._solve_small_start(
+            failure, prior_extra, frame_list, plate_wh, solve_wh, image_dir, mask_dir
+        )
         if (self._solve is None or short) and self.params.get("pnp_fallback", True):
             # COLMAP's focal from a partial solve beats MoGe-3's single-frame
-            # FOV (often 20-35 % wide on real plates).
-            self._pnp_fov_hint = _fov_x_deg(self._solve) if self._solve is not None else None
+            # FOV (often 20-35 % wide on real plates) - when it is a lens.
+            self._pnp_fov_hint, self._pnp_fov_rejected = sfm_fov, None
             if self._lens_prior is not None:  # the lens itself beats both
                 self._pnp_fov_hint = self._lens_prior.fov_x_deg()
                 self._pnp_fov_hint_from = "the lens metadata"
+            elif bad_lens:
+                self._pnp_fov_hint, self._pnp_fov_rejected = None, sfm_fov
+                _log.warning(
+                    "Camera solve: the partial solve's focal is not handed to PnP; "
+                    "PnP uses MoGe-3's FOV estimate."
+                )
+            cancel.tell("next try: from the depth")
             pnp_solve = self._solve_pnp(reader, frame_list, plate_wh, solve_wh, image_dir, mask_dir)
-            if pnp_solve is not None:
+            if pnp_solve is not None and (second is None or _beats(pnp_solve, second[0])):
                 self._solve, self._sparse_dir = pnp_solve, None
                 return {}
+        if second is not None:
+            self._solve, self._sparse_dir = second
         if self._solve is None:
             raise failure or RuntimeError("Camera track: no reconstruction.")
+        self._flag_impossible_lens(self._solve)
         q = self._solve.quality
         _log.info(
             "Camera solve: %d/%d frames registered, mean reprojection %.3f px (plate res), "
@@ -399,6 +503,8 @@ class PyColmapCameraPass(UtilityPass):
     def emit_artifacts(self) -> dict[str, dict[int, Any]]:
         if self._solve is None or not self._solve.extrinsics:
             return {}
+        # The camera's lens range goes with it: MoGe-3 judges its focal alike.
+        self._solve._lens_fov_x_deg_range = self._lens_bounds()
         # Shot-level artifact, stored under the first solved frame.
         return {"camera_solve": {self._solve.extrinsics[0].frame: self._solve}}
 
@@ -420,7 +526,11 @@ class PyColmapCameraPass(UtilityPass):
         nk_path = out_dir / file_name(shot, "camera", "nk")
         ply_path = out_dir / file_name(shot, "points", "ply")
         obj_path = out_dir / file_name(shot, "points", "obj")
-        json_path.write_text(self._solve.model_dump_json(indent=2), encoding="utf-8")
+        # No `world` key at all without the option: the file stays as before.
+        exclude = {"world"} if self._solve.world is None else None
+        json_path.write_text(
+            self._solve.model_dump_json(indent=2, exclude=exclude), encoding="utf-8"
+        )
         nk_path.write_text(render_nuke_camera_script(self._solve), encoding="utf-8")
         write_points_ply(self._solve, ply_path)
         write_points_obj(self._solve, obj_path)
@@ -439,6 +549,15 @@ class PyColmapCameraPass(UtilityPass):
             shutil.rmtree(model_dir, ignore_errors=True)
             shutil.copytree(self._sparse_dir, model_dir)
             paths["camera_colmap"] = model_dir
+            if self._sizes is not None:
+                # Its 2D points are in the solve frames' pixels (at most
+                # `max_image_size`), not the passes': say the scale.
+                from live_action_aov.io.image_scale import write_scale_sidecar
+
+                solve_wh, plate_wh = self._sizes
+                paths["camera_colmap_scale"] = Path(
+                    write_scale_sidecar(model_dir, solve_wh, plate_wh, what="colmap_model")
+                )
         self._drop_workdir()
         return paths
 
@@ -522,6 +641,152 @@ class PyColmapCameraPass(UtilityPass):
             )
         if self.params.get("mask_moving_objects") and self._hard_masks:
             out["static_unmasked_labels"] = list(self._static_labels)
+        if s.world is not None:
+            w = s.world
+            out["world"] = {
+                "confidence": w.confidence,
+                "units": w.units,
+                "scale_m_per_solve_unit": round(w.scale_m_per_solve_unit, 6),
+                "scale": f"{w.scale_source} ({w.scale_confidence})",
+                "up": f"{w.up_source} ({w.up_confidence})",
+                "ground": f"{w.ground_source} ({w.ground_confidence})",
+                "camera_height_m": round(w.camera_height_m, 3),
+                "ref_frame": w.ref_frame,
+            }
+            if w.people is not None:
+                out["world"]["people"] = dict(w.people)
+        elif self._world_skipped:
+            out["world"] = {"applied": False, "reason": self._world_skipped}
+        return out
+
+    # --- world_frame ---
+    def _apply_world_frame(self, reader: Any) -> None:
+        """Move the solve into the vendor-style world (option `world_frame`).
+        A failure here never loses the camera: it stays in the solve's frame."""
+        mode = str(self.params.get("world_frame") or "off").lower()
+        if mode == "off" or self._solve is None or not self._solve.extrinsics:
+            return
+        if mode != "auto":
+            raise ValueError(f"world_frame must be 'off' or 'auto', got {mode!r}")
+        units = str(self.params.get("world_units") or "m").lower()
+        if units not in ("m", "cm"):
+            raise ValueError(f"world_units must be 'm' or 'cm', got {units!r}")
+        person = str(self.params.get("world_person") or "off").lower()
+        from live_action_aov.passes.camera.world_frame import (
+            PERSON_MODES,
+            apply_world,
+            compute_world,
+        )
+
+        if person not in PERSON_MODES:
+            raise ValueError(f"world_person must be one of {PERSON_MODES}, got {person!r}")
+
+        try:
+            samples = self._world_samples(reader, people=person != "off")
+            ref = self.params.get("world_ref_frame")
+            scale = self.params.get("world_scale")
+            res = compute_world(
+                self._solve,
+                samples,
+                units=units,
+                ref_frame=int(ref) if ref is not None else None,
+                camera_height_m=float(self.params.get("world_camera_height_m") or 1.6),
+                known_distance=self.params.get("world_known_distance"),
+                scale_override=float(scale) if scale is not None else None,
+                person=person,
+            )
+        except Exception as e:  # the camera itself is fine: keep it
+            self._world_skipped = f"{type(e).__name__}: {e}"
+            _log.warning(
+                "Camera world: not applied (%s); the camera stays in the solve's own frame.",
+                self._world_skipped,
+            )
+            return
+        if res is None:
+            self._world_skipped = "no scale: too few static solve points under the depth samples"
+            _log.warning("Camera world: not applied (%s).", self._world_skipped)
+            return
+        self._solve = apply_world(self._solve, res)
+        w = res.block
+        _log.info(
+            "Camera world: %s - scale %.4f m per solve unit (%s, %s, spread %s over %d frames); "
+            "up from the %s (%s); ground: %s (%s); camera %.2f m above the ground at frame %d",
+            w.confidence,
+            w.scale_m_per_solve_unit,
+            w.scale_source,
+            w.scale_confidence,
+            f"{w.scale_spread * 100:.1f} %" if w.scale_spread is not None else "-",
+            w.scale_frames,
+            w.up_source,
+            w.up_confidence,
+            w.ground_source,
+            w.ground_confidence,
+            w.camera_height_m,
+            w.ref_frame,
+        )
+        if w.people is not None:
+            pp = w.people
+            _log.info(
+                "Camera world people (%s): %s measures, median height %s m, camera height from "
+                "their feet %s m",
+                pp.get("mode"),
+                pp.get("measures"),
+                f"{float(pp['height_m']):.2f}" if "height_m" in pp else "-",
+                f"{float(pp['camera_height_from_feet_m']):.2f}"
+                if "camera_height_from_feet_m" in pp
+                else "-",
+            )
+
+    def _world_samples(self, reader: Any, people: bool = False) -> list[Any]:
+        """MoGe-3 depth + normals on `world_samples` solved frames (model
+        loaded once, FOV pinned to the solve), with COLMAP's static masks and,
+        with `people`, the SAM "person" masks of each sampled frame."""
+        import cv2
+
+        from live_action_aov.passes.camera.world_frame import DepthSample
+        from live_action_aov.passes.normals.moge3 import MoGe3Pass
+
+        assert self._solve is not None
+        solved = sorted(e.frame for e in self._solve.extrinsics)
+        n = max(1, int(self.params.get("world_samples") or 24))
+        pick = sorted(
+            {solved[int(round(i))] for i in np.linspace(0, len(solved) - 1, min(n, len(solved)))}
+        )
+        names = dict(self._frame_list)
+        fov = _fov_x_deg(self._solve)
+        moge = MoGe3Pass({})
+        out = []
+        try:
+            for f in pick:
+                img, _ = reader.read_frame(f)
+                r = moge.infer(moge.preprocess(np.asarray(img)[None]), fov)
+                static = None
+                if self._mask_dir is not None and f in names:
+                    png = self._mask_dir / f"{names[f]}.png"
+                    m = cv2.imread(str(png), cv2.IMREAD_GRAYSCALE) if png.is_file() else None
+                    static = m > 0 if m is not None else None
+                persons = self._person_masks(f) if people else []
+                out.append(DepthSample(f, r["depth"], r.get("normal"), static, persons))
+        finally:
+            moge._model = None
+            try:
+                import torch
+
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except ImportError:  # pragma: no cover
+                pass
+        return out
+
+    def _person_masks(self, frame: int) -> list[np.ndarray]:
+        """One bool mask per SAM "person" track present on `frame`."""
+        out = []
+        for t in self._hard_masks.values():
+            if str(t.get("label", "")).lower() != "person":
+                continue
+            frames = list(t.get("frames") or [])
+            if frame in frames:
+                out.append(np.asarray(t["stack"][frames.index(frame)]) > 0)
         return out
 
     def _drop_workdir(self) -> None:
@@ -608,6 +873,15 @@ class PyColmapCameraPass(UtilityPass):
                 for t in self._hard_masks.values()
                 if not wanted or str(t.get("label", "")).lower() in wanted
             ]
+        kept = kept_in_background(self._hard_masks, self.params.get("keep_labels"))
+        kept = {i for i in kept if str(self._hard_masks[i].get("label", "")).lower() not in wanted}
+        if kept:
+            stays = {id(self._hard_masks[i]) for i in kept}
+            tracks = [t for t in tracks if id(t) not in stays]
+            _log.info(
+                "Camera solve: scenery kept for the solve: %s",
+                ", ".join(sorted({str(self._hard_masks[i].get("label", "")) for i in kept})),
+            )
         if not tracks:
             return None
         self._masked_labels = sorted({str(t.get("label", "")) for t in tracks})
@@ -647,12 +921,16 @@ class PyColmapCameraPass(UtilityPass):
     ) -> Any:
         """COLMAP reconstruction (pycolmap `Reconstruction`); sets
         `_sparse_dir`. In a child process unless `colmap_subprocess` is off.
+        With `colmap_isolate` it is always the child, and what comes back
+        is the reconstruction as plain data (`colmap_plain`).
         `extra` = COLMAP-only params on top of the pass's (lens prior)."""
         names = [n for _, n in frame_list]
         params = {**self.params, **extra} if extra else self.params
-        if not self.params.get("colmap_subprocess", True):
+        isolated = pycolmap_isolated(self.params)
+        if not isolated and not self.params.get("colmap_subprocess", True):
             rec, self._sparse_dir = run_colmap(workdir, image_dir, mask_dir, names, params)
             return rec
+        snapshot = workdir / "colmap_model.npz" if isolated else None
         model_dir = run_colmap_subprocess(
             workdir,
             image_dir,
@@ -660,7 +938,13 @@ class PyColmapCameraPass(UtilityPass):
             names,
             params,
             timeout_s=float(self.params.get("colmap_timeout_s", 0) or 0),
+            snapshot=snapshot,
         )
+        if snapshot is not None:
+            from live_action_aov.passes.camera.colmap_plain import read_snapshot
+
+            self._sparse_dir = model_dir
+            return read_snapshot(snapshot)
         pycolmap: Any = importlib.import_module("pycolmap")
         self._sparse_dir = model_dir
         return pycolmap.Reconstruction(str(model_dir))
@@ -906,8 +1190,13 @@ class PyColmapCameraPass(UtilityPass):
 
         if not db_path.is_file():  # COLMAP crashed before writing its database
             return None
+        read = (
+            read_verified_pairs_subprocess
+            if pycolmap_isolated(self.params)
+            else read_verified_pairs
+        )
         try:
-            pairs = read_verified_pairs(db_path, frame_list)
+            pairs = read(db_path, frame_list)
         except RuntimeError as e:  # a database left half-written by a crash
             _log.info("Camera solve: nodal fallback cannot read COLMAP's matches (%s).", e)
             return None
@@ -937,6 +1226,14 @@ class PyColmapCameraPass(UtilityPass):
                 med,
                 len(sol.rotations),
                 len(frame_list),
+            )
+            return None
+        nodal_fov = fov_x_deg(float(sol.focal_px), float(w))
+        if not self._lens_ok(nodal_fov):
+            _log.warning(
+                "Camera solve: rotation-only fallback rejected - its focal (horizontal FOV %s) "
+                "is not a real lens.",
+                _fov_text(nodal_fov),
             )
             return None
         if measured:
@@ -982,6 +1279,63 @@ class PyColmapCameraPass(UtilityPass):
         for warn in q.warnings:
             _log.warning("Camera solve: %s", warn)
         return solve
+
+    def _solve_small_start(
+        self,
+        failure: RuntimeError | None,
+        prior_extra: dict[str, Any] | None,
+        frame_list: list[tuple[int, str]],
+        plate_wh: tuple[int, int],
+        solve_wh: tuple[int, int],
+        image_dir: Path,
+        mask_dir: Path | None,
+    ) -> tuple[CameraSolve, Path | None] | None:
+        """`small_start_angle_deg`: COLMAP again on the matches it has, with a
+        smaller angle between its first two frames. Only when it found no
+        start at all; the camera that only turns is ruled out before (the
+        nodal solve). None = off, not that case, or no camera for the shot."""
+        angle = float(self.params.get("small_start_angle_deg", 0.0) or 0.0)
+        if angle <= 0 or not str(failure or "").startswith(_NO_RECONSTRUCTION):
+            return None
+        if str(self.params.get("mapper", "incremental")) != "incremental":
+            return None
+        assert self._workdir is not None
+        _log.info("Camera solve: no start found; trying again with a smaller move to start from")
+        extra = {
+            **(prior_extra or {}),
+            "map_only": True,
+            "start_angle_deg": angle,
+            "sparse_name": "sparse_small_start",
+        }
+        try:
+            rec = self._solve_colmap(self._workdir, image_dir, mask_dir, frame_list, extra)
+            sparse, self._sparse_dir = self._sparse_dir, None
+            solve = build_solve_from_reconstruction(
+                rec,
+                frame_list=frame_list,
+                plate_wh=plate_wh,
+                params=self.params,
+                masked_labels=self._masked_labels,
+                verdict=self._referee_sfm(rec, frame_list, solve_wh, image_dir, mask_dir),
+            )
+        except RuntimeError as e:
+            _log.info("Camera solve: the second try found no camera either (%s)", e)
+            return None
+        q = solve.quality
+        need = float(self.params.get("min_registered_fraction", 0.5)) * q.total_frame_count
+        fov = _fov_x_deg(solve)
+        if q.registered_frame_count < need or not self._lens_ok(fov) or q.verdict == "FAILED":
+            _log.info(
+                "Camera solve: the second try is not a camera for the shot (%d/%d frames, "
+                "horizontal FOV %s, %s)",
+                q.registered_frame_count,
+                q.total_frame_count,
+                _fov_text(fov),
+                q.verdict,
+            )
+            return None
+        q.warnings.insert(1, "Solved on the second try, from two frames close to each other.")
+        return solve, sparse
 
     def _solve_pnp(
         self,
@@ -1102,6 +1456,10 @@ class PyColmapCameraPass(UtilityPass):
             # (Nuke interpolates over the gap).
             keep = set(verdict.reliable)
             sol.poses = {k: v for k, v in sol.poses.items() if k in keep}
+        rejected = self._pnp_fov_rejected
+        if rejected is not None and verdict.verdict == "GOOD":
+            # The focal is MoGe-3's single-frame guess, not a measured one.
+            verdict = dataclasses.replace(verdict, verdict="WEAK")
         solve = build_solve_from_pnp(
             sol,
             frame_list=frame_list,
@@ -1112,6 +1470,15 @@ class PyColmapCameraPass(UtilityPass):
             fov_note=self._pnp_fov_source,
             verdict=verdict,
         )
+        if rejected is not None:
+            # The verdict line stays first (GUI light, Nuke label).
+            solve.quality.warnings.insert(
+                1,
+                f"COLMAP's partial solve gave an impossible lens (horizontal FOV "
+                f"{_fov_text(rejected)}): rejected, the FOV is MoGe-3's estimate - "
+                "check the focal against the camera report.",
+            )
+        self._flag_impossible_lens(solve)
         q = solve.quality
         _log.info(
             "Camera solve (depth-anchored PnP): %d/%d frames, %.3f px (plate res), focal %.1f px "
@@ -1126,6 +1493,30 @@ class PyColmapCameraPass(UtilityPass):
         for warn in q.warnings:
             _log.warning("Camera solve: %s", warn)
         return solve
+
+    def _lens_bounds(self) -> tuple[float, float] | None:
+        """`lens_fov_x_deg_range` as a (min, max) pair, None = no check."""
+        b = self.params.get("lens_fov_x_deg_range", PLAUSIBLE_FOV_X_DEG)
+        return None if b is None else (float(b[0]), float(b[1]))
+
+    def _lens_ok(self, fov: float | None) -> bool:
+        """True when `fov` (horizontal, degrees) is a real lens for
+        `lens_fov_x_deg_range`."""
+        return plausible_fov_x(fov, self._lens_bounds())
+
+    def _flag_impossible_lens(self, solve: CameraSolve) -> None:
+        """A camera whose focal is no real lens is FAILED, whatever its
+        held-out error: its verdict line goes first, "DO NOT USE"."""
+        fov = _fov_x_deg(solve)
+        if self._lens_ok(fov):
+            return
+        line = (
+            f"FAILED CANDIDATE - impossible lens: horizontal FOV {_fov_text(fov)} is no real "
+            "lens, the solve went wrong - DO NOT USE"
+        )
+        _log.warning("Camera solve: %s", line)
+        solve.quality.warnings.insert(0, line)
+        solve.quality.verdict = "FAILED"
 
     def _load_solve_frames(
         self,
@@ -1407,6 +1798,25 @@ class PyColmapCameraPass(UtilityPass):
 # COLMAP pipeline (in this process, or in a child via colmap_worker)
 # ---------------------------------------------------------------------------
 
+_NO_RECONSTRUCTION = "Camera track: no reconstruction."
+
+
+def _beats(a: CameraSolve, b: CameraSolve) -> bool:
+    """Is camera `a` better than `b`? The referee's verdict, then how many
+    frames it trusts, then the held-out error."""
+
+    def key(s: CameraSolve) -> tuple[int, int, float]:
+        q = s.quality
+        err = q.heldout_error_px
+        return (
+            {"GOOD": 2, "WEAK": 1}.get(q.verdict, 0),
+            sum(f.ok for f in q.frames.values()),
+            -(err if err is not None else math.inf),
+        )
+
+    return key(a) > key(b)
+
+
 _COLMAP_PARAMS = (
     "camera_model",
     "focal_prior_px",
@@ -1420,6 +1830,8 @@ _COLMAP_PARAMS = (
     "mapper",
     "min_registered_fraction",
     "mapping_attempts",
+    "map_only",
+    "start_angle_deg",
 )
 
 
@@ -1431,10 +1843,25 @@ def run_colmap(
     params: dict[str, Any],
 ) -> tuple[Any, Path]:
     """SIFT -> matching -> mapping; (largest reconstruction, its folder).
-    Raises RuntimeError when nothing reconstructs."""
+    Raises RuntimeError when nothing reconstructs. `map_only`: mapping alone,
+    on the matches an earlier call left in `workdir`."""
     pycolmap: Any = importlib.import_module("pycolmap")  # no usable type stubs
 
     db = workdir / "database.db"
+    prior = params.get("focal_prior_px")
+    if not params.get("map_only"):
+        _extract_and_match(pycolmap, db, image_dir, mask_dir, image_names, params)
+    return _map(pycolmap, db, workdir, image_dir, image_names, params, prior)
+
+
+def _extract_and_match(
+    pycolmap: Any,
+    db: Path,
+    image_dir: Path,
+    mask_dir: Path | None,
+    image_names: list[str],
+    params: dict[str, Any],
+) -> None:
     reader_opts = pycolmap.ImageReaderOptions()
     reader_opts.camera_model = str(params["camera_model"]).upper()
     if mask_dir is not None:
@@ -1473,6 +1900,17 @@ def run_colmap(
         pairing = pycolmap.SequentialPairingOptions()
         pairing.overlap = int(params["sequential_overlap"])
         pycolmap.match_sequential(db, pairing_options=pairing)
+
+
+def _map(
+    pycolmap: Any,
+    db: Path,
+    workdir: Path,
+    image_dir: Path,
+    image_names: list[str],
+    params: dict[str, Any],
+    prior: Any,
+) -> tuple[Any, Path]:
     sparse = workdir / str(params.get("sparse_name") or "sparse")
     sparse.mkdir(exist_ok=True)
     fixed = bool(prior and params.get("focal_fixed"))
@@ -1490,6 +1928,8 @@ def run_colmap(
         opts.random_seed = seed
         if fixed:
             opts.ba_refine_focal_length = False
+        if params.get("start_angle_deg"):
+            opts.mapper.init_min_tri_angle = float(params["start_angle_deg"])
         recs = pycolmap.incremental_mapping(
             database_path=db, image_path=image_dir, output_path=out, options=opts
         )
@@ -1512,6 +1952,29 @@ def run_colmap(
     return best
 
 
+#: When the artist gets the hint that this camera is slow and can be skipped.
+#: Nothing stops by itself.
+_SLOW_BASE_S = 300.0
+_SLOW_PER_FRAME_S = 5.0
+
+
+def colmap_stage(line: str, params: dict[str, Any]) -> str:
+    """What a log line of the COLMAP child means for the artist ("" = nothing
+    new): the step it is on, and which try."""
+    tries = max(1, int(params.get("mapping_attempts", 1)))
+    locked = ", lens locked" if params.get("focal_fixed") else ""
+    if "extracting features" in line:
+        return "finding points" + locked
+    if "matching (" in line:
+        return "matching frames" + locked
+    if "mapping seed" in line:
+        seed = int(line.split("mapping seed", 1)[1].split()[0])
+        return f"solving, try {seed + 2} of {tries}{locked}"
+    if "Camera solve: mapping" in line:
+        return f"solving, try 1 of {tries}{locked}"
+    return ""
+
+
 def run_colmap_subprocess(
     workdir: Path,
     image_dir: Path,
@@ -1519,27 +1982,27 @@ def run_colmap_subprocess(
     image_names: list[str],
     params: dict[str, Any],
     timeout_s: float = 0.0,
+    snapshot: Path | None = None,
 ) -> Path:
     """`run_colmap` in a child Python (`colmap_worker`): a native crash
     (pycolmap can segfault in SIFT extraction on long shots) becomes a
     RuntimeError here instead of killing the whole run. Returns the model
-    folder."""
+    folder. With `snapshot` the child also saves the reconstruction there
+    as plain data (`colmap_plain.read_snapshot`)."""
     job = workdir / "colmap_job.json"
     result = workdir / "colmap_result.json"
     result.unlink(missing_ok=True)
-    job.write_text(
-        json.dumps(
-            {
-                "workdir": str(workdir),
-                "image_dir": str(image_dir),
-                "mask_dir": str(mask_dir) if mask_dir is not None else None,
-                "image_names": list(image_names),
-                "params": {k: params[k] for k in _COLMAP_PARAMS if k in params},
-                "result": str(result),
-            }
-        ),
-        encoding="utf-8",
-    )
+    spec: dict[str, Any] = {
+        "workdir": str(workdir),
+        "image_dir": str(image_dir),
+        "mask_dir": str(mask_dir) if mask_dir is not None else None,
+        "image_names": list(image_names),
+        "params": {k: params[k] for k in _COLMAP_PARAMS if k in params},
+        "result": str(result),
+    }
+    if snapshot is not None:
+        spec["snapshot"] = str(snapshot)
+    job.write_text(json.dumps(spec), encoding="utf-8")
     cmd = [sys.executable, "-m", "live_action_aov.passes.camera.colmap_worker", str(job)]
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
     proc = subprocess.Popen(
@@ -1555,7 +2018,7 @@ def run_colmap_subprocess(
 
     def _kill() -> None:
         killed.set()
-        proc.kill()
+        child.end_tree(proc)
 
     timer = threading.Timer(timeout_s, _kill) if timeout_s else None
     if timer is not None:
@@ -1563,13 +2026,16 @@ def run_colmap_subprocess(
     tail: list[str] = []
     try:
         assert proc.stdout is not None
-        for raw in proc.stdout:
-            line = raw.rstrip()
-            if line.startswith("Camera solve:"):
-                _log.info("%s", line)
-            elif line:
-                tail = [*tail[-2:], line]
-        code = proc.wait()
+        with child.guarded(proc):
+            for raw in proc.stdout:
+                line = raw.rstrip()
+                if line.startswith("Camera solve:"):
+                    _log.info("%s", line)
+                    if stage := colmap_stage(line, params):
+                        cancel.tell(stage)
+                elif line:
+                    tail = [*tail[-2:], line]
+            code = proc.wait()
     finally:
         if timer is not None:
             timer.cancel()
@@ -1586,6 +2052,65 @@ def run_colmap_subprocess(
     if "error" in out:
         raise RuntimeError(out["error"])
     return Path(out["model_dir"])
+
+
+def pycolmap_isolated(params: dict[str, Any]) -> bool:
+    """True when this process must not load pycolmap (`colmap_isolate`):
+    by default on a Mac only."""
+    v = params.get("colmap_isolate", "auto")
+    if isinstance(v, str):
+        low = v.strip().lower()
+        if low in ("", "auto"):
+            return sys.platform == "darwin"
+        return low in ("1", "true", "yes", "on")
+    return bool(v)
+
+
+def read_verified_pairs_subprocess(
+    db_path: Path, frame_list: list[tuple[int, str]], min_inliers: int = 30
+) -> list[tuple[int, int, np.ndarray, np.ndarray]]:
+    """`read_verified_pairs` in a child Python (`colmap_worker`), for a
+    process that must not load pycolmap. Same result; any failure of the
+    child is a RuntimeError."""
+    from live_action_aov.passes.camera.colmap_plain import load_pairs
+
+    work = db_path.parent
+    job, result, out = (
+        work / "colmap_pairs_job.json",
+        work / "colmap_pairs_result.json",
+        work / "colmap_pairs.npz",
+    )
+    result.unlink(missing_ok=True)
+    job.write_text(
+        json.dumps(
+            {
+                "mode": "pairs",
+                "db": str(db_path),
+                "frame_list": [[int(f), str(name)] for f, name in frame_list],
+                "min_inliers": int(min_inliers),
+                "pairs": str(out),
+                "result": str(result),
+            }
+        ),
+        encoding="utf-8",
+    )
+    cmd = [sys.executable, "-m", "live_action_aov.passes.camera.colmap_worker", str(job)]
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+    proc = child.run(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+        creationflags=flags,
+    )
+    if proc.returncode != 0 or not result.is_file():
+        tail = " | ".join((proc.stdout or "").strip().splitlines()[-2:])
+        raise RuntimeError(f"COLMAP's matches could not be read (exit {proc.returncode}). {tail}")
+    res = json.loads(result.read_text(encoding="utf-8"))
+    if "error" in res:
+        raise RuntimeError(res["error"])
+    return load_pairs(out)
 
 
 #: SIFT extraction RAM per thread, GB per megapixel of the solve image
@@ -1656,6 +2181,10 @@ def _fov_x_deg(solve: CameraSolve) -> float | None:
     return float(np.degrees(2.0 * np.arctan(intr.width_px / (2.0 * intr.fx_px))))
 
 
+def _fov_text(fov: float | None) -> str:
+    return "undefined" if fov is None else f"{fov:.1f} deg"
+
+
 def sift_threads_for_ram(w: int, h: int, free_gb: float | None, cpus: int) -> int:
     """SIFT threads that fit in `free_gb` (keeping 20 % headroom); at most
     `_SIFT_THREADS_UNKNOWN_RAM` when the free RAM cannot be read."""
@@ -1694,7 +2223,7 @@ def _pick_model(recs: dict[int, Any], out: Path) -> tuple[Any, Path]:
 
 def _no_reconstruction() -> NoReturn:
     raise RuntimeError(
-        "Camera track: no reconstruction. Likely causes: no parallax "
+        f"{_NO_RECONSTRUCTION} Likely causes: no parallax "
         "(locked-off / pure pan), heavy motion blur, or a textureless plate."
     )
 
@@ -1867,6 +2396,7 @@ def build_solve_from_reconstruction(
     total = len(frame_list)
     quality = _quality(per_frame_err, per_frame_count, len(registered), total, intr, extrinsics)
     _apply_verdict(quality, verdict, px_scale, total, metric=False)
+    quality.frames = referee_frames(verdict, frame_list, registered, px_scale, params)
     return CameraSolve(
         shot=ShotRef(),
         backend=BackendInfo(
@@ -2017,6 +2547,7 @@ def build_solve_from_nodal(
     registered = {e.frame for e in extrinsics}
     quality = _quality(per_err, per_count, len(registered), len(frame_list), intr, extrinsics)
     _apply_verdict(quality, verdict, scale, len(frame_list), metric=False)
+    quality.frames = referee_frames(verdict, frame_list, registered, scale, params)
     return CameraSolve(
         shot=ShotRef(),
         backend=BackendInfo(
@@ -2109,6 +2640,7 @@ def build_solve_from_pnp(
     )
     if verdict is not None:
         _apply_verdict(quality, verdict, scale, len(frame_list), metric=True)
+        quality.frames = referee_frames(verdict, frame_list, registered, scale, params)
     return CameraSolve(
         shot=ShotRef(),
         backend=BackendInfo(
@@ -2136,6 +2668,9 @@ def build_solve_from_pnp(
 
 def _image_reprojection_errors(reconstruction: Any, im: Any) -> np.ndarray:
     """Pixel residuals (solve res) of every triangulated observation in `im`."""
+    saved = getattr(im, "reprojection_errors", None)
+    if saved is not None:  # computed next to COLMAP (`colmap_plain`)
+        return np.asarray(saved, dtype=np.float64)
     errs: list[float] = []
     for p2d in im.points2D:
         has = p2d.has_point3D
@@ -2192,6 +2727,36 @@ def _apply_verdict(
     quality.verdict = verdict.verdict
     quality.heldout_error_px = held_plate
     quality.nodal = bool(verdict.nodal)
+
+
+def referee_frames(
+    verdict: Any,
+    frame_list: list[tuple[int, str]],
+    posed: set[int],
+    scale: float,
+    params: dict[str, Any],
+) -> dict[int, RefereeFrame]:
+    """`Quality.frames`: the referee's per-frame result (`verdict`, a
+    `pnp.PnPVerdict` keyed by local frame index at solve resolution) for
+    every frame of `frame_list`, keyed by plate frame, in plate px (solve px
+    x `scale`). `posed`: the plate frames the written camera has a pose on;
+    a frame the referee measured but the camera left out (an unreliable PnP
+    frame) keeps its number and is not `ok`. A frame is `ok` with a pose, a
+    finite error and at least `referee_min_points` points."""
+    min_points = int(params.get("referee_min_points", 20))
+    errs = getattr(verdict, "frame_heldout_px", {}) or {}
+    counts = getattr(verdict, "frame_points", {}) or {}
+    out: dict[int, RefereeFrame] = {}
+    for k, (frame, _name) in enumerate(frame_list):
+        e = errs.get(k)
+        n = int(counts.get(k, 0))
+        px = round(float(e) * scale, 3) if e is not None and math.isfinite(e) else None
+        out[int(frame)] = RefereeFrame(
+            heldout_median_px=px,
+            n_points=n,
+            ok=bool(frame in posed and px is not None and n >= min_points),
+        )
+    return out
 
 
 def _quality(
@@ -2278,11 +2843,13 @@ def world_point_to_gl(xyz: tuple[float, float, float]) -> tuple[float, float, fl
 
 
 def _pycolmap_version() -> str:
+    """pycolmap's version, without loading it just to ask."""
+    loaded: Any = sys.modules.get("pycolmap")
+    if loaded is not None:
+        return str(getattr(loaded, "__version__", "unknown"))
     try:
-        pycolmap: Any = importlib.import_module("pycolmap")  # no usable type stubs
-
-        return str(getattr(pycolmap, "__version__", "unknown"))
-    except ImportError:  # pragma: no cover
+        return importlib.metadata.version("pycolmap")
+    except importlib.metadata.PackageNotFoundError:  # pragma: no cover
         return "unknown"
 
 

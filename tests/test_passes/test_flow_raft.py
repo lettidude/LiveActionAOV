@@ -29,7 +29,7 @@ from live_action_aov.io.channels import (  # noqa: E402
     CH_MOTION_X,
     CH_MOTION_Y,
 )
-from live_action_aov.passes.flow.raft import RAFTPass  # noqa: E402
+from live_action_aov.passes.flow.raft import RAFTPass, _inference_size  # noqa: E402
 
 pytestmark = pytest.mark.slow
 
@@ -45,6 +45,27 @@ def _make_pair(h: int = 64, w: int = 96, shift_x: int = 8) -> np.ndarray:
     a[y0:y1, x0:x1, :] = 0.9
     b[y0:y1, x0 + shift_x : x1 + shift_x, :] = 0.9
     return np.stack([a, b], axis=0)
+
+
+def test_default_size_and_the_previous_one() -> None:
+    assert RAFTPass().params["inference_resolution"] == 1024
+    assert _inference_size(1080, 1920, 1024) == (576, 1024)
+    # 520 on a normal plate is exactly the size used before.
+    for h, w in ((1080, 1920), (1152, 2048), (2160, 3840), (3164, 4448), (1920, 1080), (540, 960)):
+        r = 520 / max(h, w)
+        before = tuple(max(128, int(round(s * r / 8)) * 8) for s in (h, w))
+        assert _inference_size(h, w, 520) == before
+
+
+@pytest.mark.parametrize("plate", [(540, 960), (720, 1000), (1021, 577), (590, 1026), (301, 535)])
+@pytest.mark.parametrize("target", [520, 1024, 4096])
+def test_a_plate_is_never_enlarged(plate: tuple[int, int], target: int) -> None:
+    size = _inference_size(*plate, target)
+    assert all(s <= p and s % 8 == 0 for s, p in zip(size, plate, strict=True))
+
+
+def test_a_tiny_plate_gets_the_smallest_size_raft_can_run() -> None:
+    assert _inference_size(64, 96, 1024) == (128, 128)
 
 
 def test_raft_forward_motion_is_nonzero_on_moving_subject() -> None:
@@ -80,11 +101,12 @@ def test_raft_forward_motion_is_nonzero_on_moving_subject() -> None:
         assert channels[ch].shape == (plate_h, plate_w), f"{ch} wrong shape"
         assert channels[ch].dtype == np.float32
 
-    # Aliases must exactly equal their canonical counterparts.
+    # Nuke aliases: u == x, v == -y (Nuke's y axis points up; motion/back are image space).
     assert np.array_equal(channels[CH_FORWARD_U], channels[CH_MOTION_X])
-    assert np.array_equal(channels[CH_FORWARD_V], channels[CH_MOTION_Y])
+    assert np.array_equal(channels[CH_FORWARD_V], -channels[CH_MOTION_Y])
     assert np.array_equal(channels[CH_BACKWARD_U], channels[CH_BACK_X])
-    assert np.array_equal(channels[CH_BACKWARD_V], channels[CH_BACK_Y])
+    assert np.array_equal(channels[CH_BACKWARD_V], -channels[CH_BACK_Y])
+    assert channels[CH_FORWARD_V].dtype == np.float32
 
     # Forward motion on the square: we shifted +8 px in x, so motion.x should
     # be positive on average inside the moving region.
@@ -145,6 +167,11 @@ def test_raft_run_shot_produces_per_frame_channels_and_artifacts() -> None:
             CH_BACKWARD_V,
         ):
             assert ch in per_frame[f]
+        # run_shot path: same Nuke alias convention (regression: v used to be y-down).
+        assert np.array_equal(per_frame[f][CH_FORWARD_U], per_frame[f][CH_MOTION_X])
+        assert np.array_equal(per_frame[f][CH_FORWARD_V], -per_frame[f][CH_MOTION_Y])
+        assert np.array_equal(per_frame[f][CH_BACKWARD_U], per_frame[f][CH_BACK_X])
+        assert np.array_equal(per_frame[f][CH_BACKWARD_V], -per_frame[f][CH_BACK_Y])
 
     # Endpoint frames have zero motion for the missing direction:
     # frame 1 has no backward pair → back.x/y all zero

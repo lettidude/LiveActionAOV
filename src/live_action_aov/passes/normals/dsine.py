@@ -42,9 +42,12 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core.device import pick_device
 from live_action_aov.core.pass_base import (
     ChannelSpec,
+    DeviceSupport,
     License,
+    MacSupport,
     PassType,
     TemporalMode,
     UtilityPass,
@@ -62,10 +65,14 @@ class DSINEPass(UtilityPass):
         notes=(
             "DSINE (Bae & Davison, Imperial College London, 2024) is under Imperial "
             "College's DSINE software licence: non-commercial, internal or academic "
-            "research only; commercial use needs an agreement with Imperial. It was "
-            "declared MIT here until 2026-11-10, which was wrong. For paid work use "
-            "MoGe-3 normals."
+            "research only; commercial use needs an agreement with Imperial. For paid "
+            "work use MoGe-3 normals."
         ),
+    )
+    device_support = DeviceSupport(
+        devices=("cuda", "mps", "cpu"),
+        mac=MacSupport.MPS_FP32,
+        mac_notes="fp16 is CUDA-only.",
     )
     pass_type = PassType.GEOMETRIC
     temporal_mode = TemporalMode.PER_FRAME
@@ -121,13 +128,15 @@ class DSINEPass(UtilityPass):
         except ImportError as e:
             raise RuntimeError(
                 "DSINE requires the `geffnet` package. "
-                "Install via: pip install live-action-aov[dsine]"
+                "Close the app and run update.bat (update.sh on Linux): it installs what is missing."
             ) from e
         import os
         import sys
         import types
 
         import torch
+
+        from live_action_aov.core.downloads import named_reason
 
         # Upstream DSINE's `hubconf.py` does `from models import dsine;
         # dsine.DSINE()` — but the repo currently ships `models/dsine/` as a
@@ -138,13 +147,14 @@ class DSINEPass(UtilityPass):
         # and cache the repo, (b) adding its path to `sys.path`, and (c)
         # instantiating `DSINE_v02` directly with a minimal args namespace
         # (values mirror `projects/dsine/config.py` defaults).
-        repo_dir = torch.hub._get_cache_or_reload(
-            "baegwangbin/DSINE",
-            force_reload=False,
-            trust_repo=True,
-            verbose=False,
-            skip_validation=True,
-        )
+        with named_reason("DSINE"):
+            repo_dir = torch.hub._get_cache_or_reload(
+                "baegwangbin/DSINE",
+                force_reload=False,
+                trust_repo=True,
+                verbose=False,
+                skip_validation=True,
+            )
         if repo_dir not in sys.path:
             sys.path.insert(0, repo_dir)
         # The DSINE repo uses a bare `from models import dsine` import path,
@@ -178,15 +188,16 @@ class DSINEPass(UtilityPass):
         os.makedirs(ckpt_dir, exist_ok=True)
         ckpt_path = os.path.join(ckpt_dir, "dsine.pt")
         if not os.path.exists(ckpt_path):
-            torch.hub.download_url_to_file(
-                "https://huggingface.co/camenduru/DSINE/resolve/main/dsine.pt",
-                ckpt_path,
-                progress=True,
-            )
+            with named_reason("DSINE"):
+                torch.hub.download_url_to_file(
+                    "https://huggingface.co/camenduru/DSINE/resolve/main/dsine.pt",
+                    ckpt_path,
+                    progress=True,
+                )
         state = torch.load(ckpt_path, map_location="cpu", weights_only=False)
         model.load_state_dict(state["model"], strict=True)
 
-        self._device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self._device = pick_device(self.device_support)
         self._dtype = (
             torch.float16
             if self.params["precision"] == "fp16" and self._device.type == "cuda"

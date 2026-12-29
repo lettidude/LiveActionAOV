@@ -1,5 +1,8 @@
 # Phase 1 — Flow Pass (RAFT) + Temporal Smoother
 
+> **Historical development summary**, written when this phase was finished. LiveActionAOV is now under the
+> Business Source License 1.1: see [LICENSE](../../LICENSE) and [COMMERCIAL.md](../../COMMERCIAL.md).
+
 **Status:** ✅ Complete — awaiting confirmation to begin Phase 2.
 
 **Exit criterion (spec §13.1, Phase 1):**

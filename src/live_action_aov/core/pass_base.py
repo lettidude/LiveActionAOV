@@ -24,12 +24,22 @@ from typing import Any, Literal
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
+from live_action_aov.core import cancel
+
+LicenceLevel = Literal["free", "conditions", "research"]
+
 
 class License(BaseModel):
     """Per-plugin license declaration.
 
-    The CLI license gate reads `commercial_use`; non-commercial passes require
-    `--allow-noncommercial` to run (design §17).
+    Three levels, see `level`:
+
+    - ``free``: paid work is fine (`commercial_use=True`);
+    - ``conditions``: paid work is fine once `conditions` are met
+      (`commercial_use=True`): one line for the artist, with `terms_url`. Shown
+      once in the app, printed by the CLI, written in the header and the report;
+    - ``research``: `commercial_use=False`. The CLI needs `--allow-noncommercial`
+      (design §17) and the app asks before each run.
 
     `commercial_tool_resale` is used to distinguish models like CorridorKey
     where outputs are commercially OK but the tool/inference itself cannot be
@@ -40,6 +50,60 @@ class License(BaseModel):
     commercial_use: bool
     commercial_tool_resale: bool = True
     notes: str = ""
+    conditions: str = ""
+    terms_url: str = ""
+
+    @property
+    def level(self) -> LicenceLevel:
+        if not self.commercial_use:
+            return "research"
+        return "conditions" if self.conditions else "free"
+
+
+class MacSupport(str, Enum):
+    """What a pass is expected to do on an Apple Silicon Mac.
+
+    Expectations, not results: `DeviceSupport.mac_verified` stays False
+    until the pass has been run on a real Mac.
+    """
+
+    MPS = "mps"  # runs on the Apple GPU
+    MPS_FP32 = "mps_fp32"  # runs on the Apple GPU in fp32 only (no fp16 / bf16)
+    CPU = "cpu"  # no GPU model: the same code on any machine
+    CPU_ONLY = "cpu_only"  # a GPU model kept on the CPU on a Mac (Apple GPU off for it)
+    UNAVAILABLE = "unavailable"  # needs CUDA, or too heavy for a Mac
+    UNKNOWN = "unknown"  # not declared (third-party passes)
+
+
+class DeviceSupport(BaseModel):
+    """Per-pass device declaration, read by `core.device.pick_device`,
+    `liveaov doctor` and the GUI submit check.
+
+    `devices`: the torch devices the pass can be placed on, in no order
+    (the order is CUDA, MPS, CPU). The default is what every pass did
+    before Mac support: CUDA, else the CPU.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    devices: tuple[str, ...] = ("cuda", "cpu")
+    mac: MacSupport = MacSupport.UNKNOWN
+    mac_verified: bool = False
+    mac_notes: str = ""
+
+    def mac_label(self) -> str:
+        """One short phrase for the doctor table and the submit dialog."""
+        base = {
+            MacSupport.MPS: "Apple GPU",
+            MacSupport.MPS_FP32: "Apple GPU, fp32",
+            MacSupport.CPU: "CPU (no GPU model)",
+            MacSupport.CPU_ONLY: "CPU on a Mac (Apple GPU off)",
+            MacSupport.UNAVAILABLE: "not available on Mac",
+            MacSupport.UNKNOWN: "unknown",
+        }[self.mac]
+        if self.mac in (MacSupport.UNAVAILABLE, MacSupport.UNKNOWN):
+            return base
+        return base if self.mac_verified else f"{base} (unverified)"
 
 
 class PassType(str, Enum):
@@ -119,6 +183,9 @@ class UtilityPass(ABC):
     vram_estimate_gb_fn: Callable[[int, int], float] = staticmethod(lambda w, h: 0.0)
     model_native_resolution: tuple[int, int] | None = None
     supports_tiling: bool = False
+    # Where the model can run (CUDA / Apple GPU / CPU) and what is expected
+    # on a Mac. Default = CUDA, else the CPU; Mac unknown.
+    device_support: DeviceSupport = DeviceSupport()
     # True for passes that only make sense on the whole plate (a camera
     # solve, the Gaussian splat): the executor refuses them when the shot
     # has a crop, instead of solving from a quarter of the image.
@@ -134,6 +201,12 @@ class UtilityPass(ABC):
     # to window (a generative matte levelled per call): its channels are
     # cross-faded over the first frames after each cut.
     window_crossfade: bool = False
+    # Set by the executor before `run_shot`. `run_notes`: one dict per pass
+    # and run, the same in every window, for what a later window should know
+    # of the earlier ones. `core_range`: the frames this window writes
+    # (without its frames of context); None = all it is given.
+    run_notes: dict[str, Any] | None = None
+    core_range: tuple[int, int] | None = None
 
     # --- Temporal behavior ---
     temporal_mode: TemporalMode = TemporalMode.PER_FRAME
@@ -170,6 +243,25 @@ class UtilityPass(ABC):
         switch outputs off narrows it, so it never smooths a channel another
         pass wrote (MoGe-3 serving only normals next to VDA's Z)."""
         return list(cls.smoothable_channels)
+
+    @classmethod
+    def depth_in_metres(cls, params: dict[str, Any]) -> bool:
+        """True if this configuration writes Z in metres (bigger = farther),
+        not a relative 0 to 1 depth (bigger = nearer)."""
+        return "depth_metric" in cls.provides_artifacts and bool(params.get("emit_depth", True))
+
+    @classmethod
+    def stabilisable_for(cls, params: dict[str, Any]) -> list[str]:
+        """Channels the opt-in window stabiliser touches when this pass sets
+        `stabilise`. The smoothable ones; for a pass with none (video
+        models), its declared image channels (depth, normals, mattes,
+        shading), never confidences or raw copies."""
+        chans = cls.smoothable_for(params)
+        if chans:
+            return chans
+        from live_action_aov.post.temporal_stabilise import default_stabilisable
+
+        return default_stabilisable([c.name for c in cls.produces_channels])
 
     # --- Pass parameters (populated from YAML via `configure`) ---
     params: dict[str, Any]
@@ -218,6 +310,7 @@ class UtilityPass(ABC):
         """
         out: dict[int, dict[str, np.ndarray]] = {}
         for f in range(frame_range[0], frame_range[1] + 1):
+            cancel.stop_point()
             frame, _ = reader.read_frame(f)
             model_in = self.preprocess(frame[None, ...])
             model_out = self.infer(model_in)
@@ -311,6 +404,16 @@ class UtilityPass(ABC):
 
     # --- Convenience ---
     @classmethod
+    def missing_setup(cls, params: dict[str, Any] | None = None) -> str:
+        """Why this pass cannot run on this machine ("" = it can): its own
+        environment or a library that is installed apart is not there. Asked
+        before a run and to mark the pass "not installed" in the GUI, so it
+        must be cheap (no model loading, no network). Model files are checked
+        elsewhere (`models.readiness`)."""
+        del params
+        return ""
+
+    @classmethod
     def declared_license(cls) -> License:
         """Return the license of the *class* (bypasses instance state).
 
@@ -355,8 +458,10 @@ class DisplayTransformParams(BaseModel):
 
 __all__ = [
     "ChannelSpec",
+    "DeviceSupport",
     "DisplayTransformParams",
     "License",
+    "MacSupport",
     "PassProtocolError",
     "PassType",
     "SidecarSpec",

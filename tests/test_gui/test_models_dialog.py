@@ -8,9 +8,11 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 
+from live_action_aov.core.downloads import DownloadError
 from live_action_aov.gui import models_dialog as md
+from live_action_aov.gui.pass_catalog import PASS_CATALOG
 from live_action_aov.models import manager as mm
 
 
@@ -35,7 +37,8 @@ def test_noncommercial_hidden_by_default(
     dlg = md.ModelsDialog(dirs=mm.CacheDirs.from_root(tmp_path))
     ids = _ids_in_table(dlg)
     assert "sam3" in ids and "rvm_mobilenetv3" in ids  # GPL is shown (outputs OK)
-    assert "dsine" not in ids and "normalcrafter" not in ids
+    assert "normalcrafter" in ids  # paid work is fine on conditions
+    assert not {"dsine", "depthcrafter", "svd_xt", "depthpro"} & set(ids)
     dlg._select_default()
     assert set(dlg.selected_ids()) == {m.id for m in mm.load_manifest().default_set()}
 
@@ -78,3 +81,47 @@ def test_inspector_hides_noncommercial_passes(
     monkeypatch.setattr(md, "show_noncommercial", lambda: True)
     panel.apply_noncommercial_visibility()
     assert not panel._model_rows["dsine"].isHidden()
+
+
+def test_normalcrafter_says_it_wants_a_big_card(qapp: QApplication, tmp_path: Path) -> None:
+    """The same words in the Passes tab, the Models window and before a download."""
+    entry = next(e for e in PASS_CATALOG["Normals"] if e.key == "normalcrafter")
+    spec = mm.load_manifest().get("normalcrafter")
+    assert "big card" in entry.note and entry.note == spec.note
+    dlg = md.ModelsDialog(dirs=mm.CacheDirs.from_root(tmp_path))
+    assert any(spec.note in label.text() for label in dlg.findChildren(QLabel))
+    assert any(spec.note in line for line in mm.licence_lines(spec))
+
+
+def test_verify_says_what_is_missing(qapp: QApplication, tmp_path: Path) -> None:
+    """With nothing downloaded it used to say "all files match"."""
+    dlg = md.ModelsDialog(dirs=mm.CacheDirs(tmp_path / "hf", tmp_path / "torch"))
+    dlg._run = lambda fn, after: after(fn(dlg._say))  # type: ignore[method-assign]
+    dlg.set_selected([])
+    dlg._on_verify()
+    last = dlg._log.toPlainText().splitlines()[-1]
+    assert last.startswith("Verify: 0 here and OK")
+    assert "missing (" in last and "match" not in last
+
+
+def test_verify_counts_each_state() -> None:
+    specs = mm.load_manifest().models[:5]
+    states = ("verified", "missing", "broken", "partial", "external")
+    line = mm.verify_summary(mm.ModelStatus(s, st) for s, st in zip(specs, states, strict=True))
+    ids = [s.id for s in specs]
+    assert line == (
+        f"Verify: 1 here and OK, 1 incomplete ({ids[3]}), 1 missing ({ids[1]}), "
+        f"1 damaged ({ids[2]}), 1 not checked from here ({ids[4]})."
+    )
+
+
+def test_a_failed_download_shows_one_plain_sentence() -> None:
+    got: list[str] = []
+
+    def fail(say: object) -> None:
+        raise DownloadError("network", "No connection.")
+
+    worker = md._Worker(fail)
+    worker.done.connect(lambda result, err: got.append(err))
+    worker.run()
+    assert got == ["No connection."]

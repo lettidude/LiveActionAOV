@@ -48,9 +48,11 @@ POSITION_CHANNELS = (CH_P_X, CH_P_Y, CH_P_Z)
 # --- Flow (pixels at plate resolution) ---
 # The spec (§5.1) locks motion.x/y + back.x/y as the canonical names. Nuke's
 # VectorBlur and the wider VFX ecosystem expect the "forward/backward .u/.v"
-# convention, so we also emit those as aliases of the same data — Nuke then
-# auto-wires its motion nodes without the comp artist picking channels
-# manually. Two naming conventions, identical pixel values per channel.
+# convention, so we also emit those as aliases — Nuke then auto-wires its
+# motion nodes without the comp artist picking channels manually.
+# Axis convention: motion.* / back.* are image space (x right, y DOWN, like
+# numpy rows); forward.* / backward.* follow Nuke (u right, v UP), so
+# forward.u == motion.x and forward.v == -motion.y (same for backward/back).
 CH_MOTION_X = "motion.x"
 CH_MOTION_Y = "motion.y"
 CH_BACK_X = "back.x"
@@ -75,6 +77,30 @@ FLOW_CHANNELS = (
     CH_FORWARD_V,
     CH_BACKWARD_U,
     CH_BACKWARD_V,
+)
+
+# Forward-backward error of the flow (opt-in, `fb_residual` on the flow
+# pass): for `motion` at frame f, motion(p) + back_{f+1}(p + motion(p)); for
+# `back`, the same the other way. A vector in plate pixels, 0 where the two
+# directions agree; its length is the error (large = occluded or unreliable).
+CH_MOTION_FB_X = "motion_fb.x"
+CH_MOTION_FB_Y = "motion_fb.y"
+CH_BACK_FB_X = "back_fb.x"
+CH_BACK_FB_Y = "back_fb.y"
+FLOW_FB_CHANNELS = (CH_MOTION_FB_X, CH_MOTION_FB_Y, CH_BACK_FB_X, CH_BACK_FB_Y)
+
+#: Every channel that holds a 2D displacement in pixels (scaled per axis
+#: whenever the image is resampled): `.x` / `.u` = horizontal.
+FLOW_VECTOR_CHANNELS = (
+    CH_MOTION_X,
+    CH_MOTION_Y,
+    CH_BACK_X,
+    CH_BACK_Y,
+    CH_FORWARD_U,
+    CH_FORWARD_V,
+    CH_BACKWARD_U,
+    CH_BACKWARD_V,
+    *FLOW_FB_CHANNELS,
 )
 
 # --- Screen pull (classic chroma key: premult RGBA + alpha) ---
@@ -149,6 +175,18 @@ def mask_channel(label: str) -> str:
     return f"{MASK_PREFIX}{safe or 'object'}"
 
 
+OBJECT_LAYER = "mask_object"
+"""Layer of the per-object soft mattes (`mask_object.<object>`), one channel
+per tracked object, named like its Cryptomatte object (`person_1`)."""
+
+
+def object_channel(name: str) -> str:
+    """`mask_object.<name>` for a Cryptomatte object name (`person_1`), made
+    channel-safe the same way as `mask_channel`."""
+    safe = re.sub(r"[^0-9A-Za-z_]+", "_", name.strip()).strip("_")
+    return f"{OBJECT_LAYER}.{safe or 'object'}"
+
+
 def is_mask_channel(name: str) -> bool:
     """True if `name` follows the `mask.<concept>` semantic-mask convention."""
     return name.startswith(MASK_PREFIX) and len(name) > len(MASK_PREFIX)
@@ -187,6 +225,7 @@ CANONICAL_CHANNEL_ORDER: tuple[str, ...] = (
     *ALBEDO_CHANNELS,
     *IRRADIANCE_CHANNELS,
     *FLOW_CHANNELS,
+    *FLOW_FB_CHANNELS,
     *MATTE_CHANNELS,
     *KEY_CHANNELS,
     *SPLAT_CHANNELS,
@@ -204,6 +243,8 @@ __all__ = [
     "CH_AO",
     "CH_BACKWARD_U",
     "CH_BACKWARD_V",
+    "CH_BACK_FB_X",
+    "CH_BACK_FB_Y",
     "CH_BACK_X",
     "CH_BACK_Y",
     "CH_DEPTH_CONFIDENCE",
@@ -222,6 +263,8 @@ __all__ = [
     "CH_MATTE_B",
     "CH_MATTE_G",
     "CH_MATTE_R",
+    "CH_MOTION_FB_X",
+    "CH_MOTION_FB_Y",
     "CH_MOTION_X",
     "CH_MOTION_Y",
     "CH_NORMALS_CONFIDENCE",
@@ -244,13 +287,17 @@ __all__ = [
     "CRYPTOMATTE_TYPENAME",
     "DEPTH_CHANNELS",
     "FLOW_CHANNELS",
+    "FLOW_FB_CHANNELS",
+    "FLOW_VECTOR_CHANNELS",
     "IRRADIANCE_CHANNELS",
     "KEY_CHANNELS",
     "MASK_PREFIX",
     "MATTE_CHANNELS",
     "NORMAL_CHANNELS",
+    "OBJECT_LAYER",
     "POSITION_CHANNELS",
     "SPLAT_CHANNELS",
     "is_mask_channel",
     "mask_channel",
+    "object_channel",
 ]

@@ -51,9 +51,12 @@ from typing import Any
 
 import numpy as np
 
+from live_action_aov.core import cancel
 from live_action_aov.core.pass_base import (
     ChannelSpec,
+    DeviceSupport,
     License,
+    MacSupport,
     PassType,
     TemporalMode,
     UtilityPass,
@@ -75,6 +78,7 @@ class ScreenPullPass(UtilityPass):
             "— commercial-safe with no provenance caveats."
         ),
     )
+    device_support = DeviceSupport(devices=("cpu",), mac=MacSupport.CPU)
     pass_type = PassType.SEMANTIC
     temporal_mode = TemporalMode.VIDEO_CLIP  # run_shot streams frame-by-frame
     # SCENE-LINEAR input — see module docstring. The executor recognises
@@ -208,6 +212,7 @@ class ScreenPullPass(UtilityPass):
 
         out: dict[int, dict[str, np.ndarray]] = {}
         for f in range(first, last + 1):
+            cancel.stop_point()
             rgb = np.asarray(reader.read_frame(f)[0], dtype=np.float32)[..., :3]
             if not screen:
                 screen = self._detect_screen(rgb)

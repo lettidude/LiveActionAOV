@@ -443,9 +443,9 @@ Shared intermediate: computed once per plate, consumed by everything else.
 ### 10.2 Depth
 
 **Backends** (triage from 8-candidate list):
-- **DepthCrafter** (primary) — video-native, temporally coherent. **License ambiguous** (Apache weights on SVD base; SVD is non-commercial). Treat as non-commercial pending author confirmation.
-- **Depth Pro** (commercial-clean) — metric, sharp edges, Apple ML Research License. Used as metric anchor for Phase 2 scale alignment.
-- **Depth Anything V2** (fallback) — per-frame, relative. Small/Base = Apache; **Large/Giant = CC-BY-NC 4.0**.
+- **DepthCrafter** (primary) — video-native, temporally coherent. **Non-commercial**: Tencent's own licence covers code and weights, research/education only (checked 2026-11-12).
+- **Depth Pro** — metric, sharp edges. Weights under the Apple ML Research licence (research only), so non-commercial. Used as metric anchor for Phase 2 scale alignment.
+- **Depth Anything V2** (fallback) — per-frame, relative. Small = Apache-2.0; **Base/Large/Giant = CC-BY-NC 4.0** (corrected 2026-11-10).
 
 **Skipped**: Marigold (superseded), DepthFM, Geowizard (per-frame diffusion, slow), Metric3D, Sapiens, Lotus-G (revisit for normals joint-output in v2).
 
@@ -459,8 +459,8 @@ Shared intermediate: computed once per plate, consumed by everything else.
 ### 10.3 Normals
 
 **Backends:**
-- **NormalCrafter** (primary) — ICCV 2025, video-native, SVD-based. Same license ambiguity as DepthCrafter. HF model card says Apache 2.0, but built on SVD (non-commercial). Treat as non-commercial pending confirmation.
-- **DSINE** (commercial-safe fallback) — CVPR 2024 Oral, MIT weights on HF. Per-frame ViT. Already has a Nuke integration (vinavfx/DSINE-for-Nuke) — useful reference. Pair with temporal smoother.
+- **NormalCrafter** (primary) — ICCV 2025, video-native, SVD-based. MIT code, Apache-2.0 weights, built on SVD (now the Stability AI Community License). Treated as non-commercial until cleared (updated December 2026: allowed for paid work under the conditions of the Stability AI Community License, see the README).
+- **DSINE** (fallback) — CVPR 2024 Oral. Imperial College licence, non-commercial (corrected 2026-11-10; the HF mirror carries no licence). Per-frame ViT. Already has a Nuke integration (vinavfx/DSINE-for-Nuke) — useful reference. Pair with temporal smoother.
 
 **Skipped**: StableNormal (middle ground, SD license issues), Lotus (v2 candidate for joint depth+normals).
 
@@ -492,7 +492,7 @@ Plate → SAM 3 (detect + track all concepts) → hard masks + IDs
 **Backends:**
 - **SAM 3 / SAM 3.1** (primary detector) — SAM License, commercial OK with restrictions.
 - **MatAnyone 2** (primary refiner, CVPR 2026 Highlight) — NTU S-Lab License 1.0 (**non-commercial**).
-- **RVM** (commercial-safe refiner) — MIT. Older (2021), human-focused, serviceable.
+- **RVM** (refiner) — GPL-3.0 (corrected 2026-11-10): mattes fine for paid work, never bundled. Older (2021), human-focused, serviceable.
 - **SAM 2** alone (alternative primary) — Apache 2.0, if avoiding SAM License entirely.
 
 **Auto-detect strategy (v1)**: curated concept list run against a sample frame, keep above-threshold + above-min-area detections.
@@ -593,7 +593,7 @@ YAML is the source of truth. CLI reads/writes YAML. GUI reads/writes YAML. Anyth
 **Exit**: Nuke VectorBlur works on `motion.x/y`.
 
 ### Phase 2 — Depth + Normals (week 3)
-Commercial-safe fallbacks first (DA V2, DSINE) + smoother integration. Then temporal-native (DepthCrafter, NormalCrafter) + Depth Pro metric.
+Commercial-safe fallbacks first (DA V2, DSINE) + smoother integration (corrected: DSINE is non-commercial). Then temporal-native (DepthCrafter, NormalCrafter) + Depth Pro metric.
 **Exit**: all backends produce valid channels; Nuke Relight works on output.
 
 ### Phase 3 — Matte (week 4)
@@ -713,16 +713,16 @@ Every pass declares license + commercial flag as first-class metadata. CLI refus
 | Model | License | Commercial? |
 |---|---|---|
 | RAFT | BSD-3 | ✅ |
-| DSINE | MIT (weights) | ✅ |
-| Depth Pro | Apple ML Research | ✅ (read terms) |
-| Depth Anything V2 Small/Base | Apache 2.0 | ✅ |
-| Depth Anything V2 Large/Giant | CC-BY-NC 4.0 | ❌ |
-| DepthCrafter | Apache weights / SVD base non-commercial | ⚠️ ambiguous — treat as ❌ pending confirmation |
-| NormalCrafter | Apache weights / SVD base non-commercial | ⚠️ ambiguous — treat as ❌ pending confirmation |
+| DSINE | Imperial College DSINE licence (corrected 2026-11-10) | ❌ |
+| Depth Pro | Apple sample-code licence (code) + Apple ML Research licence (weights, research only) | ❌ |
+| Depth Anything V2 Small | Apache 2.0 | ✅ |
+| Depth Anything V2 Base/Large/Giant | CC-BY-NC 4.0 | ❌ |
+| DepthCrafter | Tencent DepthCrafter licence: research/education only, code and weights (checked 2026-11-12) | ❌ |
+| NormalCrafter | MIT code, Apache-2.0 weights, SVD base (Stability AI Community License) | ⚠️ with conditions (updated December 2026: allowed for paid work under the conditions of the Stability AI Community License, see the README) |
 | SAM 2 | Apache 2.0 | ✅ |
 | SAM 3 / 3.1 | SAM License (custom) | ✅ with restrictions (no military/ITAR) |
 | MatAnyone / MatAnyone 2 | NTU S-Lab License 1.0 | ❌ (business contact available) |
-| RVM | MIT | ✅ |
+| RVM | GPL-3.0 (corrected 2026-11-10) | ✅ for its mattes; never ship it inside a closed bundle |
 | VGGT | Custom (checkpoint permits commercial) | ✅ (verify) |
 | MegaSAM | Apache 2.0 + CC-BY | ✅ |
 | MapAnything | TBD — verify | ⚠️ |
@@ -748,7 +748,7 @@ For traceability, the design decisions made and why:
 8. **Resize + renormalize + intrinsics-scaling per pass type** — prevents the "resolution-dependent results" bug in DSINE-class models.
 9. **Display transform with clip-wide auto-exposure + tonemap + sRGB EOTF** — single exposure avoids flicker in model input.
 10. **GUI viewport with original / transformed / compare modes** — TD must see what the model sees to trust the output.
-11. **License is first-class; commercial-safe fallback path exists for every pass** — DA V2 + DSINE + RVM + RAFT = complete commercial pipeline.
+11. **License is first-class; commercial-safe fallback path exists for every pass** — DA V2 Small + MoGe-3 + SAM 3 + ViTMatte + RAFT = complete commercial pipeline (DSINE is NC, corrected 2026-11-10).
 12. **SAM 3 obsoletes custom orchestrator for matte detection** — one model does detection + segmentation + video tracking with stable IDs.
 13. **Top-N ranking for matte RGBA packing uses flow for motion energy** — reusing the keystone intermediate again.
 14. **VGGT as ambient future capability** — declaring it early means v2 camera pass and v3 scene reconstruction slot in cleanly.
@@ -1138,7 +1138,7 @@ Concretely: our pass writes the alpha hint as a temporary EXR, invokes CorridorK
 
 **Colorspace path**: CorridorKey wants sRGB/Rec.709 linear. Our OCIO layer converts ACEScg/LogC4/etc. → linear Rec.709 as the input to this pass, **skipping the display transform** (no tone mapping — CorridorKey isn't an AI model trained on display-referred data, it's trained on linear synthetic data).
 
-**License gating**: because CorridorKey allows commercial use of outputs but restricts tool resale, the pass declares `commercial_outputs_ok=True, commercial_tool_resale=False`. Our license gate accepts this for studio use without the `--allow-noncommercial` flag. If we ever build a paid SaaS around the utility passes tool and CorridorKey inference is part of that offering, we'd need written permission from Niko/Corridor.
+**License gating**: because CorridorKey allows commercial use of outputs but restricts tool resale, the pass declares `commercial_outputs_ok=True, commercial_tool_resale=False`. Our license gate accepts this for studio use without the `--allow-noncommercial` flag.
 
 ### 21.7 Why this is v2c, not v1
 
@@ -1284,7 +1284,7 @@ v2+ concerns, but worth noting now so v1 doesn't block them:
 
 ## 24. Plugin System — Plugins All the Way Down
 
-Everything is a plugin, from day one. There is no distinction between "built-in" passes and "third-party" passes — the ones we ship are declared identically to ones anyone else writes. This is the architectural unlock for community growth, academic adoption, and eventual commercial plugin marketplaces.
+Everything is a plugin, from day one. There is no distinction between "built-in" passes and "third-party" passes — the ones we ship are declared identically to ones anyone else writes. This is the architectural unlock for community growth and academic adoption.
 
 ### 24.1 Discovery mechanism — Python entry points
 
@@ -1435,17 +1435,6 @@ Plugins run in the same process as core — they can do anything the core can. R
 - **Sandbox mode (v3+)** — run untrusted plugins in subprocess isolation. Complexity vs. value tradeoff; probably not worth building unless we hit a security need.
 
 For v1: trust model is same as pip/npm/any package manager. Users install what they trust, at their own risk. Our README makes this clear.
-
-### 24.8 Business model accommodation
-
-This architecture cleanly supports the "free core + paid plugins" model you mentioned.
-
-- **Core library**: MIT or Apache 2.0. Free forever. Builds trust, enables community, meets VFX open-source expectations.
-- **Paid plugins**: anyone (including us) can publish commercial plugins as standard Python packages. License key checked in plugin's `__init__`, plugin refuses to load without valid key.
-- **Enterprise "pro" distribution**: bundle of core + commercial plugins + enterprise-hardened integrations (Prism/ShotGrid/OpenPype with SSO, audit logs, priority support). Ship as `utility-passes-pro` — same core underneath, just with paid plugins pre-enabled.
-- **Plugin marketplace (v4+, if the tool takes off)**: central registry with paid + free plugins. Stripe integration for licensing. Revenue share with community authors.
-
-None of this requires v1 changes. The entry-points plugin system is the load-bearing architecture; monetization layers on top without core refactor.
 
 ### 24.9 What to do in v1
 
