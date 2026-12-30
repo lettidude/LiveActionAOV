@@ -347,7 +347,7 @@ Every month there is a new model with an amazing demo. These are the ones I kept
 
 Three questions, in this order:
 
-1. **Can you use it on paid work?** The models the tool starts with say yes, except [MoGe-3 since December](#moge-3-changed-its-licence). Where there is a condition, like a revenue limit, the app tells you.
+1. **Can you use it on paid work?** The licences of the models the tool starts with say yes, except [MoGe-3 since December](#moge-3-changed-its-licence). Where there is a condition, like a revenue limit, the app tells you.
 2. **Does it run on your own machine?** Your plates are not mine to send around.
 3. **Does it hold on a moving shot?** One nice frame is easy. Comp needs all of them.
 
@@ -355,10 +355,10 @@ Three questions, in this order:
 |---|---|---|
 | Finding the objects | **SAM 3.1**, or SAM 3 | You ask by name, "person" or "train", and it follows each one through the shot. Meta's licence allows paid work |
 | Soft edges | **LTX-2.5 Alpha** | It is a video model, so it sees the movement: hair and motion blur come out soft. Free under USD 10M of yearly revenue |
-| Soft edges, no ComfyUI | **ViTMatte** | Lighter, nothing extra to set up, free for paid work |
+| Soft edges, no ComfyUI | **ViTMatte** | Lighter, nothing extra to set up, code and weights free for paid work |
 | Depth | **Video Depth Anything** + **MoGe-3** | The first keeps it steady over the shot, the second gives the metres ([its licence changed](#moge-3-changed-its-licence)). Only the Small Depth Anything models are used: the bigger ones are not for paid work |
 | Normals, position | **MoGe-3** | The detail, in hair and faces. [Its licence changed in December](#moge-3-changed-its-licence) |
-| Motion | **RAFT**, or **MegaFlow** | RAFT is solid and quick, MegaFlow is there for fast action. Both free for paid work |
+| Motion | **RAFT**, or **MegaFlow** | RAFT is solid and quick, MegaFlow is there for fast action. RAFT's code and weights are free for paid work, MegaFlow's authors label theirs Apache-2.0 |
 | Camera | **COLMAP** | Not AI: proper photogrammetry, trusted for years. The tool then checks the result for you |
 | The set in 3D | **gsplat** | The Gaussian splat code with a licence that allows paid work. The original research code does not |
 | Albedo | **Marigold V2** | The plate with the lighting taken out, and Apache-2.0. Big and slow, so it is optional: [see below](#albedo-with-marigold-v2-experimental) |
@@ -378,7 +378,7 @@ It is not in the recommended set, and I want to be clear why: it is a very big m
 
 LiveActionAOV is glue and comp sense on top of research that other people published openly. None of these models is ours, none ships inside the installer: each one is downloaded from its makers the first time a pass needs it, under its own licence. If the tool is useful to you, star and cite their work.
 
-| Model | Used here for | Made by | Licence | Paid work |
+| Model | Used here for | Made by | Licence | Paid work (code and weights) |
 |---|---|---|---|---|
 | [SAM 3 / SAM 3.1](https://github.com/facebookresearch/sam3) | finding and tracking the objects | Meta AI (FAIR) | SAM License | yes (no military use; gated download) |
 | [Qwen3.5 4B](https://huggingface.co/Qwen/Qwen3.5-4B) | *Suggest names*, optional, in your [Ollama](https://github.com/ollama/ollama) (MIT) | Qwen team, Alibaba | Apache-2.0 | yes |
@@ -396,6 +396,8 @@ LiveActionAOV is glue and comp sense on top of research that other people publis
 | [Depth Anything V2](https://github.com/DepthAnything/Depth-Anything-V2), [Video Depth Anything](https://github.com/DepthAnything/Video-Depth-Anything) | the default depth (Video Depth Anything, with the metres from MoGe-3), and a per-frame one | the Depth Anything team (HKU, ByteDance) | Apache-2.0 for the **Small** models, the only ones the tool loads | yes |
 | [Cryptomatte](https://github.com/Psyop/Cryptomatte) | the ID matte format | Psyop | BSD-3-Clause | yes |
 | [Robust Video Matting](https://github.com/PeterL1n/RobustVideoMatting) | alternative matte engine | Shanchuan Lin and co-authors, ByteDance | GPL-3.0 | the mattes yes; the model is fetched from its repository and must not be shipped inside a closed bundle |
+
+**Training data is a separate question.** The licences in this table cover the code and the model weights, not the data a model was trained on. That data can have its own terms, and not every maker says what they used. If your client asks about it, check the model's own page or paper before you start.
 
 Powered by Stability AI (NormalCrafter). A copy of the Stability AI Community License and its notice ship with the app, in [`src/live_action_aov/licences/stability_ai_community/`](src/live_action_aov/licences/stability_ai_community/).
 
