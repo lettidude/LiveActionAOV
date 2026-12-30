@@ -303,6 +303,8 @@ class _MarigoldV2BridgeBase(UtilityPass):
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",  # its progress bars are not in the Windows code page
+            errors="replace",
             timeout=float(self.params["timeout_s"]),
             check=False,
         )

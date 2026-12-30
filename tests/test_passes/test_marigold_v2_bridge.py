@@ -8,6 +8,7 @@ depth normalisation, command construction and the missing-env error.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -161,6 +162,21 @@ def test_failed_subprocess_surfaces_tail(tmp_path: Path, monkeypatch: pytest.Mon
         stderr = "boom\nCUDA out of memory"
 
     monkeypatch.setattr(mod.child.subprocess, "run", lambda *a, **k: _Proc())
+    with pytest.raises(RuntimeError, match="CUDA out of memory"):
+        p._run_infer(tmp_path / "in", tmp_path / "out")
+
+
+def test_the_reason_of_a_failure_survives_its_progress_bars(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bars are UTF-8 blocks, and one of their bytes is no character in the
+    Windows code page: the whole text was lost with it."""
+    p = MarigoldV2AlbedoPass(_params(_fake_env(monkeypatch, tmp_path)))
+    code = (
+        "import sys; sys.stderr.buffer.write("
+        "'\\u258f\\u2588\\nCUDA out of memory'.encode('utf-8')); sys.exit(1)"
+    )
+    monkeypatch.setattr(p, "_infer_command", lambda *a: [sys.executable, "-c", code])
     with pytest.raises(RuntimeError, match="CUDA out of memory"):
         p._run_infer(tmp_path / "in", tmp_path / "out")
 
