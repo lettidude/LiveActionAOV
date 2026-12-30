@@ -6,6 +6,16 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Mattes
+- **SAM 3.1 says when other programs hold GPU memory.** The log now warns when they take a good part of
+  the card, with how much, so you can close them before a heavy shot. `sam31_strict_memory: true` (off by
+  default) also takes that memory off the limit, so a shot goes to SAM 3 sooner instead of risking a slow
+  run.
+- **SAM 3.1 names the right cause when memory runs out.** On Windows the log warns before the run when the
+  computer itself (RAM + page file) is short, and the report says whether the card or the computer ran out.
+- **The log keeps SAM 3.1's real error** when a shot goes to SAM 3.
+- **More than one GPU:** the memory check before a SAM 3.1 Max run looks at the card the run uses.
+
 ## [0.13.0] — 2026-12-29
 
 Mattes that keep the small and late people, a steadier depth in metres, part of a shot instead of the

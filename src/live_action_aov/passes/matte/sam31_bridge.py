@@ -28,8 +28,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -116,6 +118,132 @@ def worker_device(
     return ["--device", "cuda"], {"CUDA_VISIBLE_DEVICES": card}
 
 
+# Less than this is a normal desktop: no warning.
+OTHER_PROGRAMS_WARN_GB = 3.0
+
+
+def no_spill_args(device: str = "", strict: bool = False) -> list[str]:
+    """Worker arguments that hold it to the free GPU memory, with a warning
+    when other programs hold a good part of the card.
+
+    The limit is torch's own figure. On Windows that leaves other programs
+    out: their memory can be moved away while they are idle, so a big shot
+    may still fit. `strict`: the driver's figure instead (other programs
+    counted), read here because the worker's environment has torch only.
+    Unreadable = no warning, torch's figure."""
+    from live_action_aov.core.device import cuda_index, empty_cache
+    from live_action_aov.core.vram import card_memory, other_programs_memory
+
+    empty_cache()  # this process's own unused cache is not worth holding
+    index = cuda_index(device) or 0
+    others = other_programs_memory(index)
+    if others is not None and others / 2**30 >= OTHER_PROGRAMS_WARN_GB:
+        _log.warning(
+            "SAM 3.1: other programs hold %.1f GB of the GPU's memory. A heavy shot may run "
+            "slowly or not fit: close them if you can.",
+            others / 2**30,
+        )
+    card = card_memory(index) if strict else None
+    return ["--no-spill"] + ([] if card is None else ["--card-free", str(card[0])])
+
+
+# A progress bar ("47%|####6     | 70/150 [00:16<00:05, 15.72it/s]"): the frame
+# loader writes them to the end of the output, after the error.
+_PROGRESS = re.compile(r"\d+%\|.*\|\s*\d+/\d+|\bit/s\]|\bs/it\]")
+_ERROR_LINE = re.compile(r"^[A-Za-z_][\w.]*(?:Error|Exception|Interrupt)\b(?::|$)")
+
+
+def worker_error(stderr: str) -> str:
+    """The worker's own error first, then the end of its output without the
+    progress bars."""
+    lines = [ln.rstrip() for ln in stderr.replace("\r", "\n").splitlines()]
+    lines = [ln for ln in lines if ln.strip() and not _PROGRESS.search(ln)]
+    found = [ln for ln in lines if _ERROR_LINE.match(ln)]
+    tail = "\n".join(lines)[-1500:]
+    return f"{found[-1][:500]}\n{tail}" if found else tail
+
+
+class _LowestCommit:
+    """The least room Windows had left (RAM + page file) while the worker ran."""
+
+    def __init__(self, every_s: float = 0.5) -> None:
+        self.low: int | None = None
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._watch, args=(every_s,), daemon=True)
+
+    def _watch(self, every_s: float) -> None:
+        from live_action_aov.core import vram
+
+        while True:
+            got = vram.commit_memory()
+            if got is None:
+                return
+            self.low = got[0] if self.low is None else min(self.low, got[0])
+            if self._stop.wait(every_s):
+                return
+
+    def __enter__(self) -> _LowestCommit:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._stop.set()
+        self._thread.join()
+
+
+def _card_total(index: int) -> int | None:
+    try:
+        import torch
+
+        return int(torch.cuda.get_device_properties(index).total_memory)
+    except Exception:
+        return None
+
+
+def warn_if_commit_is_short(device: str = "") -> None:
+    """Windows has to back what a program puts on the card with RAM + page
+    file. Less room there than the card is big: a long shot may be refused."""
+    from live_action_aov.core import vram
+    from live_action_aov.core.device import cuda_index
+
+    commit = vram.commit_memory()
+    card = None if commit is None else _card_total(cuda_index(device) or 0)
+    if commit is None or card is None or commit[0] >= card:
+        return
+    _log.warning(
+        "SAM 3.1: Windows has %.1f GB of memory left to give (RAM + page file), less than the "
+        "card's %.1f GB. A long shot may fail: close programs you don't need, or let Windows "
+        "manage the page file size.",
+        commit[0] / 2**30,
+        card / 2**30,
+    )
+
+
+def _run_worker(cmd: list[str], env: dict[str, str], timeout_s: float, device: str) -> None:
+    """Run the worker, its output in the log; a RuntimeError that starts with
+    the worker's own error when it fails."""
+    warn_if_commit_is_short(device)
+    with _LowestCommit() as commit:
+        try:
+            proc = child.run(
+                cmd, capture_output=True, text=True, timeout=timeout_s, env=env, check=False
+            )
+        except subprocess.TimeoutExpired as e:
+            raise RuntimeError(f"SAM 3.1 took over {timeout_s:.0f} s") from e
+    for line in (proc.stdout or "").splitlines():
+        _log.info("SAM 3.1: %s", line)
+    if proc.returncode != 0:
+        if commit.low is not None:
+            _log.info(
+                "SAM 3.1: Windows had %.1f GB of memory left to give at the lowest point "
+                "(RAM + page file).",
+                commit.low / 2**30,
+            )
+        raise RuntimeError(
+            f"SAM 3.1 worker failed (exit {proc.returncode}): {worker_error(proc.stderr or '')}"
+        )
+
+
 def checkpoint_file(given: str = "") -> str:
     """The SAM 3.1 weights: the file asked for, else the one in the cache, else
     downloaded here. The worker's own environment has no say in certificates
@@ -136,11 +264,13 @@ def run_sam31(
     checkpoint: str = "",
     device: str = "",
     no_spill: bool = False,
+    strict_memory: bool = False,
 ) -> list[Sam31Object]:
     """Track `concepts` through `frames` ((T, H, W, 3) display-referred
     0..1) with SAM 3.1. Masks come back at the frames' resolution.
     `device`: the device the run was asked to use ("" = the default).
-    `no_spill`: hold the worker to the GPU memory free when it starts."""
+    `no_spill`: hold the worker to the GPU memory free when it starts;
+    `strict_memory`: with other programs' memory taken off (`no_spill_args`)."""
     from PIL import Image
 
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "VIRTUAL_ENV"))}
@@ -173,7 +303,7 @@ def run_sam31(
             cmd += ["--checkpoint", checkpoint]
         cmd += device_args
         if no_spill:
-            cmd += ["--no-spill"]
+            cmd += no_spill_args(device, strict_memory)
         _log.info(
             "SAM 3.1: %d frames, concepts %s, seed frame %d%s",
             len(frames),
@@ -181,18 +311,7 @@ def run_sam31(
             seed_local,
             f", device {device}" if device else "",
         )
-        try:
-            proc = child.run(
-                cmd, capture_output=True, text=True, timeout=timeout_s, env=env, check=False
-            )
-        except subprocess.TimeoutExpired as e:
-            raise RuntimeError(f"SAM 3.1 took over {timeout_s:.0f} s") from e
-        for line in (proc.stdout or "").splitlines():
-            _log.info("SAM 3.1: %s", line)
-        if proc.returncode != 0:
-            raise RuntimeError(
-                f"SAM 3.1 worker failed (exit {proc.returncode}): {(proc.stderr or '')[-1500:]}"
-            )
+        _run_worker(cmd, env, timeout_s, device)
         return read_results(odir)
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -294,6 +413,7 @@ def run_sam31_small(
     split_dense: bool = False,
     device: str = "",
     no_spill: bool = False,
+    strict_memory: bool = False,
     info: dict[str, Any] | None = None,
 ) -> list[Sam31Track]:
     """`run_sam31` for small subjects: every seed frame in `seeds` is its own
@@ -313,7 +433,7 @@ def run_sam31_small(
     tile clip to that long side (SAM 3.1 reads about 1008 px and answers
     from low-res masks, so a bigger tile mostly costs memory);
     `device` holds the worker to the run's card and `no_spill` to the GPU
-    memory free when it starts, as in `run_sam31`;
+    memory free when it starts (`strict_memory` too), as in `run_sam31`;
     `free_between` gives the GPU cache back after every session;
     `split_dense`: a tile whose session hit its object cap is tracked again
     as 2x2 smaller tiles (a second worker run, dense tiles only). `info`
@@ -336,6 +456,7 @@ def run_sam31_small(
         "free_between": free_between,
         "device": device,
         "no_spill": no_spill,
+        "strict_memory": strict_memory,
     }
     _log.info(
         "SAM 3.1 (small objects): %d frames, concepts %s, seed frames %s, %d tile(s), "
@@ -426,6 +547,7 @@ def _call_worker(
     free_between: bool,
     device: str = "",
     no_spill: bool = False,
+    strict_memory: bool = False,
 ) -> dict[str, Any]:
     """One worker run on `fdir` + the tile folders; its result.json."""
     n = len(list(fdir.glob("*.jpg")))
@@ -458,7 +580,7 @@ def _call_worker(
     if free_between:
         cmd += ["--free-between"]
     if no_spill:
-        cmd += ["--no-spill"]
+        cmd += no_spill_args(device, strict_memory)
     if not primary:
         cmd += ["--no-primary"]
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "VIRTUAL_ENV"))}
@@ -466,18 +588,7 @@ def _call_worker(
     device_args, device_env = worker_device(device, env)  # same card rule as run_sam31
     cmd += device_args
     env.update(device_env)
-    try:
-        proc = child.run(
-            cmd, capture_output=True, text=True, timeout=timeout_s, env=env, check=False
-        )
-    except subprocess.TimeoutExpired as e:
-        raise RuntimeError(f"SAM 3.1 took over {timeout_s:.0f} s") from e
-    for line in (proc.stdout or "").splitlines():
-        _log.info("SAM 3.1: %s", line)
-    if proc.returncode != 0:
-        raise RuntimeError(
-            f"SAM 3.1 worker failed (exit {proc.returncode}): {(proc.stderr or '')[-1500:]}"
-        )
+    _run_worker(cmd, env, timeout_s, device)
     res: dict[str, Any] = json.loads((odir / "result.json").read_text(encoding="utf-8"))
     _log.info(
         "SAM 3.1: worker %s s, peak VRAM %s GB (torch allocated).",

@@ -168,36 +168,14 @@ def _total_vram_gb(index: int = 0) -> float | None:
         return None
 
 
-def _free_vram_gb() -> tuple[float, float] | None:
-    """(free, total) GB of the first CUDA card as the driver sees it, all
-    processes included, or None when it can't be read. Asks nvidia-smi
-    (no CUDA context of our own); torch when that is missing."""
-    import shutil
-    import subprocess
+def _free_vram_gb(index: int = 0) -> tuple[float, float] | None:
+    """(free, total) GB of a CUDA card as the driver sees it, all processes
+    included, or None when it can't be read. Asks nvidia-smi (no CUDA
+    context of our own); torch when that is missing."""
+    from live_action_aov.core.vram import card_memory, torch_memory
 
-    exe = shutil.which("nvidia-smi")
-    if exe:
-        try:
-            out = subprocess.run(
-                [exe, "--query-gpu=memory.free,memory.total", "--format=csv,noheader,nounits"],
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=False,
-            ).stdout.splitlines()
-            free, total = (float(v) / 1024.0 for v in out[0].split(","))
-            return free, total
-        except Exception:
-            pass
-    try:
-        import torch
-
-        if not torch.cuda.is_available():
-            return None
-        free_b, total_b = torch.cuda.mem_get_info(0)
-        return free_b / 2**30, total_b / 2**30
-    except Exception:
-        return None
+    got = card_memory(index) or torch_memory(index)
+    return None if got is None else (got[0] / 2**30, got[1] / 2**30)
 
 
 def _mask_ram_message(n_inst: int, n_frames: int, h: int, w: int, peak_bytes: int) -> str:
@@ -494,6 +472,11 @@ class SAM3MattePass(UtilityPass):
         # run crawling. "auto" = on when `detector` is "auto" (there is a SAM 3
         # to fall back to), off when SAM 3.1 is asked for by name. false = as before.
         "sam31_no_spill": "auto",
+        # The free memory `sam31_no_spill` goes by. false = torch's figure, with
+        # a warning in the log when other programs hold a good part of the card.
+        # true = what the driver says is free, other programs taken off: a shot
+        # goes to SAM 3 sooner, also when they are idle and could make room.
+        "sam31_strict_memory": False,
         "sam31_python": "",  # its python.exe; "" = $LAOV_SAM31_PYTHON
         "sam31_checkpoint": "",  # "" = sam3.1_multiplex.pt from the HF cache
         "sam31_timeout_s": 3600,
@@ -1201,6 +1184,7 @@ class SAM3MattePass(UtilityPass):
             checkpoint=str(self.params.get("sam31_checkpoint", "") or ""),
             device=forced_device(self.device_support) or "",
             no_spill=sam31_no_spill(self.params),
+            strict_memory=_yes(self.params.get("sam31_strict_memory", False)),
         )
         min_cov = float(self.params.get("sam31_min_peak_coverage", 0.005))
         min_frames = int(self.params.get("sam31_min_frames", 3))
@@ -1274,7 +1258,8 @@ class SAM3MattePass(UtilityPass):
         mode = str(self.params.get("sam31_max_vram_check", "warn")).lower()
         if mode == "off" or n_sessions <= 1:
             return
-        got = _free_vram_gb()
+        card = cuda_index(forced_device(self.device_support))
+        got = _free_vram_gb() if card is None else _free_vram_gb(card)
         if got is None:
             return
         free, total = got
@@ -1389,6 +1374,7 @@ class SAM3MattePass(UtilityPass):
                 checkpoint=str(self.params.get("sam31_checkpoint", "") or ""),
                 device=forced_device(self.device_support) or "",
                 no_spill=sam31_no_spill(self.params),
+                strict_memory=_yes(self.params.get("sam31_strict_memory", False)),
                 **run_kw,
             )
             if tiles:
@@ -2215,7 +2201,7 @@ class SAM3MattePass(UtilityPass):
                 if str(self.params.get("detector", "auto")).lower() != "auto":
                     raise
                 # "auto" promised a result: redo the concepts with SAM 3.
-                _log.warning("SAM 3.1 failed, using SAM 3 for this shot: %s", str(e)[-400:])
+                _log.warning("SAM 3.1 failed, using SAM 3 for this shot: %s", str(e)[:1500])
                 use31 = False
                 self.detector_used = "sam3"
                 self.detector_reason, self.detector_fallback = sam31_failure(str(e))
@@ -3240,6 +3226,13 @@ def _pick_seed_frame(n_frames: int, sample_frame: Any) -> int:
     return n_frames // 2
 
 
+def _yes(value: Any) -> bool:
+    """A setting as a yes/no; from the command line it comes as text."""
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return bool(value)
+
+
 def sam31_no_spill(params: dict[str, Any]) -> bool:
     """`sam31_no_spill` as a yes/no: "auto" holds SAM 3.1 to the free GPU
     memory only when the detector is "auto", where SAM 3 takes over a shot
@@ -3249,15 +3242,24 @@ def sam31_no_spill(params: dict[str, Any]) -> bool:
         text = value.strip().lower()
         if text == "auto":
             return str(params.get("detector", "auto")).strip().lower() == "auto"
-        return text in ("1", "true", "yes", "on")
-    return bool(value)
+    return _yes(value)
 
 
 def sam31_failure(message: str) -> tuple[str, str]:
     """(the run report's engine reason, the fallback reason) for a SAM 3.1
     run that failed and was redone with SAM 3. Out of GPU memory gets a
-    plain sentence: torch's own message is long and its tail says nothing."""
+    plain sentence: torch's own message is long. The driver's bare "CUDA
+    error: out of memory" is not torch hitting the card's limit: it could not
+    get system memory (RAM + page file on Windows) for the run."""
     low = message.lower()
+    if "cuda error: out of memory" in low:
+        return (
+            "the computer was short of memory for SAM 3.1 on this shot",
+            "SAM 3.1 was refused memory by the system, most likely because the computer (not "
+            "the graphics card) was running short: on Windows that is RAM + page file. SAM 3 "
+            "made the mattes instead. Close programs you don't need, or let Windows manage "
+            "the page file size, and run the shot again.",
+        )
     if "out of memory" in low or "outofmemoryerror" in low:
         return (
             "SAM 3.1 ran out of GPU memory on this shot",
@@ -3265,7 +3267,7 @@ def sam31_failure(message: str) -> tuple[str, str]:
             "shots and more objects need more); SAM 3 made the mattes instead. A shorter "
             "frame range or a free card keeps SAM 3.1.",
         )
-    return "SAM 3.1 failed on this shot", message[-300:]
+    return "SAM 3.1 failed on this shot", message[:300]
 
 
 def _mean_or_zero(values: list[float]) -> float:
