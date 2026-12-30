@@ -63,7 +63,7 @@ def pass_readiness(
             st.spec
             for st in mm.statuses(_wanted_models(pass_name), dirs)
             # Another revision in the cache is what the run would load.
-            if st.state in ("missing", "partial") and not st.detail
+            if st.state in ("missing", "partial") and not st.other_revision
         ]
     except Exception:
         return Readiness()
