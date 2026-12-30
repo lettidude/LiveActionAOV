@@ -112,7 +112,7 @@ birefnet = ["timm>=0.9", "einops>=0.4", "kornia>=0.7"]
 # imports `geffnet` (EfficientNet backbone) — without the extra installed,
 # torch.hub raises `Missing dependencies: geffnet` at first load.
 dsine = ["geffnet>=1.0"]
-# MoGe-3 (Microsoft, MIT): metric depth + normals + FOV with a sparse 3D
+# MoGe-3 (Microsoft; code MIT, weights CC BY-NC-SA 4.0 since 2026-12-11): metric depth + normals + FOV with a sparse 3D
 # refiner. Model code is vendored (vendored/moge: upstream pins numpy>=2 and
 # pulls a gradio demo); these are its runtime deps. FlexGEMM is pure Triton
 # (no CUDA build); Triton ships with torch on Linux, triton-windows here.

@@ -410,7 +410,8 @@ def run_shot(
         typer.Option(
             "--depth-backend",
             help="Backend for the semantic `depth` pass. Default: video_depth_steady "
-            "(Apache-2.0 / MIT, commercial OK; metres that hold still over the shot). "
+            "(Apache-2.0 / CC-BY-NC-SA-4.0, metres that hold still over the shot; they come from "
+            "MoGe-3, whose weights are non-commercial since 11 December 2026). "
             "The previous default is `depth_anything_v2`; `moge3` is sharp per frame.",
         ),
     ] = "video_depth_steady",
@@ -418,8 +419,9 @@ def run_shot(
         str,
         typer.Option(
             "--normals-backend",
-            help="Backend for the semantic `normals` pass. Default: moge3 (MIT, "
-            "sharp, per frame). `normalcrafter` (MIT+Apache-2.0+SVD-Community) works on the "
+            help="Backend for the semantic `normals` pass. Default: moge3 "
+            "(CC-BY-NC-SA-4.0, sharp, per frame; its weights are non-commercial since "
+            "11 December 2026). `normalcrafter` (MIT+Apache-2.0+SVD-Community) works on the "
             "whole clip and wants a big card (32 GB class); paid work has conditions, printed "
             "when it runs. `dsine` is lighter, "
             "for research only.",

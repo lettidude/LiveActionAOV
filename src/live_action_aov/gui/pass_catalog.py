@@ -75,8 +75,8 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
         ModelEntry(
             "video_depth_steady",
             "Video Depth Anything - steadier, softer",
-            "Apache-2.0 / MIT",
-            True,
+            "Apache-2.0 / CC-BY-NC-SA-4.0",
+            False,
             ("video_depth_steady",),
             option="Real metres (off: near / far only, no unit)",
             option_off="video_depth_anything",
@@ -94,8 +94,8 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
         ModelEntry(
             "moge3_depth",
             "MoGe-3 - metres, sharp, per frame",
-            "MIT",
-            True,
+            "CC-BY-NC-SA-4.0",
+            False,
             ("moge3",),
         ),
         ModelEntry(
@@ -142,7 +142,9 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
         ),
     ],
     "Normals": [
-        ModelEntry("moge3_normals", "MoGe-3 - sharp, per frame", "MIT", True, ("moge3",)),
+        ModelEntry(
+            "moge3_normals", "MoGe-3 - sharp, per frame", "CC-BY-NC-SA-4.0", False, ("moge3",)
+        ),
         ModelEntry("dsine", "DSINE", "LicenseRef-DSINE-Imperial-NC", False, ("dsine",)),
         ModelEntry(
             "normalcrafter",

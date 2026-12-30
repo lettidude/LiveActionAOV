@@ -6,7 +6,7 @@
 """Steady metric depth: Video Depth Anything's shape over time, in metres.
 
 Video Depth Anything (Small, Apache-2.0) is a video model: its depth is
-steady from frame to frame, but relative (no unit). MoGe-3 (MIT) is a
+steady from frame to frame, but relative (no unit). MoGe-3 is a
 per-frame model: it gives metres and the shot FOV, but its depth moves from
 frame to frame. This pass keeps the first's steadiness and the second's
 metres:
@@ -79,13 +79,14 @@ class SteadyMetricDepthPass(UtilityPass):
     name = "video_depth_steady"
     version = "0.1.0"
     license = License(
-        spdx="Apache-2.0 / MIT",
-        commercial_use=True,
-        commercial_tool_resale=True,
+        spdx="Apache-2.0 / CC-BY-NC-SA-4.0",
+        commercial_use=False,
+        commercial_tool_resale=False,
         notes=(
             "Video Depth Anything Small (relative or metric weights, Apache-2.0) "
-            "aligned to MoGe-3 ViT-L (MIT). Base / Large VDA weights are "
-            "CC-BY-NC-4.0 and never used here."
+            "aligned to MoGe-3 ViT-L, whose weights are CC BY-NC-SA 4.0, non-commercial, "
+            "since 11 December 2026 (the copy used here was published earlier, with an MIT "
+            "label). Base / Large VDA weights are CC-BY-NC-4.0 and never used here."
         ),
     )
     device_support = DeviceSupport(

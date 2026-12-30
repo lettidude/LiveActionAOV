@@ -5,7 +5,7 @@
 
 """MoGe-3 geometry pass: metric depth + normals (+ P via PositionFromDepth).
 
-Backend: Microsoft MoGe-3 ViT-L (`Ruicheng/moge-3-vitl`, MIT; code vendored in
+Backend: Microsoft MoGe-3 ViT-L (`Ruicheng/moge-3-vitl`; weights CC BY-NC-SA 4.0 since 2026-12-11, code MIT; code vendored in
 `vendored/moge`). One forward pass gives a metric point map, depth, normals
 and the camera FOV; MoGe-3's sparse 3D refiner makes the GEOMETRY sharp (no
 halo / double edge around people, which MoGe-2's points have). Its normal
@@ -125,10 +125,14 @@ class MoGe3Pass(UtilityPass):
     name = "moge3"
     version = "0.1.0"
     license = License(
-        spdx="MIT",
-        commercial_use=True,
-        commercial_tool_resale=True,
-        notes="MoGe-3 (Microsoft, 2026). MIT code + weights; DINOv2 backbone Apache-2.0.",
+        spdx="CC-BY-NC-SA-4.0",
+        commercial_use=False,
+        commercial_tool_resale=False,
+        notes=(
+            "MoGe-3 (Microsoft, 2026). Weights: CC BY-NC-SA 4.0, non-commercial, since "
+            "11 December 2026; the copy used here was published earlier, with an MIT label. "
+            "Code MIT, DINOv2 backbone Apache-2.0."
+        ),
     )
     device_support = DeviceSupport(
         mac=MacSupport.UNAVAILABLE,
