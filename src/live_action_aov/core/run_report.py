@@ -357,6 +357,8 @@ class RunReportBuilder:
                 license=str(lic.spdx),
                 commercial=bool(lic.commercial_use),
             )
+            if getattr(cls, "models_used", ""):
+                self.passes[name].extra["models"] = cls.models_used
             if lic.conditions:
                 self.passes[name].extra.update(
                     license_conditions=lic.conditions, license_terms_url=lic.terms_url

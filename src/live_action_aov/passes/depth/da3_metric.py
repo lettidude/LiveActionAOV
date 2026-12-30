@@ -51,6 +51,7 @@ _MEAN, _STD = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
 class DA3MetricPass(MoGe3Pass):
     name = "da3_metric"
     version = "0.1.0"
+    models_used = "Depth Anything 3 (DA3METRIC-LARGE), LiteCalib ViT-L"
     label = "Depth Anything 3"
     lens_label = "LiteCalib"
     license = License(

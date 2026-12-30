@@ -701,8 +701,8 @@ class InspectorPanel(QWidget):
             "font-weight: 700; color: #fff; font-size: 11pt; padding: 4px 0; letter-spacing: 0.5px;"
         )
         passes_hint = QLabel(
-            "Tick what the comp needs. Recommended = the set we run daily "
-            "(mattes, Cryptomatte, metric depth + normals, motion, camera + splat background)."
+            "Tick what the comp needs. Recommended = a good start for most shots (mattes, "
+            "Cryptomatte, metric depth, normals on a big card, motion, camera + splat background)."
         )
         self._recommended_btn = QPushButton("Use the recommended set")
         self._recommended_btn.setToolTip(

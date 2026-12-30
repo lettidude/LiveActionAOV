@@ -77,6 +77,7 @@ _MONO_CHORD = 0.05
 
 class SteadyMetricDepthPass(UtilityPass):
     name = "video_depth_steady"
+    models_used = "Video Depth Anything Small, Depth Anything 3 (DA3METRIC-LARGE), LiteCalib ViT-L"
     version = "0.1.0"
     license = License(
         spdx="Apache-2.0",

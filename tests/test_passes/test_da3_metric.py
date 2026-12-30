@@ -84,6 +84,24 @@ def test_nothing_that_uses_it_is_under_the_moge_licence() -> None:
         assert lic.level == "free" and "MoGe" not in lic.notes, name
 
 
+def test_the_exr_and_the_report_name_the_models_that_run() -> None:
+    from live_action_aov.core.run_report import RunReportBuilder
+
+    reg = get_registry()
+    report = RunReportBuilder.__new__(RunReportBuilder)
+    report.passes = {}
+    for name, model in (
+        ("da3_metric", "DA3METRIC-LARGE"),
+        ("video_depth_steady", "DA3METRIC-LARGE"),
+        ("marigold_v2_normals", "Marigold V2"),
+    ):
+        report.declare(name, reg.get_pass(name))
+        said = report.passes[name].extra["models"]
+        assert model in said and "MoGe" not in said
+    report.declare("flow", reg.get_pass("flow"))
+    assert report.passes["flow"].extra == {}
+
+
 def test_the_revisions_are_the_ones_of_the_manifest() -> None:
     from live_action_aov.models.manager import load_manifest
 

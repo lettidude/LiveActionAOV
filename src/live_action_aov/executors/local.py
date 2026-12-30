@@ -895,6 +895,8 @@ class LocalExecutor(Executor):
                     key = prov_keys[node.name]
                     attrs[f"{METADATA_NAMESPACE}/{key}/model"] = cls.name
                     attrs[f"{METADATA_NAMESPACE}/{key}/version"] = cls.version
+                    if cls.models_used:
+                        attrs[f"{METADATA_NAMESPACE}/{key}/models"] = cls.models_used
                     attrs[f"{METADATA_NAMESPACE}/{key}/license"] = lic.spdx
                     attrs[f"{METADATA_NAMESPACE}/{key}/commercial"] = lic.commercial_use
                     if lic.conditions:

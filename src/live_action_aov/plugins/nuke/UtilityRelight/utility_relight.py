@@ -16,7 +16,7 @@ v1.12 changes:
     by the median depth (a far background no longer blows up the radius).
   - Depth layer falls back to Nuke's `depth` layer (EXR "Z" = depth.Z).
   - Auto-scale ignores sky: skips pixels flagged invalid in
-    depth.confidence and the Z = 10000 m sky of metric (MoGe-3) sidecars,
+    depth.confidence and the Z = 10000 m sky of sidecars in metres,
     and brackets the scene with the 10th-90th percentile of a 7x7 grid.
     Before, one sky sample made the scene 10 km deep (light radius ~3 km).
 
@@ -243,7 +243,7 @@ def _add_user_knobs(group):
 
     text("<b>Normals convention</b> - align the estimator's output with the "
          "Position pass frame. Defaults match every LiveActionAOV normals engine "
-         "(MoGe-3, DSINE, NormalCrafter: OpenGL view-space, flipped into the "
+         "(Marigold V2, NormalCrafter: OpenGL view-space, flipped into the "
          "image-space P frame). If shading looks inverted on some surfaces, "
          "toggle these.")
     k = nuke.Boolean_Knob("n_flip_x", "Flip N.x")
@@ -713,7 +713,7 @@ def _auto_scale(group):
         except Exception:
             W, H = 1920, 1080
 
-        # v1.12: metric sidecars (MoGe-3) put the sky at Z = 10000 m and flag
+        # v1.12: sidecars in metres put the sky at Z = 10000 m and flag
         # it in depth.confidence. Sky samples used to set the scene depth to
         # 10 km (light radius ~3 km): skip pixels the sidecar marks invalid,
         # skip the sky sentinel, and bracket with the 10th-90th percentile

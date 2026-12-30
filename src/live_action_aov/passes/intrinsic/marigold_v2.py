@@ -355,6 +355,7 @@ class MarigoldV2NormalsPass(_MarigoldV2BridgeBase):
     pass_type = PassType.GEOMETRIC
     modality = "normals"
     own_weights = "normals"
+    models_used = "Marigold V2 normals (base: Qwen-Image-Edit-2509)"
 
     produces_channels = [
         ChannelSpec(name=CH_N_X, description="Camera-space normal x (OpenGL), unit-length"),

@@ -208,6 +208,10 @@ class UtilityPass(ABC):
     run_notes: dict[str, Any] | None = None
     core_range: tuple[int, int] | None = None
 
+    # The models behind the pass, when its name does not say it: written in
+    # every EXR (`liveaov/<pass>/models`) and in the run report. "" = nothing.
+    models_used: str = ""
+
     # --- Temporal behavior ---
     temporal_mode: TemporalMode = TemporalMode.PER_FRAME
     temporal_window: int | None = None
@@ -241,7 +245,7 @@ class UtilityPass(ABC):
     def smoothable_for(cls, params: dict[str, Any]) -> list[str]:
         """`smoothable_channels` for this configuration. A pass whose params
         switch outputs off narrows it, so it never smooths a channel another
-        pass wrote (MoGe-3 serving only normals next to VDA's Z)."""
+        pass wrote (a model serving only normals next to VDA's Z)."""
         return list(cls.smoothable_channels)
 
     @classmethod

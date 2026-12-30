@@ -93,8 +93,6 @@ from live_action_aov.passes.normals.dsine import _convert_axes
 from live_action_aov.qc.scale import MIN_STATIC_PX, pair_static, pixel_grid
 from live_action_aov.qc.stability import _valid
 
-_log = logging.getLogger(__name__)
-
 _MISSING_DEPS = (
     "MoGe-3 needs its extra dependencies (FlexGEMM + Triton). "
     "Close the app and run update.bat (update.sh on Linux): it installs what is missing."
@@ -197,6 +195,11 @@ class MoGe3Pass(UtilityPass):
         "smooth": "auto",
     }
 
+    @property
+    def _log(self) -> logging.Logger:
+        """The log lines carry the name of the pass that runs."""
+        return logging.getLogger(type(self).__module__)
+
     def __init__(self, params: dict[str, Any] | None = None) -> None:
         super().__init__(params)
         for k, v in self.DEFAULT_PARAMS.items():
@@ -285,7 +288,7 @@ class MoGe3Pass(UtilityPass):
             return 0
         if slow_refiner(self._device):
             if _NO_REFINER not in self._warnings:
-                _log.warning(_NO_REFINER)
+                self._log.warning(_NO_REFINER)
                 self._warnings.append(_NO_REFINER)
             return 0
         return REFINE_STEPS
@@ -442,7 +445,7 @@ class MoGe3Pass(UtilityPass):
         self.letterbox = box
         x0, y0, cw, ch = box
         if box != (0, 0, w, h):
-            _log.info("%s: letterbox cropped to %dx%d at (%d, %d)", self.label, cw, ch, x0, y0)
+            self._log.info("%s: letterbox cropped to %dx%d at (%d, %d)", self.label, cw, ch, x0, y0)
 
         def run(img: np.ndarray, fov: float | None) -> dict[str, Any]:
             r = self.infer(self.preprocess(img[None, y0 : y0 + ch, x0 : x0 + cw]), fov)
@@ -453,7 +456,7 @@ class MoGe3Pass(UtilityPass):
         )
         fx = cw / (2.0 * math.tan(math.radians(fov) / 2.0))
         self._intrinsics = (fx / w, fx / h, (x0 + cw / 2.0) / w, (y0 + ch / 2.0) / h)
-        _log.info("%s: horizontal FOV %.2f deg (%s)", self.label, fov, self.fov_source)
+        self._log.info("%s: horizontal FOV %.2f deg (%s)", self.label, fov, self.fov_source)
         return sample_imgs, lambda img: run(img, fov)
 
     def depth_at(
@@ -549,7 +552,7 @@ class MoGe3Pass(UtilityPass):
                 f"{self.label}: the camera track's lens (horizontal FOV {raw:.1f} deg) is not a "
                 f"real lens - ignored, {self.lens_label} estimates the FOV"
             )
-            _log.warning(msg)
+            self._log.warning(msg)
             if msg not in self._warnings:
                 self._warnings.append(msg)
         if refused:
@@ -558,7 +561,7 @@ class MoGe3Pass(UtilityPass):
                 f"{self.label}: the camera track is {refused}, so its lens is not used; "
                 f"{self.lens_label} estimates the FOV"
             )
-            _log.warning(msg)
+            self._log.warning(msg)
             if msg not in self._warnings:
                 self._warnings.append(msg)
         return float(np.median(fovs))
