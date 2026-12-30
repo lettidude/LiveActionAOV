@@ -173,7 +173,9 @@ def models_download(
             continue
         try:
             st = mm.download(s, _dirs(root), accepted, progress=_say, show_licence=False)
-            if st.state != "verified":
+            if st.other_revision:
+                console.print(f"[yellow]{s.id}: {st.detail}[/yellow]")
+            elif st.state != "verified":
                 failed += 1
         except Exception as e:
             failed += 1

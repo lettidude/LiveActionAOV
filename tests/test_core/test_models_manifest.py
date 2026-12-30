@@ -324,6 +324,78 @@ def test_status_and_verify(fake: tuple[mm.Manifest, mm.CacheDirs]) -> None:
     assert mm.model_status(man.get("ckpt"), dirs, deep=False).state == "installed"
 
 
+def _hub_with(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Hugging Face without a network: the pinned revision has the file, `main` lost it."""
+    import huggingface_hub
+
+    asked: list[str] = []
+
+    def get(repo: str, name: str, *, revision: str, cache_dir: str, **_: object) -> str:
+        asked.append(revision)
+        assert revision == REV, "only the pinned revision has the file"
+        out = Path(cache_dir) / "models--org--model" / "snapshots" / revision / name
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(HF_BYTES)
+        return str(out)
+
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", get)
+    monkeypatch.setattr(mm, "prepare_hub", lambda: None)
+    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+    return asked
+
+
+GONE = "b" * 40
+
+
+@pytest.mark.parametrize("run_first", [False, True])
+def test_download_works_before_and_after_a_failed_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run_first: bool
+) -> None:
+    """A run that got a 404 leaves `refs/main` on a revision without files. The
+    download has to repair that, or every next run fails again."""
+    asked = _hub_with(monkeypatch)
+    spec = _fake_manifest().get("hfm")
+    dirs = mm.CacheDirs.from_root(tmp_path / "cache")
+    ref = dirs.hf_hub / "models--org--model" / "refs" / "main"
+    if run_first:
+        ref.parent.mkdir(parents=True)
+        ref.write_text(GONE)
+        assert mm.model_status(spec, dirs).state == "missing"
+    st = mm.download(spec, dirs)
+    assert ref.read_text() == REV
+    assert (st.state, st.detail) == ("verified", "")
+    assert asked == [REV]
+
+
+def test_a_lost_main_is_not_shown_as_fine_and_the_download_repairs_it(
+    fake: tuple[mm.Manifest, mm.CacheDirs], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    man, dirs = fake
+    asked = _hub_with(monkeypatch)
+    ref = dirs.hf_hub / "models--org--model" / "refs" / "main"
+    ref.write_text(GONE)
+    for deep in (False, True):
+        st = mm.model_status(man.get("hfm"), dirs, deep=deep)
+        assert st.state == "partial" and "Download it to repair" in st.detail
+    assert mm.download(man.get("hfm"), dirs).state == "verified"
+    assert ref.read_text() == REV and asked == [], "repaired without fetching it again"
+
+
+def test_a_complete_other_revision_is_left_alone_and_never_verified(
+    fake: tuple[mm.Manifest, mm.CacheDirs], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    man, dirs = fake
+    _hub_with(monkeypatch)
+    repo = dirs.hf_hub / "models--org--model"
+    other = repo / "snapshots" / GONE / "sub" / "w.safetensors"
+    other.parent.mkdir(parents=True)
+    other.write_bytes(b"the makers' newer file")
+    (repo / "refs" / "main").write_text(GONE)
+    st = mm.download(man.get("hfm"), dirs)
+    assert st.state == "installed" and st.other_revision == GONE and "runs load" in st.detail
+    assert (repo / "refs" / "main").read_text() == GONE
+
+
 def test_export_import_round_trip(fake: tuple[mm.Manifest, mm.CacheDirs], tmp_path: Path) -> None:
     man, dirs = fake
     pack = tmp_path / "pack"

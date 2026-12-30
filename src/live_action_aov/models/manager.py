@@ -349,6 +349,7 @@ class ModelStatus:
     state: str  # installed | verified | missing | partial | broken | external | not pinned
     files: list[FileStatus] = field(default_factory=list)
     detail: str = ""
+    other_revision: str = ""  # runs load this complete copy, not the pinned one
 
     @property
     def bad(self) -> bool:
@@ -379,6 +380,12 @@ def _other_revision(spec: ModelSpec, dirs: CacheDirs) -> str:
     except OSError:
         return ""
     return rev if rev and rev != spec.revision else ""
+
+
+def _has_files(spec: ModelSpec, dirs: CacheDirs, revision: str) -> bool:
+    """Every file of the model is in the cache at that revision."""
+    snap = _hf_repo_dir(dirs.hf_hub, spec.repo) / "snapshots" / revision
+    return all((snap / f.path).is_file() for f in spec.files)
 
 
 def _external_status(spec: ModelSpec) -> ModelStatus:
@@ -418,10 +425,22 @@ def model_status(spec: ModelSpec, dirs: CacheDirs, deep: bool = False) -> ModelS
         state = "partial"
     detail = ""
     other = _other_revision(spec, dirs)
-    if other:
+    if other and _has_files(spec, dirs, other):
+        # Runs load a copy this app has not checked.
+        if state == "verified":
+            state = "installed"
         detail = (
             f"the cache's main revision is {other[:10]}, not the pinned "
             f"{spec.revision[:10]}: runs load {other[:10]}"
+        )
+        return ModelStatus(spec, state, files, detail, other)
+    if other:
+        # A run asked for a revision whose files are gone (or were never here).
+        if state in ("verified", "installed"):
+            state = "partial"
+        detail = (
+            f"the cache's main revision is {other[:10]}, which is not here: runs cannot "
+            "find the files. Download it to repair this."
         )
     return ModelStatus(spec, state, files, detail)
 
@@ -530,12 +549,16 @@ def check_accepted(specs: Iterable[ModelSpec], accepted: Iterable[str]) -> None:
 
 
 def _write_ref_main(dirs: CacheDirs, spec: ModelSpec) -> None:
-    """Point `refs/main` at the pinned revision when the cache has none, so the
-    passes (which load `main`, cache first) find the files without the network.
-    An existing `main` is never changed."""
-    ref = _hf_repo_dir(dirs.hf_hub, spec.repo) / "refs" / "main"
-    if ref.exists():
+    """Point `refs/main` at the pinned revision, so the passes (which load `main`,
+    cache first) find the files without the network. A `main` whose own files are
+    here is never changed; one that leads to files that are not here is repaired
+    (a run that asked for a model its makers had moved leaves that behind)."""
+    if not _has_files(spec, dirs, spec.revision):
         return
+    other = _other_revision(spec, dirs)
+    if other and _has_files(spec, dirs, other):
+        return
+    ref = _hf_repo_dir(dirs.hf_hub, spec.repo) / "refs" / "main"
     ref.parent.mkdir(parents=True, exist_ok=True)
     ref.write_text(spec.revision, encoding="utf-8")
 
@@ -687,7 +710,10 @@ def _fetch(
             for f in bad:
                 fetch(f, again=True)
             st = model_status(spec, dirs, deep=True)
-        _write_ref_main(dirs, spec)
+        if st.state != "broken":
+            _write_ref_main(dirs, spec)
+            if st.detail:  # what it said about `main` may be repaired now
+                st = model_status(spec, dirs, deep=True)
     else:
         url = str(spec.source["url"])
         for f in need:
