@@ -245,7 +245,7 @@ Shots on the left, the plate in the middle, passes, masks, colour and output on 
   <img src="docs/img/models-window.jpg" alt="The Models window: every model with its size, its licence, whether it is fine for commercial use, and whether it is installed" width="900">
 </p>
 
-Prefer scripts? `liveaov run-shot <plate> -p matte,depth,normals,flow_megaflow,camera_pycolmap --out <folder>` does the same from a terminal or a farm.
+Prefer scripts? `liveaov run-shot <plate> -p matte,depth,normals,flow,camera_pycolmap --out <folder>` does the same from a terminal or a farm.
 
 ### Where it lands
 
@@ -360,7 +360,7 @@ Three questions, in this order:
 | Soft edges, no ComfyUI | **ViTMatte** | Lighter, nothing extra to set up, code and weights free for paid work |
 | Depth | **Video Depth Anything** + **MoGe-3** | The first keeps it steady over the shot, the second gives the metres ([its licence changed](#moge-3-changed-its-licence)). Only the Small Depth Anything models are used: the bigger ones are not for paid work |
 | Normals, position | **MoGe-3** | The detail, in hair and faces. [Its licence changed in December](#moge-3-changed-its-licence) |
-| Motion | **RAFT**, or **MegaFlow** | RAFT is solid and quick, MegaFlow is there for fast action. RAFT's code and weights are free for paid work, MegaFlow's authors label theirs Apache-2.0 |
+| Motion | **RAFT**, or **MegaFlow** | RAFT is solid and quick, MegaFlow is there for fast action. RAFT's code and weights are free for paid work. For MegaFlow, check with its authors first |
 | Camera | **COLMAP** | Not AI: proper photogrammetry, trusted for years. The tool then checks the result for you |
 | The set in 3D | **gsplat** | The Gaussian splat code with a licence that allows paid work. The original research code does not |
 | Albedo | **Marigold V2** | The plate with the lighting taken out, and Apache-2.0. Big and slow, so it is optional: [see below](#albedo-with-marigold-v2-experimental) |
@@ -392,7 +392,7 @@ LiveActionAOV is glue and comp sense on top of research that other people publis
 | [NormalCrafter](https://github.com/Binyr/NormalCrafter) | alternative normals, over the whole clip | Yanrui Bin and co-authors | labelled Apache-2.0 (weights), MIT (code); its base model, Stable Video Diffusion, follows the [Stability AI Community License](https://stability.ai/community-license) | yes under USD 1M of yearly revenue, after a free registration with Stability AI; a Stability AI licence above |
 | [Marigold V2](https://github.com/huawei-bayerlab/marigold-v2) | albedo, and depth through glass and water; optional, experimental | Huawei Bayer Lab, EPFL, University of Bologna | Apache-2.0, also its base model, [Qwen-Image-Edit-2509](https://huggingface.co/Qwen/Qwen-Image-Edit-2509) (Alibaba) | yes |
 | [RAFT](https://github.com/princeton-vl/RAFT) | motion vectors | Princeton Vision & Learning Lab | BSD-3-Clause | yes |
-| [MegaFlow](https://github.com/cvg/megaflow) | motion on fast action | ETH Zurich, Computer Vision and Geometry Lab | Apache-2.0 | yes |
+| [MegaFlow](https://github.com/cvg/megaflow) | motion on fast action | ETH Zurich, Computer Vision and Geometry Lab | Apache-2.0 (as labelled by its authors) | check with the authors |
 | [COLMAP](https://github.com/colmap/colmap) / pycolmap | camera track | Johannes Schönberger and contributors, ETH Zurich and UNC Chapel Hill | BSD-3-Clause | yes |
 | [gsplat](https://github.com/nerfstudio-project/gsplat) | splat background | the nerfstudio project | Apache-2.0 | yes |
 | [Depth Anything V2](https://github.com/DepthAnything/Depth-Anything-V2), [Video Depth Anything](https://github.com/DepthAnything/Video-Depth-Anything) | the default depth (Video Depth Anything, with the metres from MoGe-3), and a per-frame one | the Depth Anything team (HKU, ByteDance) | Apache-2.0 for the **Small** models, the only ones the tool loads | yes |
