@@ -66,7 +66,7 @@ class DSINEPass(UtilityPass):
             "DSINE (Bae & Davison, Imperial College London, 2024) is under Imperial "
             "College's DSINE software licence: non-commercial, internal or academic "
             "research only; commercial use needs an agreement with Imperial. For paid "
-            "work use MoGe-3 normals."
+            "work use Marigold V2 or NormalCrafter."
         ),
     )
     device_support = DeviceSupport(

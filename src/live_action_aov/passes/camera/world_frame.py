@@ -7,7 +7,7 @@
 Off by default (`world_frame: off`). When on, the camera pass moves its
 solve (camera path and points) into one world shared by every shot:
 
-- **metric scale**: the depth pass's metric estimate (MoGe-3) against the
+- **metric scale**: the depth pass's metric estimate (Depth Anything 3) against the
   solved distance of the static solve points, frame by frame, the median
   over the sampled frames; or an artist's known distance, which wins;
 - **up and ground**: the biggest horizontal plane under the camera is the

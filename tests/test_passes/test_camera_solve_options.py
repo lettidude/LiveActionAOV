@@ -42,9 +42,9 @@ _SENSOR = 6560 * 8.25 / 1000.0  # 54.12 mm
 
 
 @pytest.fixture(autouse=True)
-def _no_moge(monkeypatch: pytest.MonkeyPatch) -> None:
+def _no_depth_model(monkeypatch: pytest.MonkeyPatch) -> None:
     def unavailable(self: Any, img: np.ndarray) -> tuple[np.ndarray, float]:
-        raise RuntimeError("MoGe-3 not used in these tests")
+        raise RuntimeError("no depth model in these tests")
 
     monkeypatch.setattr(PyColmapCameraPass, "_anchor_depth", unavailable)
 

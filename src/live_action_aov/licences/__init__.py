@@ -28,6 +28,7 @@ class Terms:
     points: tuple[str, ...]  # the first-use note: what to do
     attribution: str  # shown where the model is listed
     folder: str  # its folder in this package
+    link_text: str = "Register or read more"  # what `url` is for
 
     def file(self, name: str) -> Path:
         return Path(str(files(__name__).joinpath(self.folder, name)))
@@ -53,4 +54,19 @@ STABILITY = Terms(
     folder="stability_ai_community",
 )
 
-__all__ = ["STABILITY", "Terms"]
+MEGAFLOW = Terms(
+    name="Apache License 2.0 (as labelled by MegaFlow's authors)",
+    line="Labelled Apache-2.0 by its authors. Check with them before paid work",
+    url="https://github.com/cvg/megaflow",
+    intro="MegaFlow's authors label its code and weights Apache-2.0. In short:",
+    points=(
+        "Research, personal work and tests: go ahead.",
+        "Paid work: check with the authors first.",
+        "RAFT, the other motion model in the list, is free for paid work.",
+    ),
+    attribution="MegaFlow by the Computer Vision and Geometry Lab, ETH Zurich",
+    folder="megaflow",
+    link_text="The authors' page",
+)
+
+__all__ = ["MEGAFLOW", "STABILITY", "Terms"]

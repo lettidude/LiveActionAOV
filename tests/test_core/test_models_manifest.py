@@ -78,13 +78,15 @@ def test_manifest_names_only_registered_passes() -> None:
 
 
 def test_licences_agree_with_the_passes() -> None:
-    """A model may not be more permissive than the pass that runs it."""
+    """A pass is as strict as the strictest model it loads: a non-commercial pass has
+    a non-commercial model, and a pass without one is not held back by its models."""
     registry = get_registry()
-    for s in mm.load_manifest().models:
+    models = mm.load_manifest().models
+    for s in models:
         for p in s.passes:
             lic = registry.get_pass(p).declared_license()
             if not lic.commercial_use:
-                assert not s.licence.commercial, (s.id, p)
+                assert any(not m.licence.commercial for m in models if p in m.passes), p
             if lic.spdx.upper().startswith("GPL"):
                 assert s.licence.copyleft, (s.id, p)
 
@@ -100,11 +102,55 @@ def test_default_set_is_commercial_safe_and_covers_prefetch_default() -> None:
     assert set(_DEFAULT_PREFETCH) <= default_passes, set(_DEFAULT_PREFETCH) - default_passes
 
 
+def test_megaflow_is_not_in_the_default_set_but_stays_available() -> None:
+    from live_action_aov.cli.app import _DEFAULT_PREFETCH
+    from live_action_aov.models.readiness import _wanted_models
+
+    m = mm.load_manifest()
+    default = {s.id for s in m.default_set()}
+    assert "raft_large" in default, "motion still works out of the box"
+    assert not {"megaflow", "resnet34_imagenet"} & default
+    assert "flow_megaflow" not in _DEFAULT_PREFETCH and "flow" in _DEFAULT_PREFETCH
+    # Nothing in the default set is left without its backbone.
+    assert m.get("resnet34_imagenet").passes == ("flow_megaflow",)
+    # Picked by hand, both files are known and can be fetched.
+    assert {s.id for s in _wanted_models("flow_megaflow")} == {"megaflow", "resnet34_imagenet"}
+    assert all(s.downloadable and not s.licence.restricted for s in _wanted_models("flow_megaflow"))
+
+
+def test_megaflow_has_the_same_terms_everywhere() -> None:
+    from live_action_aov.licences import MEGAFLOW
+
+    spec = mm.load_manifest().get("megaflow")
+    declared = get_registry().get_pass("flow_megaflow").declared_license()
+    assert declared.level == "conditions" and declared.spdx == "Apache-2.0"
+    assert spec.licence.conditions == declared.conditions == MEGAFLOW.line
+    assert spec.licence.terms_url == declared.terms_url == MEGAFLOW.url
+    assert (spec.licence.attribution, spec.licence.folder) == (
+        MEGAFLOW.attribution,
+        MEGAFLOW.folder,
+    )
+    text = "\n".join(mm.licence_lines(spec))
+    assert "Apache-2.0" in text and "Check with them before paid work" in text
+    assert "commercial OK" not in text
+    for name in ("LICENSE.txt", "NOTICE.txt"):
+        assert "Apache License" in MEGAFLOW.file(name).read_text(encoding="utf-8")
+
+
 def test_restricted_models_are_counted() -> None:
     m = mm.load_manifest()
     restricted = {s.id for s in m.models if s.licence.restricted}
-    assert {"dsine", "rvm_mobilenetv3", "depthcrafter", "svd_xt", "depthpro"} <= restricted
-    assert not ({"sam3", "moge3_vitl", "raft_large", "normalcrafter"} & restricted)
+    assert {
+        "dsine",
+        "rvm_mobilenetv3",
+        "depthcrafter",
+        "svd_xt",
+        "depthpro",
+        "moge3_vitl",
+    } <= restricted
+    free = {"sam3", "da3metric_large", "litecalib_vitl", "raft_large", "normalcrafter"}
+    assert not (free & restricted)
+    assert not [s.id for s in m.models if s.default_set and s.licence.restricted]
 
 
 def test_depthcrafter_weights_have_the_licence_the_pass_declares() -> None:
@@ -189,9 +235,9 @@ def test_prefetch_all_skips_noncommercial_and_gpl() -> None:
 
     registry = get_registry()
     restricted = {n for n in _real_passes() if _restricted_licence(registry.get_pass(n))}
-    assert {"dsine", "rvm_refiner", "depthcrafter", "depthpro"} <= restricted
+    assert {"dsine", "rvm_refiner", "depthcrafter", "depthpro", "moge3"} <= restricted
     assert "normalcrafter" not in restricted
-    assert not ({"sam3_matte", "moge3", "flow"} & restricted)
+    assert not ({"sam3_matte", "da3_metric", "video_depth_steady", "flow"} & restricted)
 
 
 def test_cli_models_list_runs(tmp_path: Path) -> None:
@@ -287,6 +333,78 @@ def test_status_and_verify(fake: tuple[mm.Manifest, mm.CacheDirs]) -> None:
     (dirs.torch_hub / "checkpoints" / "c.pth").write_bytes(b"X" * len(CKPT_BYTES))
     assert mm.model_status(man.get("ckpt"), dirs, deep=True).state == "broken"
     assert mm.model_status(man.get("ckpt"), dirs, deep=False).state == "installed"
+
+
+def _hub_with(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Hugging Face without a network: the pinned revision has the file, `main` lost it."""
+    import huggingface_hub
+
+    asked: list[str] = []
+
+    def get(repo: str, name: str, *, revision: str, cache_dir: str, **_: object) -> str:
+        asked.append(revision)
+        assert revision == REV, "only the pinned revision has the file"
+        out = Path(cache_dir) / "models--org--model" / "snapshots" / revision / name
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(HF_BYTES)
+        return str(out)
+
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", get)
+    monkeypatch.setattr(mm, "prepare_hub", lambda: None)
+    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+    return asked
+
+
+GONE = "b" * 40
+
+
+@pytest.mark.parametrize("run_first", [False, True])
+def test_download_works_before_and_after_a_failed_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run_first: bool
+) -> None:
+    """A run that got a 404 leaves `refs/main` on a revision without files. The
+    download has to repair that, or every next run fails again."""
+    asked = _hub_with(monkeypatch)
+    spec = _fake_manifest().get("hfm")
+    dirs = mm.CacheDirs.from_root(tmp_path / "cache")
+    ref = dirs.hf_hub / "models--org--model" / "refs" / "main"
+    if run_first:
+        ref.parent.mkdir(parents=True)
+        ref.write_text(GONE)
+        assert mm.model_status(spec, dirs).state == "missing"
+    st = mm.download(spec, dirs)
+    assert ref.read_text() == REV
+    assert (st.state, st.detail) == ("verified", "")
+    assert asked == [REV]
+
+
+def test_a_lost_main_is_not_shown_as_fine_and_the_download_repairs_it(
+    fake: tuple[mm.Manifest, mm.CacheDirs], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    man, dirs = fake
+    asked = _hub_with(monkeypatch)
+    ref = dirs.hf_hub / "models--org--model" / "refs" / "main"
+    ref.write_text(GONE)
+    for deep in (False, True):
+        st = mm.model_status(man.get("hfm"), dirs, deep=deep)
+        assert st.state == "partial" and "Download it to repair" in st.detail
+    assert mm.download(man.get("hfm"), dirs).state == "verified"
+    assert ref.read_text() == REV and asked == [], "repaired without fetching it again"
+
+
+def test_a_complete_other_revision_is_left_alone_and_never_verified(
+    fake: tuple[mm.Manifest, mm.CacheDirs], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    man, dirs = fake
+    _hub_with(monkeypatch)
+    repo = dirs.hf_hub / "models--org--model"
+    other = repo / "snapshots" / GONE / "sub" / "w.safetensors"
+    other.parent.mkdir(parents=True)
+    other.write_bytes(b"the makers' newer file")
+    (repo / "refs" / "main").write_text(GONE)
+    st = mm.download(man.get("hfm"), dirs)
+    assert st.state == "installed" and st.other_revision == GONE and "runs load" in st.detail
+    assert (repo / "refs" / "main").read_text() == GONE
 
 
 def test_export_import_round_trip(fake: tuple[mm.Manifest, mm.CacheDirs], tmp_path: Path) -> None:
@@ -459,5 +577,5 @@ def test_a_pack_carries_the_licence_copy_of_a_model_with_terms(
         assert (pack / "LICENSES" / f"laov_T_{name}").read_bytes() == (
             STABILITY.file(name).read_bytes()
         )
-    assert "yes, with conditions. Do this (t)" in (pack / "LICENSES" / "laov_T.txt").read_text()
+    assert "on conditions. Do this (t)" in (pack / "LICENSES" / "laov_T.txt").read_text()
     assert json.loads((pack / "MANIFEST.json").read_text())["licences"]["T"]["commercial"] is True

@@ -110,12 +110,16 @@ class PyColmapCameraPass(UtilityPass):
         spdx="BSD-3-Clause",
         commercial_use=True,
         commercial_tool_resale=True,
-        notes="pycolmap / COLMAP are BSD-3-Clause (SIFT patent expired 2020).",
+        notes=(
+            "pycolmap / COLMAP are BSD-3-Clause (SIFT patent expired 2020). The depth fallback "
+            "(`pnp_fallback`) and `world_frame` use Depth Anything 3 metric and LiteCalib, both "
+            "Apache-2.0."
+        ),
     )
     device_support = DeviceSupport(
         devices=("cpu",),
         mac=MacSupport.CPU,
-        mac_notes="The COLMAP solve runs on the CPU. The PnP fallback needs MoGe-3: not on Mac.",
+        mac_notes="The COLMAP solve runs on the CPU. The PnP fallback is not tried on a Mac yet.",
     )
     pass_type = PassType.CAMERA
     temporal_mode = TemporalMode.VIDEO_CLIP
@@ -206,7 +210,7 @@ class PyColmapCameraPass(UtilityPass):
         # camera (`camera/<shot>_sfm_masks/`) and stops before COLMAP; a
         # later camera-only run with `masks_dir` set to that folder solves.
         # That run stays on the CPU unless SfM and the nodal solve both fail:
-        # the depth-anchored PnP fallback loads MoGe-3 (`pnp_fallback: False`
+        # the depth-anchored PnP fallback loads DA3 (`pnp_fallback: False`
         # keeps it CPU-only).
         "split_step": "off",
         "masks_dir": None,
@@ -215,7 +219,7 @@ class PyColmapCameraPass(UtilityPass):
         "haperture_mm": 24.892,
         # Horizontal FOV range (degrees) of a real lens. A focal outside it
         # (a solver that went wrong) is rejected: SfM's goes to the
-        # fallbacks, a partial solve's is not handed to PnP (MoGe-3's FOV
+        # fallbacks, a partial solve's is not handed to PnP (LiteCalib's FOV
         # instead), a camera that still has one is marked FAILED. None = off.
         "lens_fov_x_deg_range": PLAUSIBLE_FOV_X_DEG,
         # No parallax (tripod pan / tilt, or a locked-off camera): COLMAP's
@@ -228,7 +232,7 @@ class PyColmapCameraPass(UtilityPass):
         "nodal_min_motion": 0.03,
         # Neither fits (fast handheld action: COLMAP registers a handful of
         # frames, the camera translates): depth-anchored PnP
-        # (passes/camera/pnp.py) - MoGe-3 depth of the middle frame + its
+        # (passes/camera/pnp.py) - DA3 depth of the middle frame + its
         # corners tracked through the shot. Judged on held-out points
         # (every `pnp_holdout_every`-th one never enters the solve): GOOD /
         # WEAK limits are fractions of the image width. A FAILED camera is
@@ -244,7 +248,7 @@ class PyColmapCameraPass(UtilityPass):
         # Per-frame referee in the camera json (`quality.frames`): a frame is
         # `ok` when the referee tested it with at least this many points.
         "referee_min_points": 20,
-        "pnp_fov_x_deg": None,  # horizontal FOV of the plate; None = MoGe-3's estimate
+        "pnp_fov_x_deg": None,  # horizontal FOV of the plate; None = LiteCalib's estimate
         "pnp_max_corners": 6000,
         # FOV sweep x0.85..x1.15 scored on held-out points (skipped when
         # pnp_fov_x_deg pins the FOV); depth gate on the anchor points and
@@ -268,7 +272,7 @@ class PyColmapCameraPass(UtilityPass):
         "keep_workdir": False,
         # Vendor-style world (passes/camera/world_frame.py): "off" (default,
         # the camera stays in the solve's own frame) | "auto": metric scale
-        # from MoGe-3 on `world_samples` frames, ground at Y = 0, +Y up,
+        # from DA3 on `world_samples` frames, ground at Y = 0, +Y up,
         # origin under the camera at the reference frame, looking down -Z.
         "world_frame": "off",
         "world_units": "m",  # "m" | "cm"
@@ -455,8 +459,8 @@ class PyColmapCameraPass(UtilityPass):
             failure, prior_extra, frame_list, plate_wh, solve_wh, image_dir, mask_dir
         )
         if (self._solve is None or short) and self.params.get("pnp_fallback", True):
-            # COLMAP's focal from a partial solve beats MoGe-3's single-frame
-            # FOV (often 20-35 % wide on real plates) - when it is a lens.
+            # COLMAP's focal from a partial solve beats an estimate from a single
+            # frame - when it is a lens.
             self._pnp_fov_hint, self._pnp_fov_rejected = sfm_fov, None
             if self._lens_prior is not None:  # the lens itself beats both
                 self._pnp_fov_hint = self._lens_prior.fov_x_deg()
@@ -465,7 +469,7 @@ class PyColmapCameraPass(UtilityPass):
                 self._pnp_fov_hint, self._pnp_fov_rejected = None, sfm_fov
                 _log.warning(
                     "Camera solve: the partial solve's focal is not handed to PnP; "
-                    "PnP uses MoGe-3's FOV estimate."
+                    "PnP uses LiteCalib's FOV estimate."
                 )
             cancel.tell("next try: from the depth")
             pnp_solve = self._solve_pnp(reader, frame_list, plate_wh, solve_wh, image_dir, mask_dir)
@@ -503,7 +507,7 @@ class PyColmapCameraPass(UtilityPass):
     def emit_artifacts(self) -> dict[str, dict[int, Any]]:
         if self._solve is None or not self._solve.extrinsics:
             return {}
-        # The camera's lens range goes with it: MoGe-3 judges its focal alike.
+        # The camera's lens range goes with it: the depth pass judges its focal alike.
         self._solve._lens_fov_x_deg_range = self._lens_bounds()
         # Shot-level artifact, stored under the first solved frame.
         return {"camera_solve": {self._solve.extrinsics[0].frame: self._solve}}
@@ -738,13 +742,17 @@ class PyColmapCameraPass(UtilityPass):
             )
 
     def _world_samples(self, reader: Any, people: bool = False) -> list[Any]:
-        """MoGe-3 depth + normals on `world_samples` solved frames (model
-        loaded once, FOV pinned to the solve), with COLMAP's static masks and,
-        with `people`, the SAM "person" masks of each sampled frame."""
+        """DA3 depth, and normals made from it, on `world_samples` solved frames
+        (model loaded once, FOV pinned to the solve), with COLMAP's static masks
+        and, with `people`, the SAM "person" masks of each sampled frame."""
         import cv2
 
         from live_action_aov.passes.camera.world_frame import DepthSample
-        from live_action_aov.passes.normals.moge3 import MoGe3Pass
+        from live_action_aov.passes.depth.da3_metric import (
+            REFERENCE_EDGE,
+            DA3MetricPass,
+            normals_from_depth,
+        )
 
         assert self._solve is not None
         solved = sorted(e.frame for e in self._solve.extrinsics)
@@ -754,21 +762,24 @@ class PyColmapCameraPass(UtilityPass):
         )
         names = dict(self._frame_list)
         fov = _fov_x_deg(self._solve)
-        moge = MoGe3Pass({})
+        da3 = DA3MetricPass({"input_long_edge": REFERENCE_EDGE})
         out = []
         try:
             for f in pick:
                 img, _ = reader.read_frame(f)
-                r = moge.infer(moge.preprocess(np.asarray(img)[None]), fov)
+                r = da3.infer(da3.preprocess(np.asarray(img)[None]), fov)
+                depth = r["depth"]
                 static = None
                 if self._mask_dir is not None and f in names:
                     png = self._mask_dir / f"{names[f]}.png"
                     m = cv2.imread(str(png), cv2.IMREAD_GRAYSCALE) if png.is_file() else None
                     static = m > 0 if m is not None else None
                 persons = self._person_masks(f) if people else []
-                out.append(DepthSample(f, r["depth"], r.get("normal"), static, persons))
+                out.append(
+                    DepthSample(f, depth, normals_from_depth(depth, r["fov_x"]), static, persons)
+                )
         finally:
-            moge._model = None
+            da3.unload()
             try:
                 import torch
 
@@ -1347,7 +1358,7 @@ class PyColmapCameraPass(UtilityPass):
         mask_dir: Path | None,
     ) -> CameraSolve | None:
         """Depth-anchored PnP (passes/camera/pnp.py), or None when it does
-        not fit or MoGe-3 is not installed."""
+        not fit or its models are not there."""
         import cv2
 
         from live_action_aov.passes.camera import pnp
@@ -1458,7 +1469,7 @@ class PyColmapCameraPass(UtilityPass):
             sol.poses = {k: v for k, v in sol.poses.items() if k in keep}
         rejected = self._pnp_fov_rejected
         if rejected is not None and verdict.verdict == "GOOD":
-            # The focal is MoGe-3's single-frame guess, not a measured one.
+            # The focal is a guess from a single frame, not a measured one.
             verdict = dataclasses.replace(verdict, verdict="WEAK")
         solve = build_solve_from_pnp(
             sol,
@@ -1475,7 +1486,7 @@ class PyColmapCameraPass(UtilityPass):
             solve.quality.warnings.insert(
                 1,
                 f"COLMAP's partial solve gave an impossible lens (horizontal FOV "
-                f"{_fov_text(rejected)}): rejected, the FOV is MoGe-3's estimate - "
+                f"{_fov_text(rejected)}): rejected, the FOV is LiteCalib's estimate - "
                 "check the focal against the camera report.",
             )
         self._flag_impossible_lens(solve)
@@ -1684,7 +1695,7 @@ class PyColmapCameraPass(UtilityPass):
     ) -> float:
         """FOV factor that fits the tracks better than the estimate, or 1.0.
 
-        MoGe-3's single-frame FOV can be ~20 % off on real plates. Each factor
+        A lens read from a single frame can be well off. Each factor
         is solved on every 3rd frame; another one wins only if it cuts the
         held-out error by >= 15 %, is not at the edge of the sweep, solves at
         least as many frames and is itself within the WEAK limit (on a
@@ -1763,20 +1774,18 @@ class PyColmapCameraPass(UtilityPass):
         return tracks
 
     def _anchor_depth(self, img: np.ndarray) -> tuple[np.ndarray, float]:
-        """MoGe-3 metric depth (H, W, 0 = invalid) of one display-referred
+        """DA3 metric depth (H, W, 0 = invalid) of one display-referred
         frame and the horizontal FOV used. Unloaded right after."""
-        from live_action_aov.passes.normals.moge3 import MoGe3Pass
+        from live_action_aov.passes.depth.da3_metric import REFERENCE_EDGE, DA3MetricPass
 
         fov_param = self.params.get("pnp_fov_x_deg")
         hint = getattr(self, "_pnp_fov_hint", None)
         fov_in = fov_param if fov_param is not None else hint
-        moge = MoGe3Pass({"emit_normals": False})
+        da3 = DA3MetricPass({"input_long_edge": REFERENCE_EDGE})
         try:
-            r = moge.infer(
-                moge.preprocess(img[None]), float(fov_in) if fov_in is not None else None
-            )
+            r = da3.infer(da3.preprocess(img[None]), float(fov_in) if fov_in is not None else None)
         finally:
-            moge._model = None
+            da3.unload()
             try:
                 import torch
 
@@ -1789,7 +1798,7 @@ class PyColmapCameraPass(UtilityPass):
             if fov_param is not None
             else "from " + getattr(self, "_pnp_fov_hint_from", "COLMAP's partial solve")
             if hint is not None
-            else "estimated by MoGe-3"
+            else "estimated by LiteCalib"
         )
         return r["depth"], float(r["fov_x"])
 
@@ -2583,7 +2592,7 @@ def build_solve_from_pnp(
     verdict: Any = None,
 ) -> CameraSolve:
     """`pnp.PnPSolve` -> `CameraSolve`: world = the anchor camera (OpenCV),
-    flipped to Y-up like every other solve; metres from MoGe-3. `verdict`
+    flipped to Y-up like every other solve; metres from DA3. `verdict`
     (`pnp.PnPVerdict`) leads the warnings, hence the Nuke camera label."""
     sw, _sh = solve_wh
     pw, ph = plate_wh if plate_wh[0] > 0 else solve_wh
@@ -2602,7 +2611,7 @@ def build_solve_from_pnp(
         focal_mm_hint=f * hap / max(pw, 1),
         distortion_model="pinhole",
         distortion_params=[],
-        source="moge3_depth_pnp",
+        source="da3_depth_pnp",
     )
     extrinsics: list[Extrinsic] = []
     per_err: dict[int, float] = {}
@@ -2634,9 +2643,10 @@ def build_solve_from_pnp(
     quality = _quality(per_err, per_count, len(registered), len(frame_list), intr, extrinsics)
     quality.warnings.insert(
         0,
-        "Depth-anchored PnP camera (SfM found too little parallax): 3D from MoGe-3 depth of "
-        f"frame {frame_list[sol.anchor][0]}, {fov_note or 'FOV estimated by MoGe-3'}; "
-        "scale in metres is MoGe-3's estimate.",
+        "Depth-anchored PnP camera (SfM found too little parallax): 3D from Depth Anything 3 "
+        f"depth of frame {frame_list[sol.anchor][0]}, "
+        f"{fov_note or 'FOV estimated by LiteCalib'}; "
+        "scale in metres is Depth Anything 3's estimate.",
     )
     if verdict is not None:
         _apply_verdict(quality, verdict, scale, len(frame_list), metric=True)
@@ -2656,7 +2666,7 @@ def build_solve_from_pnp(
         ),
         conventions=Conventions(
             units="metres",
-            unit_note="Metric scale from MoGe-3 depth of one frame: an estimate, not a survey.",
+            unit_note="Metric scale from Depth Anything 3 on one frame: an estimate, not a survey.",
         ),
         intrinsics=intr,
         extrinsics=extrinsics,
@@ -2697,7 +2707,7 @@ def _apply_verdict(
     warnings (hence the Nuke label), `verdict`, `heldout_error_px` (plate
     px = solve px x `scale`) and `nodal` feed the GUI light, `liveaov qc`
     and the splat gate. `metric`
-    solves (PnP, metres from MoGe-3) state the travel in metres; an SfM
+    solves (PnP, metres from DA3) state the travel in metres; an SfM
     solve has no scale, so only the parallax (travel over depth) is said."""
     held_plate: float | None = float(verdict.heldout_px) * scale
     assert held_plate is not None

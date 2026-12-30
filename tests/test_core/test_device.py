@@ -153,11 +153,17 @@ def test_the_mac_light_scope() -> None:
         "depthcrafter",
         "normalcrafter",
         "marigold_v2_albedo",
+        "marigold_v2_normals",
         "moge3",
-        "video_depth_steady",  # takes its metres from MoGe-3
     ):
         assert label[name] is MacSupport.UNAVAILABLE
-    for name in ("depth_anything_v2", "video_depth_anything", "vitmatte_refiner"):
+    for name in (
+        "depth_anything_v2",
+        "video_depth_anything",
+        "video_depth_steady",
+        "da3_metric",
+        "vitmatte_refiner",
+    ):
         assert label[name] is MacSupport.MPS_FP32
     # SAM 3 is kept off the Apple GPU: on a Mac it runs on the CPU.
     assert label["sam3_matte"] is MacSupport.CPU_ONLY

@@ -112,7 +112,7 @@ class DepthAnythingV2Pass(UtilityPass):
         if variant in _NONCOMMERCIAL_VARIANTS:
             raise ValueError(
                 f"DepthAnythingV2Pass refuses variant {variant!r} — Base/Large/Giant "
-                f"are CC-BY-NC-4.0. Use 'small' (Apache-2.0), or MoGe-3 for metric depth."
+                f"are CC-BY-NC-4.0. Use 'small' (Apache-2.0), or Depth Anything 3 (`da3_metric`) for metres."
             )
         if variant not in _COMMERCIAL_VARIANTS:
             raise ValueError(

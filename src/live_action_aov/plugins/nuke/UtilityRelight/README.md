@@ -94,9 +94,9 @@ The **Output Mode** dropdown on the Output tab lets you preview any single layer
 
 ## Conventions and adaptation
 
-**Sidecar data conventions** (every LiveActionAOV normals engine: MoGe-3, DSINE, NormalCrafter):
+**Sidecar data conventions** (every LiveActionAOV normals engine, like Marigold V2 or NormalCrafter):
 - Normals: camera-space OpenGL (+Y up, +Z toward camera), unit length
-- Position: camera space (+X right, +Y down, +Z away from camera), normalized or metric (MoGe-3: metres, sky at 10000 m flagged in `depth.confidence`; auto-scale skips it)
+- Position: camera space (+X right, +Y down, +Z away from camera), normalized or in metres (the default depth: sky at 10000 m flagged in `depth.confidence`; auto-scale skips it)
 - AO: 0 = exposed, 1 = occluded
 - Depth: scalar on `.r` or `.x`, same units as P.z
 - Light: camera space too, so it travels with the camera. On a moving camera, animate the light to keep it on one spot

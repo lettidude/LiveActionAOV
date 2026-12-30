@@ -8,18 +8,36 @@ depth normalisation, command construction and the missing-env error.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from live_action_aov.io.channels import CH_ALBEDO_B, CH_ALBEDO_G, CH_ALBEDO_R, CH_Z, CH_Z_RAW
+from live_action_aov.io.channels import (
+    CH_ALBEDO_B,
+    CH_ALBEDO_G,
+    CH_ALBEDO_R,
+    CH_N_X,
+    CH_N_Y,
+    CH_N_Z,
+    CH_Z,
+    CH_Z_RAW,
+)
 from live_action_aov.passes.intrinsic import marigold_v2 as mod
 from live_action_aov.passes.intrinsic.marigold_v2 import (
     MarigoldV2AlbedoPass,
+    MarigoldV2NormalsPass,
     MarigoldV2SeeThroughDepthPass,
     _fit_long_edge,
+    working_size,
 )
+
+
+@pytest.fixture(autouse=True)
+def _big_free_card(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Not the card of the machine the tests run on."""
+    monkeypatch.setattr(mod, "_card_gb", lambda: (30.0, 32.0))
 
 
 class _Reader:
@@ -148,6 +166,21 @@ def test_failed_subprocess_surfaces_tail(tmp_path: Path, monkeypatch: pytest.Mon
         p._run_infer(tmp_path / "in", tmp_path / "out")
 
 
+def test_the_reason_of_a_failure_survives_its_progress_bars(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bars are UTF-8 blocks, and one of their bytes is no character in the
+    Windows code page: the whole text was lost with it."""
+    p = MarigoldV2AlbedoPass(_params(_fake_env(monkeypatch, tmp_path)))
+    code = (
+        "import sys; sys.stderr.buffer.write("
+        "'\\u258f\\u2588\\nCUDA out of memory'.encode('utf-8')); sys.exit(1)"
+    )
+    monkeypatch.setattr(p, "_infer_command", lambda *a: [sys.executable, "-c", code])
+    with pytest.raises(RuntimeError, match="CUDA out of memory"):
+        p._run_infer(tmp_path / "in", tmp_path / "out")
+
+
 def test_registered_and_commercial_clean() -> None:
     for cls in (MarigoldV2AlbedoPass, MarigoldV2SeeThroughDepthPass):
         lic = cls.declared_license()
@@ -185,3 +218,81 @@ def test_albedo_global_gain_drift_is_stabilised(
     out2 = p2.run_shot(_Reader(frames), (1, 4))
     m2 = [float(out2[f][CH_ALBEDO_G].mean()) for f in (1, 2, 3, 4)]
     assert m2[0] < m2[2]  # untouched when disabled
+
+
+def _normals_run(p: MarigoldV2NormalsPass, monkeypatch: pytest.MonkeyPatch, sizes: list) -> None:
+    """Normals that lean right and up, twice as long as they should be."""
+    import cv2
+
+    def fake_run(in_dir: Path, out_dir: Path) -> None:
+        (out_dir / "predictions_npy").mkdir(parents=True)
+        cmd = p._infer_command(in_dir, out_dir)
+        w, h = (int(cmd[cmd.index(k) + 1]) for k in ("--width", "--height"))
+        for png in sorted(in_dir.glob("*.png")):
+            sizes.append((cv2.imread(str(png)).shape[:2], (h, w)))
+            n = np.zeros((3, h, w), np.float32)
+            n[0], n[1], n[2] = 1.2, 0.0, 1.6
+            np.save(out_dir / "predictions_npy" / f"{png.stem}.npy", n)
+
+    monkeypatch.setattr(p, "_run_infer", fake_run)
+
+
+def test_normals_are_unit_length_and_flat_in_the_bars_and_the_sky(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _fake_env(monkeypatch, tmp_path)
+    (repo / "assets" / "checkpoints" / "Marigold-V2" / "normals").mkdir(parents=True)
+    p = MarigoldV2NormalsPass({**_params(repo), "inference_long_edge": 64})
+    sizes: list = []
+    _normals_run(p, monkeypatch, sizes)
+
+    def sky(_reader, frames, box):
+        mask = np.zeros((box[3], box[2]), bool)
+        mask[:10] = True
+        return dict.fromkeys(frames, mask)
+
+    monkeypatch.setattr(p, "_sky", sky)
+    frame = np.full((120, 160, 3), 0.5, np.float32)
+    frame[:16] = frame[-16:] = 0.0  # letterbox
+    out = p.run_shot(_Reader([frame] * 2), (1, 2))
+    # The picture goes over at its own size, without the bars.
+    assert sizes == [((88, 160), (32, 64))] * 2
+    n = np.dstack([out[2][c] for c in (CH_N_X, CH_N_Y, CH_N_Z)])
+    assert n.shape == (120, 160, 3)
+    assert np.allclose(np.linalg.norm(n, axis=-1), 1.0, atol=1e-5)
+    assert np.allclose(n[60, 80], (0.6, 0.0, 0.8), atol=1e-5)
+    for row in (0, 119, 20):  # bar, bar, sky
+        assert np.allclose(n[row], (0.0, 0.0, 1.0))
+
+
+def test_working_size_is_the_nearest_multiple_of_16() -> None:
+    assert working_size(2048, 1080, 1024) == (1024, 544)
+    assert working_size(1920, 1080, 1024) == (1024, 576)
+    assert working_size(640, 360, 1024) == (640, 352)
+
+
+def test_the_card_is_checked_before_anything_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _fake_env(monkeypatch, tmp_path)
+    params = _params(repo)
+    # The normals weights are asked for too, not only the base model.
+    assert "normals" in MarigoldV2NormalsPass.missing_setup(params)
+    (repo / "assets" / "checkpoints" / "Marigold-V2" / "normals").mkdir(parents=True)
+    assert MarigoldV2NormalsPass.missing_setup(params) == ""
+    # A 12 GB card never runs it, and the message says that, not "install it".
+    monkeypatch.setattr(mod, "_card_gb", lambda: (11.0, 12.0))
+    assert "12 GB" in MarigoldV2NormalsPass.missing_setup(params)
+    monkeypatch.setattr(mod, "_card_gb", lambda: None)
+    assert "NVIDIA" in MarigoldV2NormalsPass.missing_setup(params)
+    # A big card with something else on it: stop before the load, say what to do.
+    monkeypatch.setattr(mod, "_card_gb", lambda: (9.0, 32.0))
+    p = MarigoldV2NormalsPass(params)
+    monkeypatch.setattr(p, "_run_infer", lambda *_: pytest.fail("started"))
+    with pytest.raises(RuntimeError, match=r"9 of 32 GB are free\..*Close what else"):
+        p.run_shot(_Reader([np.zeros((48, 96, 3), np.float32)]), (1, 1))
+    # Enough for 1024, not for a square picture at 2048.
+    monkeypatch.setattr(mod, "_card_gb", lambda: (28.0, 32.0))
+    p._check_memory()
+    with pytest.raises(RuntimeError, match="about 29 GB"):
+        MarigoldV2NormalsPass({**params, "inference_long_edge": 2048})._check_memory()

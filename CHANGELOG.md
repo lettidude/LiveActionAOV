@@ -6,6 +6,28 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed: MoGe-3 is out of the defaults
+Microsoft made its weights non-commercial on 11 December 2026, so the default set does not use it any more.
+- **Depth in metres** now comes from Depth Anything 3, with LiteCalib reading the lens when there is no solved
+  camera (all Apache-2.0). Video Depth Anything still gives the steady shape. Distances are not
+  the same as in 0.13.0: things usually come out further away, so check any setup that depends on them
+  before mixing old and new runs. The frame by frame depth is now the `da3` layer; it was `moge`.
+- **The camera's second try** (from depth, when the normal solve fails) uses the same models.
+- **Normals** now come from Marigold V2 (Apache-2.0). It has more detail and hair can shimmer more. It needs a
+  24 GB card and its own install. Without them the recommended set and the command line leave the normals out,
+  and say so. NormalCrafter is still there.
+- **MoGe-3 is a research-only model now**: hidden until you ask for it, and it asks before each run. Saved
+  sessions keep it. On the command line it needs `--allow-noncommercial`.
+- **MegaFlow** is out of the default downloads: get it in the Models window. RAFT is the default motion, as before.
+
+### Added
+- **Depth Anything 3** in Depth: metres, sharp, frame by frame.
+- **A check of the card before Marigold V2 starts**, with a plain message when there is not enough free memory.
+
+### Fixed
+- The EXRs and the camera say which model made the metres and the lens.
+- In the Models window, a download repairs what a failed first run left behind.
+
 ## [0.13.0] — 2026-12-29
 
 Mattes that keep the small and late people, a steadier depth in metres, part of a shot instead of the

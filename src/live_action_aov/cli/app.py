@@ -110,18 +110,17 @@ def main_callback(
 
 # Commercial-safe default set a typical run uses - what `prefetch` warms
 # when no explicit list is given, and what the portable build carries.
-# Not in it on purpose: DSINE (research-only licence), NormalCrafter (paid work
-# has conditions) and RVM (GPL-3.0 code: fetched from its repository at first
+# Not in it on purpose: DSINE and MoGe-3 (research-only licences), NormalCrafter and MegaFlow
+# (paid work has conditions) and RVM (GPL-3.0 code: fetched from its repository at first
 # use, never bundled).
 _DEFAULT_PREFETCH = [
     "depth_anything_v2",
     "video_depth_anything",
-    "moge3",
+    "da3_metric",
     "sam3_matte",
     "birefnet_refiner",
     "vitmatte_refiner",
     "flow",
-    "flow_megaflow",
 ]
 
 #: Registered passes that intentionally have no weights to prefetch (no
@@ -136,6 +135,7 @@ _PREFETCH_EXEMPT = {
     "screen_pull",
     "marigold_v2_albedo",
     "marigold_v2_depth_seethrough",
+    "marigold_v2_normals",
     "camera_pycolmap",
     "splat_gsplat",
     "ltx_alpha_refiner",  # weights live in the user's ComfyUI
@@ -212,7 +212,7 @@ def prefetch(
             "--passes",
             "-p",
             help="Comma-separated pass names to prefetch. Default: the "
-            "commercial-safe set (depth/normals/matte/soft-matte/flow).",
+            "commercial-safe set (depth/matte/soft-matte/flow).",
         ),
     ] = None,
     all_passes: Annotated[
@@ -410,21 +410,22 @@ def run_shot(
         typer.Option(
             "--depth-backend",
             help="Backend for the semantic `depth` pass. Default: video_depth_steady "
-            "(Apache-2.0 / MIT, commercial OK; metres that hold still over the shot). "
-            "The previous default is `depth_anything_v2`; `moge3` is sharp per frame.",
+            "(Apache-2.0, metres that hold still over the shot). `da3_metric` (Apache-2.0) is "
+            "sharper, in metres, frame by frame; `depth_anything_v2` has no unit.",
         ),
     ] = "video_depth_steady",
     normals_backend: Annotated[
         str,
         typer.Option(
             "--normals-backend",
-            help="Backend for the semantic `normals` pass. Default: moge3 (MIT, "
-            "sharp, per frame). `normalcrafter` (MIT+Apache-2.0+SVD-Community) works on the "
-            "whole clip and wants a big card (32 GB class); paid work has conditions, printed "
-            "when it runs. `dsine` is lighter, "
-            "for research only.",
+            help="Backend for the semantic `normals` pass. Default: auto "
+            "(Apache-2.0, sharp, per frame): `marigold_v2_normals` when it is installed and the "
+            "card has 24 GB, else no normals, with a line that says so. `normalcrafter` "
+            "(MIT+Apache-2.0+SVD-Community) works on the whole clip and wants a big card "
+            "(32 GB class); paid work has conditions, printed when it runs. `moge3` "
+            "(CC-BY-NC-SA-4.0) and `dsine` are for research only.",
         ),
-    ] = "moge3",
+    ] = "auto",
     matte_detector: Annotated[
         str,
         typer.Option(
@@ -615,6 +616,23 @@ def run_shot(
         console.print(f"[red]{e}[/red]")
         raise typer.Exit(code=2) from None
     raw_names = [p.strip() for p in passes.split(",") if p.strip()]
+    if normals_backend.strip().lower() == "auto":
+        normals_backend = "marigold_v2_normals"
+        why = (
+            get_registry().get_pass(normals_backend).missing_setup()
+            if "normals" in raw_names
+            else ""
+        )
+        if why:
+            console.print(
+                f"[yellow]No normals in this run.[/yellow] {why}\nOther normals: "
+                "`--normals-backend normalcrafter` (a 32 GB class card).",
+                highlight=False,
+            )
+            raw_names = [n for n in raw_names if n != "normals"]
+            stabilise = [s for s in stabilise or [] if s.partition("=")[0].strip() != "normals"]
+            if not raw_names:
+                raise typer.Exit(code=2)
     pass_names = _resolve_semantic_passes(
         raw_names,
         depth_backend=depth_backend,

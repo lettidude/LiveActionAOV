@@ -569,6 +569,7 @@ name = "live-action-aov"
 version = "0.13.0"
 source = { editable = "." }
 dependencies = [
+    { name = "einops" },
     { name = "geffnet" },
     { name = "huggingface-hub" },
     { name = "mmh3" },
@@ -675,6 +676,7 @@ requires-dist = [
     { name = "diffusers", marker = "extra == 'depthcrafter'", specifier = ">=0.30" },
     { name = "diffusers", marker = "extra == 'normalcrafter'", specifier = ">=0.30" },
     { name = "easydict", marker = "extra == 'video-depth-anything'", specifier = ">=1.10" },
+    { name = "einops", specifier = ">=0.4" },
     { name = "einops", marker = "extra == 'birefnet'", specifier = ">=0.4" },
     { name = "einops", marker = "extra == 'video-depth-anything'", specifier = ">=0.4" },
     { name = "flex-gemm", marker = "extra == 'moge3'", git = "https://github.com/JeffreyXiang/FlexGEMM.git?rev=b2fadb29d41846c7981ade6801ffc689fae119cf" },

@@ -29,6 +29,7 @@ from live_action_aov.models import manager as mm
 class Readiness:
     state: Literal["ready", "download", "missing"] = "ready"
     reason: str = ""  # for the artist
+    mark: str = "not installed"  # the word beside a "missing" pass
 
     @property
     def ready(self) -> bool:
@@ -54,16 +55,20 @@ def pass_readiness(
     from live_action_aov.core.registry import get_registry
 
     try:
-        why = get_registry().get_pass(pass_name).missing_setup(params)
+        cls = get_registry().get_pass(pass_name)
+        why = cls.missing_setup(params)
         if why:
-            return Readiness("missing", why)
+            small = getattr(cls, "card_too_small", None)
+            return Readiness(
+                "missing", why, "card too small" if small and small() else "not installed"
+            )
         if (params or {}).get("model_id"):
             return Readiness()  # weights picked by hand: not the ones in the manifest
         absent = [
             st.spec
             for st in mm.statuses(_wanted_models(pass_name), dirs)
             # Another revision in the cache is what the run would load.
-            if st.state in ("missing", "partial") and not st.detail
+            if st.state in ("missing", "partial") and not st.other_revision
         ]
     except Exception:
         return Readiness()

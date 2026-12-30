@@ -1,7 +1,14 @@
 {
  "format": "laov.models_manifest/1",
- "generated": "2026-11-30",
+ "generated": "2026-12-30",
  "licences": {
+  "CC-BY-NC-SA-4.0": {
+   "name": "Creative Commons BY-NC-SA 4.0 (non-commercial)",
+   "url": "https://huggingface.co/microsoft/moge-3-vitl",
+   "commercial": false,
+   "copyleft": false,
+   "note": "Microsoft's licence for the MoGe-3 weights since 11 December 2026. The copy fetched here was published earlier, with an MIT label. The code is MIT."
+  },
   "Apache-2.0": {
    "name": "Apache License 2.0",
    "url": "https://www.apache.org/licenses/LICENSE-2.0",
@@ -57,6 +64,16 @@
    "terms_url": "https://stability.ai/community-license",
    "attribution": "Powered by Stability AI",
    "folder": "stability_ai_community"
+  },
+  "LicenseRef-MegaFlow-Apache-2.0": {
+   "name": "Apache License 2.0 (as labelled by MegaFlow's authors)",
+   "url": "https://github.com/cvg/megaflow/blob/main/LICENSE",
+   "commercial": true,
+   "copyleft": false,
+   "conditions": "Labelled Apache-2.0 by its authors. Check with them before paid work",
+   "terms_url": "https://github.com/cvg/megaflow",
+   "attribution": "MegaFlow by the Computer Vision and Geometry Lab, ETH Zurich",
+   "folder": "megaflow"
   },
   "LicenseRef-SVD-NC": {
    "name": "Stability AI Community License (here only as a part of DepthCrafter)",
@@ -118,8 +135,8 @@
    "passes": [
     "flow_megaflow"
    ],
-   "licence": "Apache-2.0",
-   "default_set": true,
+   "licence": "LicenseRef-MegaFlow-Apache-2.0",
+   "default_set": false,
    "source": {
     "kind": "hf",
     "repo": "Kristen-Z/MegaFlow",
@@ -143,7 +160,7 @@
     "flow_megaflow"
    ],
    "licence": "BSD-3-Clause",
-   "default_set": true,
+   "default_set": false,
    "source": {
     "kind": "torch_checkpoint",
     "url": "https://download.pytorch.org/models/resnet34-b627a593.pth"
@@ -244,14 +261,68 @@
    "pinned": true
   },
   {
+   "id": "da3metric_large",
+   "label": "Depth Anything 3, metric (depth in metres)",
+   "passes": [
+    "da3_metric",
+    "video_depth_steady"
+   ],
+   "licence": "Apache-2.0",
+   "default_set": true,
+   "source": {
+    "kind": "hf",
+    "repo": "depth-anything/DA3METRIC-LARGE",
+    "revision": "4010e39f3634a45bc60553321fb49fb760bd594e"
+   },
+   "files": [
+    {
+     "path": "model.safetensors",
+     "bytes": 1336734448,
+     "sha256": "bbea5b0b3ee389849cffa7ddae89de064a90abd2b055fc5aa99aac68db324776"
+    }
+   ],
+   "gated": false,
+   "pinned": true,
+   "note": ""
+  },
+  {
+   "id": "litecalib_vitl",
+   "label": "LiteCalib (the lens, for depth in metres)",
+   "passes": [
+    "da3_metric",
+    "video_depth_steady"
+   ],
+   "licence": "Apache-2.0",
+   "default_set": true,
+   "source": {
+    "kind": "hf",
+    "repo": "LiteCalib/litecalib-vitl",
+    "revision": "ebb4d3cff19d94bc6cc80a227a12a8f40dcbbede"
+   },
+   "files": [
+    {
+     "path": "config.json",
+     "bytes": 185,
+     "sha256": "86023089a91acf7df5d4bac08c0d04d37eaff57b452aa630c0544052d6ff611a"
+    },
+    {
+     "path": "model.safetensors",
+     "bytes": 1352567200,
+     "sha256": "451795e10707a37da6754fda1cbae5223e36a3905fc136b6f5fbf97e3064b09d"
+    }
+   ],
+   "gated": false,
+   "pinned": true,
+   "note": ""
+  },
+  {
    "id": "moge3_vitl",
    "label": "MoGe-3 ViT-L (depth, normals, P)",
    "passes": [
-    "moge3",
-    "video_depth_steady"
+    "moge3"
    ],
-   "licence": "MIT",
-   "default_set": true,
+   "licence": "CC-BY-NC-SA-4.0",
+   "default_set": false,
    "source": {
     "kind": "hf",
     "repo": "Ruicheng/moge-3-vitl",
@@ -594,6 +665,7 @@
    ],
    "licence": "LicenseRef-Stability-AI-Community",
    "default_set": false,
+   "note": "Wants a big card (32 GB class); not tested on smaller ones.",
    "source": {
     "kind": "hf",
     "repo": "Yanrui95/NormalCrafter",
@@ -647,8 +719,7 @@
     }
    ],
    "gated": false,
-   "pinned": true,
-   "note": "Wants a big card (32 GB class); not tested on smaller ones."
+   "pinned": true
   },
   {
    "id": "depthpro",
@@ -707,7 +778,8 @@
    "label": "Marigold V2 (its own environment)",
    "passes": [
     "marigold_v2_albedo",
-    "marigold_v2_depth_seethrough"
+    "marigold_v2_depth_seethrough",
+    "marigold_v2_normals"
    ],
    "licence": "Apache-2.0",
    "default_set": false,
@@ -718,7 +790,7 @@
    "files": [],
    "gated": false,
    "pinned": false,
-   "note": ""
+   "note": "43 GB of models, not part of the default set, and a card with 24 GB of memory. docs/passes.md has the steps."
   }
  ]
 }

@@ -19,7 +19,7 @@ Intrinsics source priority (first hit wins):
 1. Explicit `fx` / `fy` / `cx` / `cy` params passed to the post-processor
    (the GUI's per-shot intrinsics dropdown will populate these).
 2. The depth pass's own intrinsics (`depth_intrinsics` artifact, normalised
-   fx, fy, cx, cy): MoGe-3 predicts depth FOR a FOV, so P must use it.
+   fx, fy, cx, cy): the metres are made FOR a FOV, so P must use it.
 3. `Shot.fx` / `Shot.fy` / `Shot.cx` / `Shot.cy` if the shot carries them.
 4. Camera-track solver output (Phase 2a — not yet implemented; will feed
    through the same shot attributes).

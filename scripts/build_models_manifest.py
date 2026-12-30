@@ -11,8 +11,8 @@ torch.hub code repo), its size, its sha256, its licence, and whether it is
 in the default (commercial-safe) set.
 
 How the numbers are filled, per file:
-  1. from the local cache (HF_HOME / TORCH_HOME), at the revision the
-     cache's `refs/main` points to: size + sha256 computed here (read only);
+  1. from the local cache (HF_HOME / TORCH_HOME), at the revision written in
+     MODELS, else the one the cache's `refs/main` points to: size + sha256 computed here (read only);
   2. else from the Hugging Face API metadata (size + the LFS sha256); a
      small non-LFS file the API gives no sha256 for keeps `sha256: null`.
 Nothing is downloaded.
@@ -47,6 +47,14 @@ OUT = ROOT / "src" / "live_action_aov" / "models" / "models_manifest.json"
 # live_action_aov/licences); `folder`: the licence copy that ships with the app.
 # --------------------------------------------------------------------------
 LICENCES: dict[str, dict[str, Any]] = {
+    "CC-BY-NC-SA-4.0": {
+        "name": "Creative Commons BY-NC-SA 4.0 (non-commercial)",
+        "url": "https://huggingface.co/microsoft/moge-3-vitl",
+        "commercial": False,
+        "copyleft": False,
+        "note": "Microsoft's licence for the MoGe-3 weights since 11 December 2026. The copy "
+        "fetched here was published earlier, with an MIT label. The code is MIT.",
+    },
     "Apache-2.0": {
         "name": "Apache License 2.0",
         "url": "https://www.apache.org/licenses/LICENSE-2.0",
@@ -106,6 +114,16 @@ LICENCES: dict[str, dict[str, Any]] = {
         "attribution": "Powered by Stability AI",
         "folder": "stability_ai_community",
     },
+    "LicenseRef-MegaFlow-Apache-2.0": {
+        "name": "Apache License 2.0 (as labelled by MegaFlow's authors)",
+        "url": "https://github.com/cvg/megaflow/blob/main/LICENSE",
+        "commercial": True,
+        "copyleft": False,
+        "conditions": "Labelled Apache-2.0 by its authors. Check with them before paid work",
+        "terms_url": "https://github.com/cvg/megaflow",
+        "attribution": "MegaFlow by the Computer Vision and Geometry Lab, ETH Zurich",
+        "folder": "megaflow",
+    },
     # Only used here as a part of DepthCrafter, which is research-only.
     "LicenseRef-SVD-NC": {
         "name": "Stability AI Community License (here only as a part of DepthCrafter)",
@@ -154,8 +172,8 @@ MODELS: list[dict[str, Any]] = [
         "id": "megaflow",
         "label": "MegaFlow (large motion)",
         "passes": ["flow_megaflow"],
-        "licence": "Apache-2.0",
-        "default_set": True,
+        "licence": "LicenseRef-MegaFlow-Apache-2.0",
+        "default_set": False,
         "source": {"kind": "hf", "repo": "Kristen-Z/MegaFlow"},
         "files": ["megaflow-flow.safetensors"],
     },
@@ -164,7 +182,7 @@ MODELS: list[dict[str, Any]] = [
         "label": "ResNet-34 backbone (MegaFlow)",
         "passes": ["flow_megaflow"],
         "licence": "BSD-3-Clause",
-        "default_set": True,
+        "default_set": False,
         "source": {
             "kind": "torch_checkpoint",
             "url": "https://download.pytorch.org/models/resnet34-b627a593.pth",
@@ -200,12 +218,43 @@ MODELS: list[dict[str, Any]] = [
         "files": ["metric_video_depth_anything_vits.pth"],
     },
     {
+        "id": "da3metric_large",
+        "label": "Depth Anything 3, metric (depth in metres)",
+        "passes": ["da3_metric", "video_depth_steady"],
+        "licence": "Apache-2.0",
+        "default_set": True,
+        "source": {
+            "kind": "hf",
+            "repo": "depth-anything/DA3METRIC-LARGE",
+            "revision": "4010e39f3634a45bc60553321fb49fb760bd594e",
+        },
+        "files": ["model.safetensors"],
+    },
+    {
+        "id": "litecalib_vitl",
+        "label": "LiteCalib (the lens, for depth in metres)",
+        "passes": ["da3_metric", "video_depth_steady"],
+        "licence": "Apache-2.0",
+        "default_set": True,
+        "source": {
+            "kind": "hf",
+            "repo": "LiteCalib/litecalib-vitl",
+            "revision": "ebb4d3cff19d94bc6cc80a227a12a8f40dcbbede",
+        },
+        "files": ["config.json", "model.safetensors"],
+    },
+    {
         "id": "moge3_vitl",
         "label": "MoGe-3 ViT-L (depth, normals, P)",
-        "passes": ["moge3", "video_depth_steady"],
-        "licence": "MIT",
-        "default_set": True,
-        "source": {"kind": "hf", "repo": "Ruicheng/moge-3-vitl"},
+        "passes": ["moge3"],
+        "licence": "CC-BY-NC-SA-4.0",
+        "default_set": False,
+        # The revision with the file: `main` lost it.
+        "source": {
+            "kind": "hf",
+            "repo": "Ruicheng/moge-3-vitl",
+            "revision": "184008f877d7ad1ad4c2cd2182a9bd1f63d0e5be",
+        },
         "files": ["model.pt"],
     },
     {
@@ -353,13 +402,15 @@ MODELS: list[dict[str, Any]] = [
     {
         "id": "marigold_v2",
         "label": "Marigold V2 (its own environment)",
-        "passes": ["marigold_v2_albedo", "marigold_v2_depth_seethrough"],
+        "passes": ["marigold_v2_albedo", "marigold_v2_depth_seethrough", "marigold_v2_normals"],
         "licence": "Apache-2.0",
         "default_set": False,
         "source": {
             "kind": "external",
             "where": "The separate Marigold V2 environment (LAAOV_MARIGOLD_V2_DIR).",
         },
+        "note": "43 GB of models, not part of the default set, and a card with 24 GB of memory. "
+        "docs/passes.md has the steps.",
         "files": [],
     },
 ]
@@ -405,7 +456,9 @@ def _hf_entry(m: dict[str, Any]) -> dict[str, Any]:
         m["gated"] = gated
         m["files"] = []
         return m
-    rev = ref.read_text().strip() if ref.is_file() else str(info.sha)
+    rev = m["source"].get("revision") or (
+        ref.read_text().strip() if ref.is_file() else str(info.sha)
+    )
     snap = repo_dir / "snapshots" / rev
     if m["files"] is None:
         if not snap.is_dir():

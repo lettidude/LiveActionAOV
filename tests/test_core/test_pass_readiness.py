@@ -63,3 +63,14 @@ def test_models_window_lists_a_missing_environment(
     assert mm.model_status(mm.load_manifest().get("ltx_alpha"), _empty(tmp_path)).state == (
         "external"
     )
+
+
+def test_a_small_card_is_not_called_not_installed(monkeypatch: pytest.MonkeyPatch) -> None:
+    from live_action_aov.passes.intrinsic import marigold_v2
+
+    monkeypatch.setattr(marigold_v2, "_card_gb", lambda: (11.0, 12.0))
+    r = pass_readiness("marigold_v2_normals")
+    assert r.state == "missing" and r.mark == "card too small" and "12 GB" in r.reason
+    monkeypatch.setattr(marigold_v2, "_card_gb", lambda: (30.0, 32.0))
+    r = pass_readiness("marigold_v2_normals", {"repo_dir": "nowhere"})
+    assert r.state == "missing" and r.mark == "not installed" and "43 GB" in r.reason

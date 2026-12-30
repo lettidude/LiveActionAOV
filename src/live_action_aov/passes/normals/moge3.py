@@ -5,7 +5,7 @@
 
 """MoGe-3 geometry pass: metric depth + normals (+ P via PositionFromDepth).
 
-Backend: Microsoft MoGe-3 ViT-L (`Ruicheng/moge-3-vitl`, MIT; code vendored in
+Backend: Microsoft MoGe-3 ViT-L (`Ruicheng/moge-3-vitl`; weights CC BY-NC-SA 4.0 since 2026-12-11, code MIT; code vendored in
 `vendored/moge`). One forward pass gives a metric point map, depth, normals
 and the camera FOV; MoGe-3's sparse 3D refiner makes the GEOMETRY sharp (no
 halo / double edge around people, which MoGe-2's points have). Its normal
@@ -93,8 +93,6 @@ from live_action_aov.passes.normals.dsine import _convert_axes
 from live_action_aov.qc.scale import MIN_STATIC_PX, pair_static, pixel_grid
 from live_action_aov.qc.stability import _valid
 
-_log = logging.getLogger(__name__)
-
 _MISSING_DEPS = (
     "MoGe-3 needs its extra dependencies (FlexGEMM + Triton). "
     "Close the app and run update.bat (update.sh on Linux): it installs what is missing."
@@ -124,11 +122,19 @@ def slow_refiner(device: Any) -> bool:
 class MoGe3Pass(UtilityPass):
     name = "moge3"
     version = "0.1.0"
+    #: What the messages call the depth model, and what estimates the lens. The shot-level
+    #: part of this class also runs other models (`passes.depth.da3_metric`).
+    label = "MoGe-3"
+    lens_label = "MoGe-3"
     license = License(
-        spdx="MIT",
-        commercial_use=True,
-        commercial_tool_resale=True,
-        notes="MoGe-3 (Microsoft, 2026). MIT code + weights; DINOv2 backbone Apache-2.0.",
+        spdx="CC-BY-NC-SA-4.0",
+        commercial_use=False,
+        commercial_tool_resale=False,
+        notes=(
+            "MoGe-3 (Microsoft, 2026). Weights: CC BY-NC-SA 4.0, non-commercial, since "
+            "11 December 2026; the copy used here was published earlier, with an MIT label. "
+            "Code MIT, DINOv2 backbone Apache-2.0."
+        ),
     )
     device_support = DeviceSupport(
         mac=MacSupport.UNAVAILABLE,
@@ -188,6 +194,11 @@ class MoGe3Pass(UtilityPass):
         "crop_letterbox": True,
         "smooth": "auto",
     }
+
+    @property
+    def _log(self) -> logging.Logger:
+        """The log lines carry the name of the pass that runs."""
+        return logging.getLogger(type(self).__module__)
 
     def __init__(self, params: dict[str, Any] | None = None) -> None:
         super().__init__(params)
@@ -264,7 +275,7 @@ class MoGe3Pass(UtilityPass):
         import torch
 
         if frames.ndim != 4 or frames.shape[0] != 1 or frames.shape[-1] != 3:
-            raise ValueError(f"MoGe3Pass preprocess expects (1, H, W, 3), got {frames.shape}")
+            raise ValueError(f"{self.name} preprocess expects (1, H, W, 3), got {frames.shape}")
         self._load_model()
         img = np.ascontiguousarray(np.clip(frames[0], 0.0, 1.0), dtype=np.float32)
         return torch.from_numpy(img).permute(2, 0, 1).to(self._device)
@@ -277,7 +288,7 @@ class MoGe3Pass(UtilityPass):
             return 0
         if slow_refiner(self._device):
             if _NO_REFINER not in self._warnings:
-                _log.warning(_NO_REFINER)
+                self._log.warning(_NO_REFINER)
                 self._warnings.append(_NO_REFINER)
             return 0
         return REFINE_STEPS
@@ -393,7 +404,7 @@ class MoGe3Pass(UtilityPass):
         if measured < float(self.params["static_min_share"]):
             self._report["scale_ref"] = "frame"
             self._warnings.append(
-                "MoGe-3: scale not stabilised on the static background (too little of it: "
+                f"{self.label}: scale not stabilised on the static background (too little of it: "
                 "most of the frame moves or is masked); the frame-median scale is used"
             )
             return old
@@ -434,7 +445,7 @@ class MoGe3Pass(UtilityPass):
         self.letterbox = box
         x0, y0, cw, ch = box
         if box != (0, 0, w, h):
-            _log.info("MoGe-3: letterbox cropped to %dx%d at (%d, %d)", cw, ch, x0, y0)
+            self._log.info("%s: letterbox cropped to %dx%d at (%d, %d)", self.label, cw, ch, x0, y0)
 
         def run(img: np.ndarray, fov: float | None) -> dict[str, Any]:
             r = self.infer(self.preprocess(img[None, y0 : y0 + ch, x0 : x0 + cw]), fov)
@@ -445,7 +456,7 @@ class MoGe3Pass(UtilityPass):
         )
         fx = cw / (2.0 * math.tan(math.radians(fov) / 2.0))
         self._intrinsics = (fx / w, fx / h, (x0 + cw / 2.0) / w, (y0 + ch / 2.0) / h)
-        _log.info("MoGe-3: horizontal FOV %.2f deg (%s)", fov, self.fov_source)
+        self._log.info("%s: horizontal FOV %.2f deg (%s)", self.label, fov, self.fov_source)
         return sample_imgs, lambda img: run(img, fov)
 
     def depth_at(
@@ -531,24 +542,26 @@ class MoGe3Pass(UtilityPass):
         refused = camera_refused(self._camera_solve) if trust != "any" else ""
         raw = _raw_camera_fov(self._camera_solve)
         fovs = [e["fov_x"] for e in estimates.values()]
-        self.fov_source = f"MoGe median of {len(fovs)} frames ({min(fovs):.1f}-{max(fovs):.1f})"
+        self.fov_source = (
+            f"{self.lens_label} median of {len(fovs)} frames ({min(fovs):.1f}-{max(fovs):.1f})"
+        )
         if not refused and raw is not None:
             # Neither FAILED nor nodal, yet refused: the lens itself is impossible.
             self.fov_source += "; camera track ignored (no real lens)"
             msg = (
-                f"MoGe-3: the camera track's lens (horizontal FOV {raw:.1f} deg) is not a real "
-                "lens - ignored, MoGe-3 estimates the FOV itself"
+                f"{self.label}: the camera track's lens (horizontal FOV {raw:.1f} deg) is not a "
+                f"real lens - ignored, {self.lens_label} estimates the FOV"
             )
-            _log.warning(msg)
+            self._log.warning(msg)
             if msg not in self._warnings:
                 self._warnings.append(msg)
         if refused:
             self.fov_source += f"; camera track ignored ({refused})"
             msg = (
-                f"MoGe-3: the camera track is {refused}, so its lens is not used; "
-                "MoGe-3 estimates the FOV itself"
+                f"{self.label}: the camera track is {refused}, so its lens is not used; "
+                f"{self.lens_label} estimates the FOV"
             )
-            _log.warning(msg)
+            self._log.warning(msg)
             if msg not in self._warnings:
                 self._warnings.append(msg)
         return float(np.median(fovs))

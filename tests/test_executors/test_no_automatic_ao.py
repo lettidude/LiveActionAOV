@@ -133,7 +133,7 @@ def test_which_of_our_depths_are_in_metres() -> None:
         return get_registry().get_pass(name).depth_in_metres(params)
 
     assert metres("video_depth_steady") and metres("depthpro")
-    assert metres("moge3") and not metres("moge3", emit_depth=False)
+    assert metres("da3_metric") and metres("moge3") and not metres("moge3", emit_depth=False)
     assert metres("video_depth_anything", metric=True) and not metres("video_depth_anything")
     assert not metres("depth_anything_v2")
 

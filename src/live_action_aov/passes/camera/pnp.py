@@ -11,7 +11,7 @@ can use - it registers a handful of frames - while the camera clearly
 moves, so the rotation-only (nodal) fallback does not fit either. Here the
 3D structure comes from ONE frame instead of from triangulation:
 
-1. MoGe-3 metric depth of the anchor frame (the middle one), back-projected
+1. DA3 metric depth of the anchor frame (the middle one), back-projected
    with its focal: 3D points of the static set (tracked objects masked out),
    in metres, in the anchor camera's frame (= the world).
 2. Corners away from depth edges (occlusion edges track badly and have the
@@ -26,7 +26,7 @@ moves, so the rotation-only (nodal) fallback does not fit either. Here the
    error while the camera is wrong - so the verdict (GOOD / WEAK / FAILED),
    the travel and the nodal flag come from the held-out points.
 
-The scale is MoGe-3's metric estimate (approximate), the poses are as good as
+The scale is DA3's metric estimate (approximate), the poses are as good as
 the anchor depth: good enough to line up a point cloud, a card or a matte
 painting, not a survey. Frames whose points are all gone (a whip pan away
 from the anchor view) stay unregistered.

@@ -21,7 +21,7 @@ Why it exists next to RAFT (bench on PF0071, 1024px, RTX 5090):
   at 0.67 px with a clean background.
 So: RAFT stays the default for ordinary plates; MegaFlow is the choice for
 fast action, retimes and textureless regions. Weights: HF Kristen-Z/MegaFlow
-(Apache-2.0); the ResNet-34 stem is torchvision's (BSD-3, overwritten by the
+(labelled Apache-2.0; check with the authors before paid work); the ResNet-34 stem is torchvision's (BSD-3, overwritten by the
 checkpoint but downloaded at construction — prefetch covers it).
 """
 
@@ -38,6 +38,7 @@ from live_action_aov.core.pass_base import (
     MacSupport,
 )
 from live_action_aov.core.runtime_env import load_local_first
+from live_action_aov.licences import MEGAFLOW
 from live_action_aov.passes.flow.raft import RAFTPass, _linear_to_display
 
 _HF_REPO = "Kristen-Z/MegaFlow"
@@ -50,10 +51,12 @@ class MegaFlowPass(RAFTPass):
     license = License(
         spdx="Apache-2.0",
         commercial_use=True,
-        commercial_tool_resale=True,
+        commercial_tool_resale=False,
+        conditions=MEGAFLOW.line,
+        terms_url=MEGAFLOW.url,
         notes=(
-            "MegaFlow code + weights Apache-2.0 (ETH CVG, 2026); frozen DINOv2 "
-            "ViT-L/14 backbone (Apache-2.0, Meta); torchvision ResNet-34 stem (BSD-3)."
+            "MegaFlow code + weights labelled Apache-2.0 by their authors (ETH CVG, "
+            "2026): check with them before paid work. Frozen DINOv2 ViT-L/14 backbone (Apache-2.0, Meta); torchvision ResNet-34 stem (BSD-3)."
         ),
     )
     device_support = DeviceSupport(

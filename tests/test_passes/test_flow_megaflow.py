@@ -92,7 +92,8 @@ def test_run_shot_assembles_per_frame_channels() -> None:
     assert "forward_flow" in arts and "parallax_estimate" in arts
 
 
-def test_registered_commercial_clean() -> None:
+def test_licence_keeps_the_authors_label_and_asks_to_check() -> None:
     lic = MegaFlowPass.declared_license()
     assert lic.spdx == "Apache-2.0" and lic.commercial_use is True
+    assert lic.level == "conditions" and "before paid work" in lic.conditions
     assert MegaFlowPass.name == "flow_megaflow"

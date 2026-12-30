@@ -152,7 +152,7 @@ class ShotState:
     detector: str = "auto"
 
     # Camera track: when COLMAP and the rotation-only fallback both fail,
-    # solve from MoGe-3 depth of the middle frame (depth-anchored PnP).
+    # solve from the metric depth of the middle frame (depth-anchored PnP).
     # Injected as the camera_pycolmap `pnp_fallback`.
     camera_pnp_fallback: bool = True
 

@@ -54,8 +54,8 @@ def test_one_video_depth_entry_with_a_metres_box(panel: InspectorPanel) -> None:
     assert [p.name for p in _build_pass_configs(shot)] == ["video_depth_anything"]
     metres.click()
     assert shot.enabled_models == ["video_depth_steady"]
-    panel._model_radios["moge3_depth"].click()
-    assert shot.enabled_models == ["moge3_depth"] and not metres.isEnabled()
+    panel._model_radios["da3_metric"].click()
+    assert shot.enabled_models == ["da3_metric"] and not metres.isEnabled()
 
 
 def test_a_saved_session_with_the_relative_one_still_shows_it(panel: InspectorPanel) -> None:

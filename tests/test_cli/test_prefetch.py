@@ -85,7 +85,7 @@ class _DownloadOnlyPass(_OkPass):
         type(self).fetched += 1
 
     def _load_model(self) -> None:
-        raise AssertionError("Invalid device id")  # MoGe-3 on a CPU-only prefetch
+        raise AssertionError("Invalid device id")  # a model that needs CUDA, on a CPU-only prefetch
 
 
 def test_prefetch_prefers_download_only_hook() -> None:

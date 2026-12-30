@@ -1,0 +1,9 @@
+MegaFlow, by Zhang, Wang, Pollefeys and Xu
+(ETH Zurich, Computer Vision and Geometry Lab): https://github.com/cvg/megaflow
+
+The authors label the code and the weights Apache License 2.0. A copy is in
+LICENSE.txt, next to this file. Check with the authors before paid work.
+
+LiveActionAOV carries a copy of the code. It does not contain the weights and
+does not change them: it downloads them from their own page
+(https://huggingface.co/Kristen-Z/MegaFlow) when the pass needs them.

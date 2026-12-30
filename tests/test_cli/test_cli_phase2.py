@@ -122,10 +122,23 @@ def test_normalcrafter_clears_the_gate_and_says_its_conditions_once(
     out = _gate(capsys, ["normalcrafter", "flow", "normalcrafter"])
     assert out.count("Paid work: free under US$1M") == 1
     assert "https://stability.ai/community-license" in out
-    assert _gate(capsys, ["moge3", "flow", "sam3_matte", "vitmatte_refiner"]) == ""
+    assert (
+        _gate(
+            capsys,
+            [
+                "video_depth_steady",
+                "da3_metric",
+                "marigold_v2_normals",
+                "flow",
+                "sam3_matte",
+                "vitmatte_refiner",
+            ],
+        )
+        == ""
+    )
 
 
-@pytest.mark.parametrize("name", ["dsine", "depthcrafter", "depthpro", "matanyone2"])
+@pytest.mark.parametrize("name", ["dsine", "depthcrafter", "depthpro", "matanyone2", "moge3"])
 def test_research_only_passes_still_need_the_flag(
     capsys: pytest.CaptureFixture[str], name: str
 ) -> None:
