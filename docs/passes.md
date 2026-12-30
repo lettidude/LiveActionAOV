@@ -24,13 +24,13 @@ LTX runs in **your own ComfyUI** (the weights are not bundled; a one-click setup
 
 ## Geometry: depth in metres, normals, position
 
-**MoGe-3** (Microsoft; MIT code, weights [non-commercial since 11 December 2026](../README.md#moge-3-changed-its-licence)) is the default for normals and the sharpest choice for depth. One pass gives depth in metres, camera-space normals and camera-space position (`P`), which the [UtilityRelight](user-guide.md#nuke-plugin--utilityrelight) node reads as it is. No halo around people, real structure in hair and faces, and normals much steadier frame to frame than DSINE's. **Steady normals** (on by default in the app) then calms most of the small wobble that is left, following the motion, and keeps the detail.
+**Normals** come from **Marigold V2** (Apache-2.0): camera-space, frame by frame, with real structure in hair and faces. They need a 24 GB card and [their own install](#marigold-v2-its-own-install). Hair and busy backgrounds can shimmer; **Steady normals** (on by default in the app) calms most of the small wobble, following the motion, and keeps the detail. **NormalCrafter** is calmer and softer, and wants a 32 GB class card. On a smaller card there are no normals for now, and the app says so.
 
 `P` is measured from the camera: X to the right, Y down, Z away from it. A tool that expects world-space position needs the solved camera applied first: flip `P.y` and `P.z`, then multiply by the camera's world matrix. The solved camera has no real-world scale of its own, so scale its move to metres to match `P`.
 
 The tool fixes what a per-frame model gets wrong over a shot: one FOV per shot (from the camera track when there is one), a stabilised metric scale, letterbox bars cropped before the model sees them, sky flagged in `depth.confidence`.
 
-Depth defaults to **Video Depth Anything** with **Real metres** on, because a defocus, a fog or a relight reads `Z` on every frame and needs it as calm as possible: Video Depth Anything gives the steadier shape, MoGe-3 gives the metres and the FOV, and `P` follows. Normals and the camera track keep using MoGe-3. It is softer than MoGe-3 (thin and distant detail is lost, so mattes stay the holdout), MoGe-3's own depth comes along as a `moge` layer, and a shot with no trustworthy metres (dense smoke, say) gets relative depth, flagged in the run report. When you need the sharpest single-frame depth instead, pick **MoGe-3** in Depth.
+Depth defaults to **Video Depth Anything** with **Real metres** on, because a defocus, a fog or a relight reads `Z` on every frame and needs it as calm as possible: Video Depth Anything gives the steadier shape, Depth Anything 3 gives the metres, and `P` follows, ready for the [UtilityRelight](user-guide.md#nuke-plugin--utilityrelight) node. The metres depend on the lens: a solved camera gives the best one, else LiteCalib reads it from the picture, so take them as an estimate. This depth is on the soft side (thin and distant detail is lost, so mattes stay the holdout), the frame by frame depth comes along as a `da3` layer, and a shot with no trustworthy metres (dense smoke, say) gets relative depth, flagged in the run report. When you need the sharpest single-frame depth instead, pick **Depth Anything 3** in Depth.
 
 <p align="center">
   <img src="img/geometry-passes.gif" alt="Two people in a dark handheld shot, three panels: depth in metres, camera-space normals, camera-space position" width="900">
@@ -40,9 +40,11 @@ Depth defaults to **Video Depth Anything** with **Real metres** on, because a de
 
 Albedo is the base colour of the plate with the lighting taken out, written to `albedo.rgb` in linear. [Marigold V2](https://github.com/huawei-bayerlab/marigold-v2) makes it (Apache-2.0, fine for paid work). The same install also gives **Marigold V2 - relative, through glass** in the Depth menu: a depth that looks through glass and water, relative and not in metres.
 
-It works one frame at a time, so expect some flicker, more on water and on moving things. It is slow and wants a 24 GB card. Try a few frames first, with the frame range in **This shot**.
+It works one frame at a time, so expect some flicker, more on water and on moving things. It is slow and wants a 24 GB card. Try a few frames first, with the frame range in **This shot**. How to install it is just below.
 
-It runs in its own environment, about 70 GB on disk, and the installer does not set it up. Its makers support Linux; these are the steps for Windows. Open PowerShell in the folder where you want it:
+## Marigold V2, its own install
+
+The normals, the albedo and the depth through glass all come from this one install. It runs in its own environment, about 70 GB on disk, and the installer does not set it up. Its makers support Linux; these are the steps for Windows. Open PowerShell in the folder where you want it:
 
 ```powershell
 git clone https://github.com/huawei-bayerlab/marigold-v2
@@ -54,13 +56,13 @@ uv pip install --python .venv\Scripts\python.exe -e .
 setx LAAOV_MARIGOLD_V2_DIR "$PWD"
 ```
 
-Then close the app and open it again. **Marigold V2 albedo (heavy)** in the Passes tab no longer says "not installed". On Linux use the same steps with `.venv/bin/python`, and set `LAAOV_MARIGOLD_V2_DIR` in your shell.
+Then close the app and open it again. The Marigold V2 entries in the Passes tab no longer say "not installed". Before it starts, the app checks that the card has enough free memory: close ComfyUI and Nuke first. On Linux use the same steps with `.venv/bin/python`, and set `LAAOV_MARIGOLD_V2_DIR` in your shell.
 
 ## Camera track
 
 Pick **Camera + point cloud** and the shot gets a matchmove: COLMAP structure-from-motion on the static background, with the moving objects found in the Masks tab (people, vehicles, animals) masked out. Something that moves and has no mask stays in the solve, so add it there first. You get a Nuke `Camera2`, the same camera as a `.usda` for other 3D software, a point cloud and the COLMAP model. With a depth pass in the same run the point cloud is dense and coloured from the plate, so the set is recognisable in the 3D viewer; without one it is the solve's feature points. Checked in Nuke 16 by reprojecting the solved points.
 
-A camera needs parallax. When COLMAP registers only part of a shot, two fallbacks take over: a rotation-only solve for pans and locked-off shots, and a depth-anchored solve (MoGe-3 depth plus tracked corners) for fast handheld action. The depth-anchored camera is judged on held-out points it never saw during the solve and labelled **GOOD**, **WEAK** or **FAILED** in the Nuke node, with the error in pixels at a stated resolution; a FAILED one says "do not use" so it cannot end up in a comp by accident. The COLMAP camera gets the same verdict from an independent check, so a solve that drifted is caught even when its own error looks clean. Rotation-only cameras are judged the same way. Whatever happens to the camera, the other passes are still written.
+A camera needs parallax. When COLMAP registers only part of a shot, two fallbacks take over: a rotation-only solve for pans and locked-off shots, and a depth-anchored solve (Depth Anything 3 plus tracked corners) for fast handheld action. The depth-anchored camera is judged on held-out points it never saw during the solve and labelled **GOOD**, **WEAK** or **FAILED** in the Nuke node, with the error in pixels at a stated resolution; a FAILED one says "do not use" so it cannot end up in a comp by accident. The COLMAP camera gets the same verdict from an independent check, so a solve that drifted is caught even when its own error looks clean. Rotation-only cameras are judged the same way. Whatever happens to the camera, the other passes are still written.
 
 ## Splat background
 
