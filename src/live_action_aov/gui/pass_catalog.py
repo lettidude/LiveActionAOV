@@ -84,7 +84,7 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
         ),
         ModelEntry(
             "da3_metric",
-            "Depth Anything 3 - metres, sharp, per frame",
+            "Depth Anything 3 - metres, sharp",
             "Apache-2.0",
             True,
             ("da3_metric",),
@@ -101,7 +101,7 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
         # to write (so it never overwrites another depth/normals backend).
         ModelEntry(
             "moge3_depth",
-            "MoGe-3 - metres, sharp, per frame",
+            "MoGe-3 - metres, sharp",
             "CC-BY-NC-SA-4.0",
             False,
             ("moge3",),
