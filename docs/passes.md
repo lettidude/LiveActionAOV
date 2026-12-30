@@ -24,7 +24,7 @@ LTX runs in **your own ComfyUI** (the weights are not bundled; a one-click setup
 
 ## Geometry: depth in metres, normals, position
 
-**MoGe-3** (Microsoft, MIT) is the default for normals and the sharpest choice for depth. One pass gives depth in metres, camera-space normals and camera-space position (`P`), which the [UtilityRelight](user-guide.md#nuke-plugin--utilityrelight) node reads as it is. No halo around people, real structure in hair and faces, and normals much steadier frame to frame than DSINE's. **Steady normals** (on by default in the app) then calms most of the small wobble that is left, following the motion, and keeps the detail.
+**MoGe-3** (Microsoft; MIT code, weights [non-commercial since 11 December 2026](../README.md#moge-3-changed-its-licence)) is the default for normals and the sharpest choice for depth. One pass gives depth in metres, camera-space normals and camera-space position (`P`), which the [UtilityRelight](user-guide.md#nuke-plugin--utilityrelight) node reads as it is. No halo around people, real structure in hair and faces, and normals much steadier frame to frame than DSINE's. **Steady normals** (on by default in the app) then calms most of the small wobble that is left, following the motion, and keeps the detail.
 
 `P` is measured from the camera: X to the right, Y down, Z away from it. A tool that expects world-space position needs the solved camera applied first: flip `P.y` and `P.z`, then multiply by the camera's world matrix. The solved camera has no real-world scale of its own, so scale its move to metres to match `P`.
 

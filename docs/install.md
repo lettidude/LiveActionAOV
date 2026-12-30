@@ -59,14 +59,35 @@ Models download once from Hugging Face (and torch.hub) and are cached on
 disk — they are **not** re-downloaded on later runs, and each model is
 stored once. Total size depends on which passes you use:
 
-- Default commercial-safe set (MoGe-3, Depth Anything V2 Small, SAM 3,
+- Default set (MoGe-3, Depth Anything V2 Small, SAM 3,
   ViTMatte, BiRefNet, motion): about 10 GB.
-- Everything commercial-safe (`liveaov prefetch --all`): more, depending on
+- Everything else (`liveaov prefetch --all`): more, depending on
   the backends. Research-only and GPL models (DepthCrafter, DepthPro, DSINE,
   RVM) are never fetched by `--all`: see *Models window* below.
 
 `liveaov models list` shows every model file with its size, licence and
 whether it is on this machine; the GUI shows the same in *Models > Models...*.
+
+### MoGe-3 on a new install
+
+Microsoft moved the MoGe-3 file on 11 December 2026. Version 0.13.0 can't
+fetch it by itself any more: a run with the default depth or normals,
+`liveaov prefetch` and *Models > Download all models* stop on it with a 404
+error. Machines that already have the model keep working.
+
+The Models window still works: it asks for the exact earlier copy, and that one
+still answers (tried with an empty cache on 30 December 2026).
+
+- **Before the first run:** open *Models > Models...* and download MoGe-3
+  there, or run `uv run liveaov models download moge3_vitl`.
+- **Already got the 404 error?** Close the app, delete the folder
+  `models--Ruicheng--moge-3-vitl` in your Hugging Face cache (the place is
+  just below), then download MoGe-3 as above. Without deleting it first, the
+  error comes back.
+
+Its licence changed too: [read this before paid work](../README.md#moge-3-changed-its-licence).
+
+### Where the cache is
 
 **Default location is your user profile on C:** —
 `%USERPROFILE%\.cache\huggingface\hub` (Hugging Face) and
@@ -310,7 +331,7 @@ again after an update. We have not tried these cards ourselves.
 
 Note: Pascal/Volta don't have first-class fp16 support. Passes that
 load fp16 by default (DepthCrafter, NormalCrafter) will be slow or
-fall back to fp32. Commercial-safe passes (RAFT, DA-V2, MoGe-3, SAM3,
+fall back to fp32. The other passes (RAFT, DA-V2, MoGe-3, SAM3,
 ViTMatte) run fine.
 
 ### Apple Silicon (M1 to M4, experimental)
@@ -378,7 +399,9 @@ you have GPU access.
 Each model has its own licence. There are three cases:
 
 - **licence OK**: fine for paid work. This is most of them, and all the
-  defaults. (LTX in your ComfyUI is free under USD 10M of yearly revenue.)
+  defaults except MoGe-3: its weights are non-commercial since 11 December
+  2026, and version 0.13.0 still shows it as MIT. See the
+  [README](../README.md#moge-3-changed-its-licence). (LTX in your ComfyUI is free under USD 10M of yearly revenue.)
 - **terms**: fine for paid work once you meet the conditions. Today that is
   NormalCrafter. Its own page is labelled Apache-2.0; its base model, Stable
   Video Diffusion, follows the
@@ -479,10 +502,11 @@ already on disk**. Two mitigations:
   once, then run offline:
 
   ```bash
+  liveaov models download moge3_vitl   # 0.13.0: this one first, see above
   liveaov prefetch                 # download every default model (CPU-only,
                                    # no VRAM) — incl. secondary repos like
                                    # NormalCrafter/DepthCrafter -> SVD
-  liveaov prefetch --all           # or: every backend you can use in paid work
+  liveaov prefetch --all           # or: every backend, minus research-only and GPL
                                    # (--include-restricted adds research-only + GPL)
   liveaov --offline run-shot <folder> --passes ...   # never touches the network
   ```
@@ -525,8 +549,8 @@ online, put it on the file server, and let each artist copy it locally:
 ```bash
 # on the online machine, in the repo (after install.bat):
 uv run python scripts/build_portable.py --out D:\deploy\LiveActionAOV
-#   --models default   commercial-safe set (default)
-#   --models all       every backend free for paid work (research-only, GPL and
+#   --models default   the default set, MoGe-3 included (default)
+#   --models all       every backend, MoGe-3 included (research-only, GPL and
 #                      NormalCrafter are skipped)
 #   --models none      code only (update without touching models\)
 ```
