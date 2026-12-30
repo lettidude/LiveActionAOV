@@ -215,7 +215,7 @@ Updating later: `.\update.bat` or `./update.sh`. Studio machines with no interne
 <summary>The same steps with every detail</summary>
 
 1. Drop a plate folder (or a movie) on the shot list, or press **Add shot...** and pick a frame, a movie or a folder. When a folder holds several sequences or movies, a short list asks which ones to import. The viewport shows what the models will see.
-2. Press **Use the recommended set**, or tick the passes yourself. The defaults are fine for paid work. NormalCrafter asks for a free registration first (a note tells you once). Models for research only are hidden until you turn them on, and ask before each run.
+2. Press **Use the recommended set**, or tick the passes yourself. For paid work, read [the note on MoGe-3](#moge-3-changed-its-licence) first: it is part of this set. NormalCrafter asks for a free registration first (a note tells you once). Models for research only are hidden until you turn them on, and ask before each run.
 3. In the **Masks** tab, say what to find by name (People, People + vehicles, or the default list) and add your own objects: a box or 2-6 clicks, preview the mask before you commit. Each object can have its own soft-edge engine and its own `matte.rgba` slot.
 4. **Run**. Watch the log, or go for a coffee. The Output tab is one setting for every shot of the session; a single shot's frame range and crop live in **This shot**.
 5. Right-click the shot, **Preview output**, and scrub every layer over the plate. Or open the `.comp.nk` in Nuke.
@@ -347,7 +347,7 @@ Every month there is a new model with an amazing demo. These are the ones I kept
 
 Three questions, in this order:
 
-1. **Can you use it on paid work?** The models the tool starts with say yes. Where there is a condition, like a revenue limit, the app tells you.
+1. **Can you use it on paid work?** The models the tool starts with say yes, except [MoGe-3 since December](#moge-3-changed-its-licence). Where there is a condition, like a revenue limit, the app tells you.
 2. **Does it run on your own machine?** Your plates are not mine to send around.
 3. **Does it hold on a moving shot?** One nice frame is easy. Comp needs all of them.
 
@@ -356,8 +356,8 @@ Three questions, in this order:
 | Finding the objects | **SAM 3.1**, or SAM 3 | You ask by name, "person" or "train", and it follows each one through the shot. Meta's licence allows paid work |
 | Soft edges | **LTX-2.5 Alpha** | It is a video model, so it sees the movement: hair and motion blur come out soft. Free under USD 10M of yearly revenue |
 | Soft edges, no ComfyUI | **ViTMatte** | Lighter, nothing extra to set up, free for paid work |
-| Depth | **Video Depth Anything** + **MoGe-3** | The first keeps it steady over the shot, the second gives the metres. Only the Small Depth Anything models are used: the bigger ones are not for paid work |
-| Normals, position | **MoGe-3** | The detail, in hair and faces. MIT licence |
+| Depth | **Video Depth Anything** + **MoGe-3** | The first keeps it steady over the shot, the second gives the metres ([its licence changed](#moge-3-changed-its-licence)). Only the Small Depth Anything models are used: the bigger ones are not for paid work |
+| Normals, position | **MoGe-3** | The detail, in hair and faces. [Its licence changed in December](#moge-3-changed-its-licence) |
 | Motion | **RAFT**, or **MegaFlow** | RAFT is solid and quick, MegaFlow is there for fast action. Both free for paid work |
 | Camera | **COLMAP** | Not AI: proper photogrammetry, trusted for years. The tool then checks the result for you |
 | The set in 3D | **gsplat** | The Gaussian splat code with a licence that allows paid work. The original research code does not |
@@ -385,7 +385,7 @@ LiveActionAOV is glue and comp sense on top of research that other people publis
 | [LTX-2.5](https://github.com/Lightricks/LTX-2) + alpha-gen IC-LoRA | soft mattes, in your ComfyUI | Lightricks | [LTX-2.x Community License](https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2_x) | yes under USD 10M of yearly revenue, a Lightricks licence above |
 | [ViTMatte](https://github.com/hustvl/ViTMatte) | soft mattes without ComfyUI | HUST Vision Lab | MIT (code), Apache-2.0 (weights) | yes |
 | [BiRefNet](https://github.com/ZhengPeng7/BiRefNet) | guide for ViTMatte, portrait mattes | Peng Zheng and co-authors | MIT | yes |
-| [MoGe-3](https://github.com/microsoft/MoGe) | depth in metres, normals, position | Microsoft Research | MIT | yes |
+| [MoGe-3](https://github.com/microsoft/MoGe) | depth in metres, normals, position | Microsoft Research | MIT (code), [CC BY-NC-SA 4.0](https://huggingface.co/microsoft/moge-3-vitl) (weights, since 11 December 2026) | the weights are non-commercial, [see below](#moge-3-changed-its-licence) |
 | [DINOv2](https://github.com/facebookresearch/dinov2) | backbone of MoGe-3 and MegaFlow | Meta AI | Apache-2.0 | yes |
 | [NormalCrafter](https://github.com/Binyr/NormalCrafter) | alternative normals, over the whole clip | Yanrui Bin and co-authors | labelled Apache-2.0 (weights), MIT (code); its base model, Stable Video Diffusion, follows the [Stability AI Community License](https://stability.ai/community-license) | yes under USD 1M of yearly revenue, after a free registration with Stability AI; a Stability AI licence above |
 | [Marigold V2](https://github.com/huawei-bayerlab/marigold-v2) | albedo, and depth through glass and water; optional, experimental | Huawei Bayer Lab, EPFL, University of Bologna | Apache-2.0, also its base model, [Qwen-Image-Edit-2509](https://huggingface.co/Qwen/Qwen-Image-Edit-2509) (Alibaba) | yes |
@@ -403,7 +403,21 @@ For research only, not for paid work: [DSINE](https://github.com/baegwangbin/DSI
 
 Under the hood: [OpenImageIO](https://github.com/AcademySoftwareFoundation/OpenImageIO), [OpenColorIO](https://github.com/AcademySoftwareFoundation/OpenColorIO) and OpenEXR from the Academy Software Foundation, PyTorch, Hugging Face `transformers`, Qt for Python, `uv`, [OpenCV](https://github.com/opencv/opencv-python) and the LGPL-2.1 FFmpeg builds that come with Qt for Python and OpenCV (they decode movie plates), and [ComfyUI](https://github.com/comfyanonymous/ComfyUI), which runs LTX as your own separate server.
 
-Licences change. This table was checked against each repository on 12 November 2026 (Stability AI's terms on 24 December 2026, Marigold V2 on 29 December 2026); the terms in the model's own repository are the ones that count, and every sidecar EXR records which model and licence made each layer.
+Licences change. This table was checked against each repository on 12 November 2026 (Stability AI's terms on 24 December 2026, Marigold V2 on 29 December 2026, MoGe-3 on 30 December 2026); the terms in the model's own repository are the ones that count, and every sidecar EXR records which model and licence made each layer.
+
+### MoGe-3 changed its licence
+
+On 11 December 2026 Microsoft put the MoGe-3 weights under [CC BY-NC-SA 4.0](https://huggingface.co/microsoft/moge-3-vitl), which is non-commercial. The code is still MIT. The copy that version 0.13.0 points to was published earlier, with an MIT label, and the app and the EXRs of 0.13.0 still say MIT. For paid work, check with Microsoft first, or run without it.
+
+MoGe-3 is in the recommended set: it makes the normals and the metres of the default depth, and the camera can fall back on it. To run without it:
+
+| | In the app | What you lose |
+|---|---|---|
+| Depth and position | *Video Depth Anything* with **Real metres** off, or *Depth Anything v2* | The metres: `Z` and `P` only say near and far, with no unit |
+| Normals | *NormalCrafter* (its own [terms](#models-licences-and-thanks), and a big card), or Off | Some fine detail with NormalCrafter |
+| Camera | Under **Advanced**, untick *Camera: solve from depth when SfM fails* | The second try on shots where the normal solve fails, like fast handheld action |
+
+On the command line: `--depth-backend video_depth_anything`, `--normals-backend normalcrafter` or no `normals` in `--passes`, and `--set camera_pycolmap.pnp_fallback=false`.
 
 ## License
 
@@ -414,7 +428,7 @@ LiveActionAOV is released under the [Business Source License 1.1](LICENSE):
 - Each version becomes **Apache-2.0** four years after its release. Code published before 30 October 2026 stays MIT.
 - Not covered: reselling it, or offering it as a hosted service.
 
-The AI models it downloads keep their own licences, listed in [Models, licences and thanks](#models-licences-and-thanks): the defaults allow paid work, LTX-2.5 is free for organisations under USD 10M of revenue, NormalCrafter for those under USD 1M after a free registration, and the research-only models are not for client work. Every sidecar EXR carries a `liveActionAOV/<pass>/license` stamp and a `liveActionAOV/matte/commercial` flag so downstream QC can audit what is shippable.
+The AI models it downloads keep their own licences, listed in [Models, licences and thanks](#models-licences-and-thanks): the defaults allow paid work except [MoGe-3](#moge-3-changed-its-licence), LTX-2.5 is free for organisations under USD 10M of revenue, NormalCrafter for those under USD 1M after a free registration, and the research-only models are not for client work. Every sidecar EXR carries a `liveActionAOV/<pass>/license` stamp and a `liveActionAOV/matte/commercial` flag so downstream QC can audit what is shippable.
 
 ## Author
 
