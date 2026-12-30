@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QLabel, QMessageBox
 
 from live_action_aov.gui import main_window, models_dialog, session_io, terms_note
 from live_action_aov.gui.shot_state import ShotState
-from live_action_aov.licences import STABILITY
+from live_action_aov.licences import MEGAFLOW, STABILITY
 
 
 @pytest.fixture
@@ -96,6 +96,34 @@ def test_an_old_session_runs_without_a_question_and_the_note_comes_once(
     shots[0].status = "done"
     window._on_submit_clicked()
     assert len(submitted) == 2 and len(boxes) == 1
+
+
+def test_an_old_session_with_megaflow_keeps_working(
+    window: main_window.MainWindow,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    noted: list[str],
+    boxes: list[str],
+    submitted: list[ShotState],
+) -> None:
+    monkeypatch.setattr(models_dialog, "show_noncommercial", lambda: False)
+    monkeypatch.setattr(main_window, "_confirm_nc_consent", lambda *_a: pytest.fail("asked"))
+    panel = window._inspector
+    panel.apply_noncommercial_visibility()
+    assert not panel._model_rows["flow_megaflow"].isHidden()
+    assert panel._license_markers["flow_megaflow"].text() == "terms"
+    assert "Apache-2.0" in panel._license_markers["flow_megaflow"].toolTip()
+    assert MEGAFLOW.line in panel._model_notes["flow_megaflow"].findChild(QLabel).text()
+
+    saved = tmp_path / "old.laov.json"
+    session_io.save_session(saved, [_shot(tmp_path, "flow_megaflow")])
+    shots, _warnings = session_io.load_session(saved)
+    assert shots[0].enabled_models == ["flow_megaflow"]
+    window._registry.add(shots[0])
+    window._on_submit_clicked()
+    assert submitted == shots
+    assert len(boxes) == 1 and MEGAFLOW.url in boxes[0] and "Register" not in boxes[0]
+    assert noted == [MEGAFLOW.folder]
 
 
 def test_research_only_models_still_ask_before_every_run(

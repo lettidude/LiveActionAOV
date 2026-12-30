@@ -106,6 +106,16 @@ LICENCES: dict[str, dict[str, Any]] = {
         "attribution": "Powered by Stability AI",
         "folder": "stability_ai_community",
     },
+    "LicenseRef-MegaFlow-Apache-2.0": {
+        "name": "Apache License 2.0 (as labelled by MegaFlow's authors)",
+        "url": "https://github.com/cvg/megaflow/blob/main/LICENSE",
+        "commercial": True,
+        "copyleft": False,
+        "conditions": "Labelled Apache-2.0 by its authors. Check with them before paid work",
+        "terms_url": "https://github.com/cvg/megaflow",
+        "attribution": "MegaFlow by the Computer Vision and Geometry Lab, ETH Zurich",
+        "folder": "megaflow",
+    },
     # Only used here as a part of DepthCrafter, which is research-only.
     "LicenseRef-SVD-NC": {
         "name": "Stability AI Community License (here only as a part of DepthCrafter)",
@@ -154,8 +164,8 @@ MODELS: list[dict[str, Any]] = [
         "id": "megaflow",
         "label": "MegaFlow (large motion)",
         "passes": ["flow_megaflow"],
-        "licence": "Apache-2.0",
-        "default_set": True,
+        "licence": "LicenseRef-MegaFlow-Apache-2.0",
+        "default_set": False,
         "source": {"kind": "hf", "repo": "Kristen-Z/MegaFlow"},
         "files": ["megaflow-flow.safetensors"],
     },
@@ -164,7 +174,7 @@ MODELS: list[dict[str, Any]] = [
         "label": "ResNet-34 backbone (MegaFlow)",
         "passes": ["flow_megaflow"],
         "licence": "BSD-3-Clause",
-        "default_set": True,
+        "default_set": False,
         "source": {
             "kind": "torch_checkpoint",
             "url": "https://download.pytorch.org/models/resnet34-b627a593.pth",

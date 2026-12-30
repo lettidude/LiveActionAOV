@@ -100,6 +100,41 @@ def test_default_set_is_commercial_safe_and_covers_prefetch_default() -> None:
     assert set(_DEFAULT_PREFETCH) <= default_passes, set(_DEFAULT_PREFETCH) - default_passes
 
 
+def test_megaflow_is_not_in_the_default_set_but_stays_available() -> None:
+    from live_action_aov.cli.app import _DEFAULT_PREFETCH
+    from live_action_aov.models.readiness import _wanted_models
+
+    m = mm.load_manifest()
+    default = {s.id for s in m.default_set()}
+    assert "raft_large" in default, "motion still works out of the box"
+    assert not {"megaflow", "resnet34_imagenet"} & default
+    assert "flow_megaflow" not in _DEFAULT_PREFETCH and "flow" in _DEFAULT_PREFETCH
+    # Nothing in the default set is left without its backbone.
+    assert m.get("resnet34_imagenet").passes == ("flow_megaflow",)
+    # Picked by hand, both files are known and can be fetched.
+    assert {s.id for s in _wanted_models("flow_megaflow")} == {"megaflow", "resnet34_imagenet"}
+    assert all(s.downloadable and not s.licence.restricted for s in _wanted_models("flow_megaflow"))
+
+
+def test_megaflow_has_the_same_terms_everywhere() -> None:
+    from live_action_aov.licences import MEGAFLOW
+
+    spec = mm.load_manifest().get("megaflow")
+    declared = get_registry().get_pass("flow_megaflow").declared_license()
+    assert declared.level == "conditions" and declared.spdx == "Apache-2.0"
+    assert spec.licence.conditions == declared.conditions == MEGAFLOW.line
+    assert spec.licence.terms_url == declared.terms_url == MEGAFLOW.url
+    assert (spec.licence.attribution, spec.licence.folder) == (
+        MEGAFLOW.attribution,
+        MEGAFLOW.folder,
+    )
+    text = "\n".join(mm.licence_lines(spec))
+    assert "Apache-2.0" in text and "Check with them before paid work" in text
+    assert "commercial OK" not in text
+    for name in ("LICENSE.txt", "NOTICE.txt"):
+        assert "Apache License" in MEGAFLOW.file(name).read_text(encoding="utf-8")
+
+
 def test_restricted_models_are_counted() -> None:
     m = mm.load_manifest()
     restricted = {s.id for s in m.models if s.licence.restricted}
@@ -459,5 +494,5 @@ def test_a_pack_carries_the_licence_copy_of_a_model_with_terms(
         assert (pack / "LICENSES" / f"laov_T_{name}").read_bytes() == (
             STABILITY.file(name).read_bytes()
         )
-    assert "yes, with conditions. Do this (t)" in (pack / "LICENSES" / "laov_T.txt").read_text()
+    assert "on conditions. Do this (t)" in (pack / "LICENSES" / "laov_T.txt").read_text()
     assert json.loads((pack / "MANIFEST.json").read_text())["licences"]["T"]["commercial"] is True

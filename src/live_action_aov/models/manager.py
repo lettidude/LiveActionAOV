@@ -90,7 +90,7 @@ class Licence:
         if self.copyleft:
             return "GPL (outputs OK)"
         if self.conditions:
-            return "commercial OK, terms"
+            return "terms for paid work"
         return "commercial OK"
 
 
@@ -783,7 +783,7 @@ def _copy_checked(src: Path, dest: Path, expect_sha: str | None) -> str:
 def _paid_work(lic: Licence) -> str:
     if not lic.commercial:
         return "no, research only"
-    return f"yes, with conditions. {lic.conditions} ({lic.terms_url})" if lic.conditions else "yes"
+    return f"on conditions. {lic.conditions} ({lic.terms_url})" if lic.conditions else "yes"
 
 
 def _licence_file_text(lic: Licence, specs: list[ModelSpec]) -> str:

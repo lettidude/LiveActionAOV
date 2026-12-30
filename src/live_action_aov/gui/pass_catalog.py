@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from live_action_aov.licences import STABILITY, Terms
+from live_action_aov.licences import MEGAFLOW, STABILITY, Terms
 
 
 @dataclass(frozen=True)
@@ -67,6 +67,7 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
             True,
             ("flow_megaflow",),
             small_card_note="Can be very slow on this card. RAFT is the lighter one.",
+            terms=MEGAFLOW,
         ),
     ],
     "Depth": [

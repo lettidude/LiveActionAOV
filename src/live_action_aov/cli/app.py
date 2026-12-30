@@ -110,8 +110,8 @@ def main_callback(
 
 # Commercial-safe default set a typical run uses - what `prefetch` warms
 # when no explicit list is given, and what the portable build carries.
-# Not in it on purpose: DSINE (research-only licence), NormalCrafter (paid work
-# has conditions) and RVM (GPL-3.0 code: fetched from its repository at first
+# Not in it on purpose: DSINE (research-only licence), NormalCrafter and MegaFlow
+# (paid work has conditions) and RVM (GPL-3.0 code: fetched from its repository at first
 # use, never bundled).
 _DEFAULT_PREFETCH = [
     "depth_anything_v2",
@@ -121,7 +121,6 @@ _DEFAULT_PREFETCH = [
     "birefnet_refiner",
     "vitmatte_refiner",
     "flow",
-    "flow_megaflow",
 ]
 
 #: Registered passes that intentionally have no weights to prefetch (no

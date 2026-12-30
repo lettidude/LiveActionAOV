@@ -55,7 +55,7 @@ def note_html(terms: Terms) -> str:
     copy = QUrl.fromLocalFile(str(terms.file("LICENSE.txt"))).toString()
     return (
         f"<p>{escape(terms.intro)}</p><ul>{points}</ul>"
-        f"<p>{link(terms.url, 'Register or read more')} &nbsp;|&nbsp; "
+        f"<p>{link(terms.url, terms.link_text)} &nbsp;|&nbsp; "
         f"{link(copy, 'Read the full licence')}</p>"
         f"<p>{escape(terms.attribution)}</p>"
     )
