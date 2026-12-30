@@ -60,7 +60,7 @@ disk — they are **not** re-downloaded on later runs, and each model is
 stored once. Total size depends on which passes you use:
 
 - Default set (MoGe-3, Depth Anything V2 Small, SAM 3,
-  ViTMatte, BiRefNet, motion): about 10 GB.
+  ViTMatte, BiRefNet, RAFT): about 6.5 GB.
 - Everything else (`liveaov prefetch --all`): more, depending on
   the backends. Research-only and GPL models (DepthCrafter, DepthPro, DSINE,
   RVM) are never fetched by `--all`: see *Models window* below.
