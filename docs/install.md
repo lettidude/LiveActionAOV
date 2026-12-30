@@ -75,6 +75,9 @@ fetch it by itself any more: a run with the default depth or normals,
 `liveaov prefetch` and *Models > Download all models* stop on it with a 404
 error. Machines that already have the model keep working.
 
+The Models window still works: it asks for the exact earlier copy, and that one
+still answers (tried with an empty cache on 30 December 2026).
+
 - **Before the first run:** open *Models > Models...* and download MoGe-3
   there, or run `uv run liveaov models download moge3_vitl`.
 - **Already got the 404 error?** Close the app, delete the folder
