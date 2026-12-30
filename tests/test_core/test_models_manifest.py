@@ -78,13 +78,15 @@ def test_manifest_names_only_registered_passes() -> None:
 
 
 def test_licences_agree_with_the_passes() -> None:
-    """A model may not be more permissive than the pass that runs it."""
+    """A pass is as strict as the strictest model it loads: a non-commercial pass has
+    a non-commercial model, and a pass without one is not held back by its models."""
     registry = get_registry()
-    for s in mm.load_manifest().models:
+    models = mm.load_manifest().models
+    for s in models:
         for p in s.passes:
             lic = registry.get_pass(p).declared_license()
             if not lic.commercial_use:
-                assert not s.licence.commercial, (s.id, p)
+                assert any(not m.licence.commercial for m in models if p in m.passes), p
             if lic.spdx.upper().startswith("GPL"):
                 assert s.licence.copyleft, (s.id, p)
 

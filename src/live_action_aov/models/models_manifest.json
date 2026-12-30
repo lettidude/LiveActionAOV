@@ -2,6 +2,13 @@
  "format": "laov.models_manifest/1",
  "generated": "2026-12-30",
  "licences": {
+  "CC-BY-NC-SA-4.0": {
+   "name": "Creative Commons BY-NC-SA 4.0 (non-commercial)",
+   "url": "https://huggingface.co/microsoft/moge-3-vitl",
+   "commercial": false,
+   "copyleft": false,
+   "note": "Microsoft's licence for the MoGe-3 weights since 11 December 2026. The copy fetched here was published earlier, with an MIT label. The code is MIT."
+  },
   "Apache-2.0": {
    "name": "Apache License 2.0",
    "url": "https://www.apache.org/licenses/LICENSE-2.0",
@@ -260,7 +267,7 @@
     "moge3",
     "video_depth_steady"
    ],
-   "licence": "MIT",
+   "licence": "CC-BY-NC-SA-4.0",
    "default_set": true,
    "source": {
     "kind": "hf",

@@ -75,9 +75,13 @@ class _Reader:
         return img, {}
 
 
-def test_license_is_commercial_safe() -> None:
-    lic = moge3.MoGe3Pass.declared_license()
-    assert lic.spdx == "MIT" and lic.commercial_use is True
+def test_licence_says_the_weights_are_non_commercial() -> None:
+    """Microsoft's terms since 2026-12-11, on every pass that writes MoGe-3's data."""
+    from live_action_aov.passes.depth.steady_metric import SteadyMetricDepthPass
+
+    for cls in (moge3.MoGe3Pass, SteadyMetricDepthPass):
+        lic = cls.declared_license()
+        assert "CC-BY-NC-SA-4.0" in lic.spdx and lic.commercial_use is False
 
 
 def test_sample_frames_spread_over_shot() -> None:

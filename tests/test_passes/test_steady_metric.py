@@ -69,9 +69,7 @@ def fakes(monkeypatch):
     return install
 
 
-def test_license_is_commercial_safe() -> None:
-    lic = sm.SteadyMetricDepthPass.declared_license()
-    assert lic.commercial_use is True
+def test_only_the_small_vda_weights_are_accepted() -> None:
     with pytest.raises(ValueError):
         sm.SteadyMetricDepthPass({"vda_source": "large"})
 

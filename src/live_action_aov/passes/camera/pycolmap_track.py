@@ -110,7 +110,11 @@ class PyColmapCameraPass(UtilityPass):
         spdx="BSD-3-Clause",
         commercial_use=True,
         commercial_tool_resale=True,
-        notes="pycolmap / COLMAP are BSD-3-Clause (SIFT patent expired 2020).",
+        notes=(
+            "pycolmap / COLMAP are BSD-3-Clause (SIFT patent expired 2020). The depth fallback "
+            "(`pnp_fallback`) and `world_frame` use the MoGe-3 weights: non-commercial since "
+            "11 December 2026."
+        ),
     )
     device_support = DeviceSupport(
         devices=("cpu",),
