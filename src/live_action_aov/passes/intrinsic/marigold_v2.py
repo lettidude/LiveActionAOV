@@ -79,8 +79,9 @@ _log = logging.getLogger(__name__)
 
 _DEFAULT_REPO = Path(os.environ.get("LAAOV_MARIGOLD_V2_DIR", "A:/AI/marigold-v2"))
 
-#: Free memory (GB) one picture needs on the card, by working long edge.
-_NEED_GB: tuple[tuple[int, float], ...] = ((1024, 19.5), (2048, 27.0))
+#: Free memory (GB) one picture needs on the card, by working long edge. A square
+#: picture needs the most: at 2048 it is the makers' figure for 2048 x 2048.
+_NEED_GB: tuple[tuple[int, float], ...] = ((1024, 19.5), (2048, 29.0))
 #: The card the normals are offered on: the 24 GB class (one reports a little less).
 MIN_CARD_GB = 22.0
 

@@ -59,8 +59,8 @@ Models download once from Hugging Face (and torch.hub) and are cached on
 disk — they are **not** re-downloaded on later runs, and each model is
 stored once. Total size depends on which passes you use:
 
-- Default set (MoGe-3, Depth Anything V2 Small, SAM 3,
-  ViTMatte, BiRefNet, RAFT): about 6.5 GB.
+- Default set (Depth Anything 3, LiteCalib, Video Depth Anything Small,
+  Depth Anything V2 Small, SAM 3, ViTMatte, BiRefNet, RAFT): about 8 GB.
 - Everything else (`liveaov prefetch --all`): more, depending on
   the backends. Research-only and GPL models (DepthCrafter, DepthPro, DSINE,
   RVM) are never fetched by `--all`: see *Models window* below.

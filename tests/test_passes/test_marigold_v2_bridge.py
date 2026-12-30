@@ -291,3 +291,8 @@ def test_the_card_is_checked_before_anything_starts(
     monkeypatch.setattr(p, "_run_infer", lambda *_: pytest.fail("started"))
     with pytest.raises(RuntimeError, match=r"9 of 32 GB are free\..*Close what else"):
         p.run_shot(_Reader([np.zeros((48, 96, 3), np.float32)]), (1, 1))
+    # Enough for 1024, not for a square picture at 2048.
+    monkeypatch.setattr(mod, "_card_gb", lambda: (28.0, 32.0))
+    p._check_memory()
+    with pytest.raises(RuntimeError, match="about 29 GB"):
+        MarigoldV2NormalsPass({**params, "inference_long_edge": 2048})._check_memory()
