@@ -56,6 +56,7 @@ def test_passes_tab_marks_what_is_not_installed(monkeypatch: pytest.MonkeyPatch)
     assert marks == {
         "marigold_v2_albedo": "not installed",
         "marigold_v2_depth_seethrough": "not installed",
+        "marigold_v2_normals": "not installed",
         "flow_megaflow": "not downloaded",
     }
 

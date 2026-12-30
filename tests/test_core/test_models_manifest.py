@@ -140,8 +140,17 @@ def test_megaflow_has_the_same_terms_everywhere() -> None:
 def test_restricted_models_are_counted() -> None:
     m = mm.load_manifest()
     restricted = {s.id for s in m.models if s.licence.restricted}
-    assert {"dsine", "rvm_mobilenetv3", "depthcrafter", "svd_xt", "depthpro"} <= restricted
-    assert not ({"sam3", "moge3_vitl", "raft_large", "normalcrafter"} & restricted)
+    assert {
+        "dsine",
+        "rvm_mobilenetv3",
+        "depthcrafter",
+        "svd_xt",
+        "depthpro",
+        "moge3_vitl",
+    } <= restricted
+    free = {"sam3", "da3metric_large", "litecalib_vitl", "raft_large", "normalcrafter"}
+    assert not (free & restricted)
+    assert not [s.id for s in m.models if s.default_set and s.licence.restricted]
 
 
 def test_depthcrafter_weights_have_the_licence_the_pass_declares() -> None:
@@ -226,9 +235,9 @@ def test_prefetch_all_skips_noncommercial_and_gpl() -> None:
 
     registry = get_registry()
     restricted = {n for n in _real_passes() if _restricted_licence(registry.get_pass(n))}
-    assert {"dsine", "rvm_refiner", "depthcrafter", "depthpro"} <= restricted
+    assert {"dsine", "rvm_refiner", "depthcrafter", "depthpro", "moge3"} <= restricted
     assert "normalcrafter" not in restricted
-    assert not ({"sam3_matte", "moge3", "flow"} & restricted)
+    assert not ({"sam3_matte", "da3_metric", "video_depth_steady", "flow"} & restricted)
 
 
 def test_cli_models_list_runs(tmp_path: Path) -> None:

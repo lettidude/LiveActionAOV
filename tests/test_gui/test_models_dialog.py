@@ -11,6 +11,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication, QLabel
 
 from live_action_aov.core.downloads import DownloadError
+from live_action_aov.core.registry import get_registry
 from live_action_aov.gui import models_dialog as md
 from live_action_aov.gui.pass_catalog import PASS_CATALOG
 from live_action_aov.models import manager as mm
@@ -77,7 +78,10 @@ def test_inspector_hides_noncommercial_passes(
     monkeypatch.setattr(md, "show_noncommercial", lambda: False)
     panel = InspectorPanel(ShotRegistry())
     assert panel._model_rows["dsine"].isHidden()
-    assert not panel._model_rows["moge3_normals"].isHidden()
+    assert panel._model_rows["moge3_normals"].isHidden()
+    assert panel._model_rows["moge3_depth"].isHidden()
+    assert not panel._model_rows["marigold_v2_normals"].isHidden()
+    assert not panel._model_rows["da3_metric"].isHidden()
     monkeypatch.setattr(md, "show_noncommercial", lambda: True)
     panel.apply_noncommercial_visibility()
     assert not panel._model_rows["dsine"].isHidden()
@@ -93,8 +97,13 @@ def test_normalcrafter_says_it_wants_a_big_card(qapp: QApplication, tmp_path: Pa
     assert any(spec.note in line for line in mm.licence_lines(spec))
 
 
-def test_verify_says_what_is_missing(qapp: QApplication, tmp_path: Path) -> None:
+def test_verify_says_what_is_missing(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """With nothing downloaded it used to say "all files match"."""
+    # Marigold V2 lives outside the cache: not the one of this machine.
+    albedo = get_registry().get_pass("marigold_v2_albedo")
+    monkeypatch.setitem(albedo.DEFAULT_PARAMS, "repo_dir", str(tmp_path / "nowhere"))
     dlg = md.ModelsDialog(dirs=mm.CacheDirs(tmp_path / "hf", tmp_path / "torch"))
     dlg._run = lambda fn, after: after(fn(dlg._say))  # type: ignore[method-assign]
     dlg.set_selected([])

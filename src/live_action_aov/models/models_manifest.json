@@ -261,14 +261,68 @@
    "pinned": true
   },
   {
+   "id": "da3metric_large",
+   "label": "Depth Anything 3, metric (depth in metres)",
+   "passes": [
+    "da3_metric",
+    "video_depth_steady"
+   ],
+   "licence": "Apache-2.0",
+   "default_set": true,
+   "source": {
+    "kind": "hf",
+    "repo": "depth-anything/DA3METRIC-LARGE",
+    "revision": "4010e39f3634a45bc60553321fb49fb760bd594e"
+   },
+   "files": [
+    {
+     "path": "model.safetensors",
+     "bytes": 1336734448,
+     "sha256": "bbea5b0b3ee389849cffa7ddae89de064a90abd2b055fc5aa99aac68db324776"
+    }
+   ],
+   "gated": false,
+   "pinned": true,
+   "note": ""
+  },
+  {
+   "id": "litecalib_vitl",
+   "label": "LiteCalib (the lens, for depth in metres)",
+   "passes": [
+    "da3_metric",
+    "video_depth_steady"
+   ],
+   "licence": "Apache-2.0",
+   "default_set": true,
+   "source": {
+    "kind": "hf",
+    "repo": "LiteCalib/litecalib-vitl",
+    "revision": "ebb4d3cff19d94bc6cc80a227a12a8f40dcbbede"
+   },
+   "files": [
+    {
+     "path": "config.json",
+     "bytes": 185,
+     "sha256": "86023089a91acf7df5d4bac08c0d04d37eaff57b452aa630c0544052d6ff611a"
+    },
+    {
+     "path": "model.safetensors",
+     "bytes": 1352567200,
+     "sha256": "451795e10707a37da6754fda1cbae5223e36a3905fc136b6f5fbf97e3064b09d"
+    }
+   ],
+   "gated": false,
+   "pinned": true,
+   "note": ""
+  },
+  {
    "id": "moge3_vitl",
    "label": "MoGe-3 ViT-L (depth, normals, P)",
    "passes": [
-    "moge3",
-    "video_depth_steady"
+    "moge3"
    ],
    "licence": "CC-BY-NC-SA-4.0",
-   "default_set": true,
+   "default_set": false,
    "source": {
     "kind": "hf",
     "repo": "Ruicheng/moge-3-vitl",
@@ -724,7 +778,8 @@
    "label": "Marigold V2 (its own environment)",
    "passes": [
     "marigold_v2_albedo",
-    "marigold_v2_depth_seethrough"
+    "marigold_v2_depth_seethrough",
+    "marigold_v2_normals"
    ],
    "licence": "Apache-2.0",
    "default_set": false,
@@ -735,7 +790,7 @@
    "files": [],
    "gated": false,
    "pinned": false,
-   "note": ""
+   "note": "43 GB of models, not part of the default set, and a card with 24 GB of memory. docs/passes.md has the steps."
   }
  ]
 }

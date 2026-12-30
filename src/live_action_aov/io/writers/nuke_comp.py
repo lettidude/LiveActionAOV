@@ -58,6 +58,7 @@ _RGBA = ("red", "green", "blue", "alpha")
 _GROUP_OF_LAYER = {
     "Z": "depth",
     "Z_raw": "depth",
+    "da3": "depth",
     "moge": "depth",
     "depth": "depth",
     "N": "normals",
@@ -89,6 +90,7 @@ _PRETTY_LABEL = {
     "foreground": "foreground: all LTX foreground\n(owned or not)",
     "depth Z": "Z (depth)",
     "other Z_raw": "Z raw",
+    "da3 Z": "Depth Anything 3 Z (per frame)",
     "moge Z": "MoGe-3 Z (per frame)",
     "depth_extra confidence": "depth confidence",
     "N": "N (normals)",

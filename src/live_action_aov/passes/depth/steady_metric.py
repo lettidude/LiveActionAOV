@@ -6,44 +6,44 @@
 """Steady metric depth: Video Depth Anything's shape over time, in metres.
 
 Video Depth Anything (Small, Apache-2.0) is a video model: its depth is
-steady from frame to frame, but relative (no unit). MoGe-3 is a
-per-frame model: it gives metres and the shot FOV, but its depth moves from
-frame to frame. This pass keeps the first's steadiness and the second's
-metres:
+steady from frame to frame, but relative (no unit). Depth Anything 3 metric
+(DA3, Apache-2.0) is a per-frame model: with the lens LiteCalib reads it gives
+metres, but its depth moves from frame to frame. This pass keeps the first's
+steadiness and the second's metres:
 
 1. VDA runs on the whole clip (relative disparity, or the metric Small
    weights with `vda_source: metric`).
-2. MoGe-3 runs on a reference frame every `ref_every` frames, with the same
-   shot FOV and letterbox the MoGe-3 pass would use.
-3. On the pixels both see, VDA is fitted to MoGe-3: scale + shift in
+2. DA3 runs on a reference frame every `ref_every` frames, with the same
+   shot FOV and letterbox the `da3_metric` pass would use.
+3. On the pixels both see, VDA is fitted to DA3: scale + shift in
    disparity (relative source) or one scale (metric source). The fit is
-   robust (worst residuals dropped) so moving subjects and MoGe-3's own
+   robust (worst residuals dropped) so moving subjects and DA3's own
    outliers do not drive it. `align_window` = 0 pools every reference into
    ONE fit for the clip (nothing can flicker, the default); N > 0 pools the
    references within N frames, then blends the fits linearly. Windows follow
-   MoGe-3's own slow scale wander too, so keep 0 unless a long dolly needs it.
+   DA3's own slow scale wander too, so keep 0 unless a long dolly needs it.
 
-   `fit: mono` (relative source, one fit for the clip) maps VDA to MoGe-3
+   `fit: mono` (relative source, one fit for the clip) maps VDA to DA3
    with a monotone curve instead of a straight line: medians of quantile
    bins made non-decreasing (pool-adjacent-violators), piecewise linear,
-   still one function for the whole clip. It follows MoGe-3 better when a
+   still one function for the whole clip. It follows DA3 better when a
    straight line squashes the far range. Beyond its end nodes it continues
    with the curve's overall slope, held so it never turns over.
 
-`Z` is metres; P comes from this Z with MoGe-3's FOV (`depth_intrinsics`),
-so P and Z agree. The camera track keeps its own MoGe-3 depth: this pass
-does not touch it.
+`Z` is metres; P comes from this Z with the FOV the metres were made for
+(`depth_intrinsics`), so P and Z agree. The camera track asks DA3 for its own
+depth: this pass does not touch it.
 
 Guards:
 - A shot where the fit cannot be trusted (too few usable pixels, or VDA
-  and MoGe-3 that do not agree on what is near) ships RELATIVE depth: one
+  and DA3 that do not agree on what is near) ships RELATIVE depth: one
   monotone function of VDA per clip, median 1, never inverted, flagged in
   the run report and not stamped metric.
-- With `keep_moge_z` MoGe-3's own per-frame metres are written as a
-  separate `moge.Z` layer, for camera and metric checks.
-- When MoGe-3's own scale wanders through the shot, the one fit follows its
+- With `keep_metric_z` DA3's own per-frame metres are written as a
+  separate `da3.Z` layer, for camera and metric checks.
+- When DA3's own scale wanders through the shot, the one fit follows its
   average: the run report says so.
-- VDA is softer than MoGe-3: thin and distant detail is lost.
+- VDA is softer than DA3 at full size (`da3_metric`): thin and distant detail is lost.
 """
 
 from __future__ import annotations
@@ -62,7 +62,7 @@ from live_action_aov.core.pass_base import (
     TemporalMode,
     UtilityPass,
 )
-from live_action_aov.io.channels import CH_DEPTH_CONFIDENCE, CH_Z, CH_Z_MOGE
+from live_action_aov.io.channels import CH_DEPTH_CONFIDENCE, CH_Z, CH_Z_DA3
 
 _log = logging.getLogger(__name__)
 
@@ -79,19 +79,19 @@ class SteadyMetricDepthPass(UtilityPass):
     name = "video_depth_steady"
     version = "0.1.0"
     license = License(
-        spdx="Apache-2.0 / CC-BY-NC-SA-4.0",
-        commercial_use=False,
-        commercial_tool_resale=False,
+        spdx="Apache-2.0",
+        commercial_use=True,
+        commercial_tool_resale=True,
         notes=(
-            "Video Depth Anything Small (relative or metric weights, Apache-2.0) "
-            "aligned to MoGe-3 ViT-L, whose weights are CC BY-NC-SA 4.0, non-commercial, "
-            "since 11 December 2026 (the copy used here was published earlier, with an MIT "
-            "label). Base / Large VDA weights are CC-BY-NC-4.0 and never used here."
+            "Video Depth Anything Small (relative or metric weights), aligned to Depth "
+            "Anything 3 metric (DA3METRIC-LARGE) with LiteCalib's lens: all Apache-2.0. "
+            "Base / Large VDA weights are CC-BY-NC-4.0 and never used here."
         ),
     )
     device_support = DeviceSupport(
-        mac=MacSupport.UNAVAILABLE,
-        mac_notes="Takes its metres from MoGe-3, which is not on Mac.",
+        devices=("cuda", "mps", "cpu"),
+        mac=MacSupport.MPS_FP32,
+        mac_notes="fp16 is CUDA-only. Not tried on a Mac yet.",
     )
     pass_type = PassType.GEOMETRIC
     temporal_mode = TemporalMode.VIDEO_CLIP
@@ -101,18 +101,17 @@ class SteadyMetricDepthPass(UtilityPass):
     produces_channels = [
         ChannelSpec(name=CH_Z, description="Depth in metres, steady over time"),
         ChannelSpec(name=CH_DEPTH_CONFIDENCE, description="Valid-pixel mask (0 = sky / far)"),
-        ChannelSpec(name=CH_Z_MOGE, description="MoGe-3 depth per frame, metres (keep_moge_z)"),
+        ChannelSpec(name=CH_Z_DA3, description="DA3 depth per frame, metres (keep_metric_z)"),
     ]
     provides_artifacts = ["depth_metric", "depth_intrinsics"]
     optional_artifacts = ["camera_solve"]
     smoothable_channels: list[str] = []
 
     DEFAULT_PARAMS: dict[str, Any] = {
-        "refine_steps": "auto",  # MoGe-3's depth refiner, see `moge3`
         "vda_source": "relative",  # "relative" (disparity) | "metric" (metric Small)
         "input_size": 518,
         "precision": "fp16",
-        "ref_every": 8,  # MoGe-3 reference frame every N frames (+ the last)
+        "ref_every": 8,  # DA3 reference frame every N frames (+ the last)
         "align_window": 0,  # frames; 0 = one fit for the whole clip
         # "mono" (monotone curve; relative source, one fit) | "affine" (scale + shift).
         # Mono asked with the metric source or windows runs affine, and says so.
@@ -120,16 +119,16 @@ class SteadyMetricDepthPass(UtilityPass):
         "fit_keep": 0.8,  # fraction of best-fitting pixels kept by the robust fit
         # Below this share of the picture usable for the fit, ship relative depth.
         "min_fit_fraction": 0.1,
-        # Run-report warning when MoGe-3's own scale varies more than this
+        # Run-report warning when DA3's own scale varies more than this
         # (coefficient of variation over the reference frames).
         "scale_drift_warn": 0.15,
-        "keep_moge_z": True,  # write MoGe-3's per-frame Z as its own layer (moge.Z)
-        # MoGe-3's FOV from the camera track: "usable" = not from a camera the
+        "keep_metric_z": True,  # write DA3's per-frame Z as its own layer (da3.Z)
+        # The FOV from the camera track: "usable" = not from a camera the
         # camera check marked FAILED or nodal; "any" = the previous behaviour.
         "camera_fov_from": "usable",
-        "far_factor": 4.0,  # depth beyond far_factor x MoGe's 99th pct = sky
+        "far_factor": 4.0,  # depth beyond far_factor x DA3's 99th pct = sky
         "sky_depth_m": 10000.0,
-        # Passed to MoGe-3 (same meaning as there).
+        # Passed to `da3_metric` (same meaning as there).
         "fov_x_deg": None,
         "fov_note": "",
         "letterbox_box": None,
@@ -159,19 +158,19 @@ class SteadyMetricDepthPass(UtilityPass):
         self._warnings: list[str] = []
 
     def prefetch_weights(self) -> str:
-        """Download both checkpoints (VDA Small of the chosen source, MoGe-3)
+        """Download the checkpoints (VDA Small of the chosen source, DA3, LiteCalib)
         without building the models (`liveaov prefetch` runs on CPU)."""
         from huggingface_hub import hf_hub_download
 
         from live_action_aov.core.runtime_env import load_local_first
         from live_action_aov.passes.depth import video_depth_anything as vda
-        from live_action_aov.passes.normals.moge3 import MoGe3Pass
+        from live_action_aov.passes.depth.da3_metric import DA3MetricPass
 
         metric = self.params["vda_source"] == "metric"
         repo = (vda._METRIC_REPOS if metric else vda._VARIANT_REPOS)["vits"]
         name = (vda._METRIC_WEIGHTS if metric else vda._VARIANT_WEIGHTS)["vits"]
         load_local_first(hf_hub_download, repo_id=repo, filename=name)
-        return MoGe3Pass({}).prefetch_weights()
+        return DA3MetricPass({}).prefetch_weights()
 
     def ingest_artifacts(self, artifacts: dict[str, dict[int, Any]]) -> None:
         self._camera_artifacts = {"camera_solve": artifacts.get("camera_solve") or {}}
@@ -190,8 +189,8 @@ class SteadyMetricDepthPass(UtilityPass):
         self, reader: Any, frame_range: tuple[int, int]
     ) -> dict[int, dict[str, np.ndarray]]:
         from live_action_aov.io.channels import CH_Z_RAW
+        from live_action_aov.passes.depth.da3_metric import REFERENCE_EDGE, DA3MetricPass
         from live_action_aov.passes.depth.video_depth_anything import VideoDepthAnythingPass
-        from live_action_aov.passes.normals.moge3 import MoGe3Pass
 
         first, last = frame_range
         frames = list(range(first, last + 1))
@@ -215,30 +214,29 @@ class SteadyMetricDepthPass(UtilityPass):
         del vda_out
 
         refs = reference_frames(frames, int(self.params["ref_every"]))
-        keep_moge = bool(self.params["keep_moge_z"])
-        moge = MoGe3Pass(
+        keep_metric = bool(self.params["keep_metric_z"])
+        da3 = DA3MetricPass(
             {
-                "emit_normals": False,
+                "input_long_edge": REFERENCE_EDGE,
                 "fov_x_deg": self.params.get("fov_x_deg"),
                 "fov_note": self.params.get("fov_note", ""),
                 "letterbox_box": self.params.get("letterbox_box"),
                 "camera_fov_from": self.params.get("camera_fov_from", "usable"),
-                "refine_steps": self.params["refine_steps"],
             }
         )
-        moge.ingest_artifacts(self._camera_artifacts)
+        da3.ingest_artifacts(self._camera_artifacts)
         try:
-            moge_depth = moge.depth_at(reader, frame_range, frames if keep_moge else refs)
-            self._intrinsics = moge._intrinsics
-            box = moge.letterbox
-            moge_notes = list(moge._warnings)
-            self.fov_source = moge.fov_source
+            da3_depth = da3.depth_at(reader, frame_range, frames if keep_metric else refs)
+            self._intrinsics = da3._intrinsics
+            box = da3.letterbox
+            da3_notes = list(da3._warnings)
+            self.fov_source = da3.fov_source
         finally:
-            moge.unload()
+            da3.unload()
             _free_gpu()
         sky = float(self.params["sky_depth_m"])
 
-        # Letterbox bars are not picture: invalid on every frame, as in MoGe-3.
+        # Letterbox bars are not picture: invalid on every frame, as in DA3.
         h, w = raw[frames[0]].shape
         picture = np.zeros((h, w), bool)
         x0, y0, cw, ch = box or (0, 0, w, h)
@@ -247,14 +245,12 @@ class SteadyMetricDepthPass(UtilityPass):
         samples = {}
         far_ref = []
         for f in refs:
-            z_ref, mask = moge_depth[f]
+            z_ref, mask = da3_depth[f]
             x, y = fit_samples(raw[f], z_ref, mask, metric_src)
             samples[f] = (x, y)
             if mask.any():
                 far_ref.append(float(np.percentile(z_ref[mask], 99.0)))
-        n_fit = sum(
-            int((moge_depth[f][1] & np.isfinite(raw[f]) & (raw[f] > 0)).sum()) for f in refs
-        )
+        n_fit = sum(int((da3_depth[f][1] & np.isfinite(raw[f]) & (raw[f] > 0)).sum()) for f in refs)
         fit_fraction = n_fit / max(1, len(refs) * int(picture.sum()))
         keep = float(self.params["fit_keep"])
         window = int(self.params["align_window"])
@@ -262,15 +258,13 @@ class SteadyMetricDepthPass(UtilityPass):
         mono = None
         degenerate: list[str] = []
         if not far_ref or not any(len(s[0]) for s in samples.values()):
-            degenerate.append("MoGe-3 found no valid depth on the reference frames")
+            degenerate.append("Depth Anything 3 found no valid depth on the reference frames")
         else:
             if fit_fraction < float(self.params["min_fit_fraction"]):
                 degenerate.append(f"only {fit_fraction:.0%} of the picture usable for the fit")
             params = window_fits(samples, frames, window, metric_src, keep)
             if not all(np.isfinite(p[0]) and p[0] > 0 for p in params.values()):
-                degenerate.append(
-                    "VDA and MoGe-3 disagree on what is near (fit slope not positive)"
-                )
+                degenerate.append("VDA and DA3 disagree on what is near (fit slope not positive)")
             if not degenerate and self._fit == "mono":
                 x = np.concatenate([s[0] for s in samples.values()])
                 y = np.concatenate([s[1] for s in samples.values()])
@@ -280,7 +274,7 @@ class SteadyMetricDepthPass(UtilityPass):
 
         self._metric = not degenerate
         self._warnings = [self._fit_note] if self._fit_note else []
-        self._warnings += moge_notes
+        self._warnings += da3_notes
         if degenerate:
             msg = "depth is RELATIVE, not metres: " + "; ".join(degenerate)
             self._warnings.append(msg)
@@ -291,7 +285,7 @@ class SteadyMetricDepthPass(UtilityPass):
             drift = scale_drift(samples, params, mono, metric_src)
             if drift is not None and drift > float(self.params["scale_drift_warn"]):
                 self._warnings.append(
-                    f"MoGe-3's own scale wanders through the shot (variation {drift:.2f}): "
+                    f"Depth Anything 3's own scale wanders through the shot (variation {drift:.2f}): "
                     "the metres follow its average"
                 )
         self.fit_report = {
@@ -299,7 +293,7 @@ class SteadyMetricDepthPass(UtilityPass):
             "references": len(refs),
             "fit_fraction": round(fit_fraction, 4),
             "far_m": far,
-            "moge_scale_variation": None if drift is None else round(drift, 4),
+            "metric_scale_variation": None if drift is None else round(drift, 4),
         }
         if params:
             self.fit_report["a_range"] = (
@@ -307,7 +301,7 @@ class SteadyMetricDepthPass(UtilityPass):
                 max(p[0] for p in params.values()),
             )
         _log.info(
-            "Steady depth: VDA (%s) fitted to MoGe-3 on %d reference frames, %s, fit %s",
+            "Steady depth: VDA (%s) fitted to Depth Anything 3 on %d reference frames, %s, fit %s",
             "metric" if metric_src else "relative",
             len(refs),
             "one fit for the clip" if window <= 0 else f"{window}-frame windows",
@@ -331,9 +325,9 @@ class SteadyMetricDepthPass(UtilityPass):
                 CH_Z: np.where(valid, z, sky).astype(np.float32),
                 CH_DEPTH_CONFIDENCE: valid.astype(np.float32),
             }
-            if keep_moge:
-                zm, mm = moge_depth[f]
-                out[f][CH_Z_MOGE] = np.where(mm & picture, zm, sky).astype(np.float32)
+            if keep_metric:
+                zm, mm = da3_depth[f]
+                out[f][CH_Z_DA3] = np.where(mm & picture, zm, sky).astype(np.float32)
         return out
 
     def report_fields(self) -> dict[str, Any]:
@@ -390,9 +384,9 @@ def fit_samples(
     vda: np.ndarray, z_ref: np.ndarray, mask: np.ndarray, metric_src: bool
 ) -> tuple[np.ndarray, np.ndarray]:
     """(x, y) pairs for the fit: x = VDA value, y = what it must map to
-    (MoGe inverse depth for disparity, MoGe log depth for metric)."""
+    (DA3 inverse depth for disparity, DA3 log depth for metric)."""
     if vda.shape != z_ref.shape:
-        raise ValueError(f"VDA {vda.shape} and MoGe {z_ref.shape} depth differ in size")
+        raise ValueError(f"VDA {vda.shape} and DA3 {z_ref.shape} depth differ in size")
     ok = mask & np.isfinite(vda) & np.isfinite(z_ref) & (z_ref > 0)
     ok &= vda > 0
     idx = np.flatnonzero(ok)
@@ -554,7 +548,7 @@ def scale_drift(
     mono: MonoFit | None,
     metric_src: bool,
 ) -> float | None:
-    """How much MoGe-3's own scale varies over the reference frames against
+    """How much DA3's own scale varies over the reference frames against
     the fit: coefficient of variation of the per-frame median ratio."""
     ratios = []
     for r, (x, y) in samples.items():

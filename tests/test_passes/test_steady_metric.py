@@ -1,4 +1,4 @@
-"""Steady metric depth: VDA's shape fitted to MoGe-3's metres, with both
+"""Steady metric depth: VDA's shape fitted to DA3's metres, with both
 models faked (synthetic scene with known depth)."""
 
 from __future__ import annotations
@@ -6,10 +6,10 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from live_action_aov.io.channels import CH_DEPTH_CONFIDENCE, CH_P_Z, CH_Z, CH_Z_MOGE, CH_Z_RAW
+from live_action_aov.io.channels import CH_DEPTH_CONFIDENCE, CH_P_Z, CH_Z, CH_Z_DA3, CH_Z_RAW
 from live_action_aov.passes.depth import steady_metric as sm
+from live_action_aov.passes.depth.da3_metric import REFERENCE_EDGE, DA3MetricPass
 from live_action_aov.passes.depth.video_depth_anything import VideoDepthAnythingPass
-from live_action_aov.passes.normals.moge3 import MoGe3Pass
 from live_action_aov.post.position_from_depth import PositionFromDepth
 
 H, W = 24, 32
@@ -40,7 +40,7 @@ def _fake_vda(metric: bool):
 
 
 def _fake_depth_at(jitter: list[float], letterbox=None):
-    """MoGe-3: true depth x a per-frame scale jitter, a moving 'person' that
+    """DA3: true depth x a per-frame scale jitter, a moving 'person' that
     is wrong, sky on the top rows."""
 
     def depth_at(self, reader, frame_range, frames):
@@ -64,7 +64,7 @@ def fakes(monkeypatch):
     def install(metric: bool, jitter=(1.0, 1.08, 0.93, 1.04, 0.95), letterbox=None):
         monkeypatch.setattr(VideoDepthAnythingPass, "_load_model", lambda self: None)
         monkeypatch.setattr(VideoDepthAnythingPass, "_infer_clip", _fake_vda(metric))
-        monkeypatch.setattr(MoGe3Pass, "depth_at", _fake_depth_at(list(jitter), letterbox))
+        monkeypatch.setattr(DA3MetricPass, "depth_at", _fake_depth_at(list(jitter), letterbox))
 
     return install
 
@@ -135,7 +135,7 @@ def test_run_shot_gives_steady_metres(fakes, source) -> None:
     out = p.run_shot(_Reader(), (1, N))
     assert sorted(out) == list(range(1, N + 1))
     zs = np.stack([out[f][CH_Z] for f in out])
-    # Metres: the robust pooled fit lands on the truth (MoGe's jitter
+    # Metres: the robust pooled fit lands on the truth (DA3's jitter
     # averages out, its outlier blob is dropped)...
     assert np.median(zs[0] / TRUE_Z) == pytest.approx(1.0, abs=0.03)
     # ...and nothing moves from frame to frame (VDA is steady).
@@ -148,7 +148,7 @@ def test_run_shot_gives_steady_metres(fakes, source) -> None:
 
 
 def test_letterbox_bars_stay_invalid_on_every_frame(fakes) -> None:
-    """VDA gives values on the bars too; the output keeps MoGe-3's letterbox."""
+    """VDA gives values on the bars too; the output keeps DA3's letterbox."""
     fakes(metric=False, letterbox=(0, 3, W, H - 6))
     out = sm.SteadyMetricDepthPass({"ref_every": 4}).run_shot(_Reader(), (1, 6))
     for f in out:
@@ -210,21 +210,21 @@ def test_mono_is_the_default_and_falls_back_to_affine_where_it_cannot_run(fakes)
     assert any("ran affine" in w for w in rep["warnings"])
 
 
-def test_moge_z_is_kept_as_its_own_layer_and_z_is_unchanged(fakes) -> None:
+def test_the_per_frame_z_is_kept_as_its_own_layer_and_z_is_unchanged(fakes) -> None:
     fakes(metric=False)
     on = sm.SteadyMetricDepthPass({"ref_every": 4}).run_shot(_Reader(), (1, 8))
-    off = sm.SteadyMetricDepthPass({"ref_every": 4, "keep_moge_z": False}).run_shot(
+    off = sm.SteadyMetricDepthPass({"ref_every": 4, "keep_metric_z": False}).run_shot(
         _Reader(), (1, 8)
     )
-    assert CH_Z_MOGE in on[3] and CH_Z_MOGE not in off[3]
+    assert CH_Z_DA3 in on[3] and CH_Z_DA3 not in off[3]
     assert np.array_equal(on[3][CH_Z], off[3][CH_Z])
-    # MoGe's own (jittered) metres, sky value on its invalid rows.
-    assert on[2][CH_Z_MOGE][5, 0] == pytest.approx(TRUE_Z[5, 0] * 0.93, rel=1e-5)
-    assert (on[2][CH_Z_MOGE][:2] == 10000.0).all()
+    # DA3's own (jittered) metres, sky value on its invalid rows.
+    assert on[2][CH_Z_DA3][5, 0] == pytest.approx(TRUE_Z[5, 0] * 0.93, rel=1e-5)
+    assert (on[2][CH_Z_DA3][:2] == 10000.0).all()
 
 
 def test_inverted_fit_ships_relative_depth_flagged(monkeypatch) -> None:
-    """MoGe-3 says the opposite of VDA (dense smoke, say): no metres, a warning,
+    """DA3 says the opposite of VDA (dense smoke, say): no metres, a warning,
     and a relative depth that keeps VDA's order (never inverted)."""
     monkeypatch.setattr(VideoDepthAnythingPass, "_load_model", lambda self: None)
     monkeypatch.setattr(VideoDepthAnythingPass, "_infer_clip", _fake_vda(metric=False))
@@ -235,7 +235,7 @@ def test_inverted_fit_ships_relative_depth_flagged(monkeypatch) -> None:
         inverted = (10.0 / TRUE_Z).astype(np.float32)  # near <-> far swapped
         return {f: (inverted, np.ones((H, W), bool)) for f in frames}
 
-    monkeypatch.setattr(MoGe3Pass, "depth_at", depth_at)
+    monkeypatch.setattr(DA3MetricPass, "depth_at", depth_at)
     p = sm.SteadyMetricDepthPass({"ref_every": 4})
     out = p.run_shot(_Reader(), (1, 6))
     z = out[3][CH_Z]
@@ -258,12 +258,12 @@ def test_too_little_usable_picture_ships_relative(fakes) -> None:
     assert p.fit_report["fit"] == "relative"
 
 
-def test_moge_scale_drift_is_reported(fakes) -> None:
+def test_the_metric_scale_drift_is_reported(fakes) -> None:
     fakes(metric=False, jitter=(0.6, 1.0, 1.4, 1.8))
     p = sm.SteadyMetricDepthPass({"ref_every": 1})
     p.run_shot(_Reader(), (1, 8))
     rep = p.report_fields()
-    assert rep["metrics"]["moge_scale_variation"] > 0.15
+    assert rep["metrics"]["metric_scale_variation"] > 0.15
     assert any("wanders" in w for w in rep["warnings"])
     fakes(metric=False)
     q = sm.SteadyMetricDepthPass({"ref_every": 1})
@@ -302,20 +302,23 @@ def test_vda_relative_output_is_unchanged(monkeypatch) -> None:
     assert set(p.emit_artifacts()) == {"depth_norm_min", "depth_norm_max"}
 
 
-def test_steady_is_the_default_and_the_previous_set_stays_reachable() -> None:
-    from live_action_aov.gui.pass_catalog import PASS_CATALOG, recommended_models
+def test_the_recommended_set_is_free_for_paid_work(monkeypatch) -> None:
+    from live_action_aov.gui import pass_catalog as pc
 
-    keys = [e.key for e in PASS_CATALOG["Depth"]]
-    assert keys[0] == "video_depth_steady" and "moge3_depth" in keys
-    rec = recommended_models()
-    assert "video_depth_steady" in rec and "moge3_depth" not in rec
-    assert "moge3_normals" in rec  # normals stay on MoGe-3
-    old = recommended_models(steady_depth=False)
-    assert old == [k if k != "video_depth_steady" else "moge3_depth" for k in rec]
-    assert old[:4] == ["sam3_matte_on", "cryptomatte", "moge3_depth", "moge3_normals"]
+    keys = [e.key for e in pc.PASS_CATALOG["Depth"]]
+    assert keys[:2] == ["video_depth_steady", "da3_metric"] and "moge3_depth" in keys
+    monkeypatch.setattr(pc, "normals_unavailable", lambda: "")
+    rec = pc.recommended_models()
+    assert rec[:4] == ["sam3_matte_on", "cryptomatte", "video_depth_steady", "marigold_v2_normals"]
+    assert pc.has_noncommercial(rec) == [] and not [k for k in rec if "moge" in k]
+    sharp = pc.recommended_models(steady_depth=False)
+    assert sharp == [k if k != "video_depth_steady" else "da3_metric" for k in rec]
+    # A card that cannot run them, or not installed: no normals, never another model.
+    monkeypatch.setattr(pc, "normals_unavailable", lambda: "this one has 12 GB")
+    assert pc.recommended_models() == [k for k in rec if k != "marigold_v2_normals"]
 
 
-def test_cli_depth_default_is_steady_and_moge_still_writes_normals() -> None:
+def test_cli_depth_default_is_steady_and_moge_can_write_only_normals() -> None:
     import inspect
 
     from live_action_aov.cli import app as cli
@@ -331,18 +334,20 @@ def test_cli_depth_default_is_steady_and_moge_still_writes_normals() -> None:
 
 
 def test_a_refused_camera_reaches_the_steady_report(fakes, monkeypatch) -> None:
-    """MoGe-3 inside the steady pass ignores a FAILED camera: its note and the
+    """DA3 inside the steady pass ignores a FAILED camera: its note and the
     FOV source land in the steady pass's run-report entry."""
     fakes(metric=False)
-    real = MoGe3Pass.depth_at
+    real = DA3MetricPass.depth_at
 
     def depth_at(self, reader, frame_range, frames):
         out = real(self, reader, frame_range, frames)
-        self.fov_source = "MoGe median of 8 frames; camera track ignored (FAILED)"
-        self._warnings.append("MoGe-3: the camera track is FAILED, so its lens is not used")
+        self.fov_source = "LiteCalib median of 8 frames; camera track ignored (FAILED)"
+        self._warnings.append(
+            "Depth Anything 3: the camera track is FAILED, so its lens is not used"
+        )
         return out
 
-    monkeypatch.setattr(MoGe3Pass, "depth_at", depth_at)
+    monkeypatch.setattr(DA3MetricPass, "depth_at", depth_at)
     p = sm.SteadyMetricDepthPass({"ref_every": 4})
     p.run_shot(_Reader(), (1, N))
     rf = p.report_fields()
@@ -350,16 +355,28 @@ def test_a_refused_camera_reaches_the_steady_report(fakes, monkeypatch) -> None:
     assert any("camera track is FAILED" in w for w in rf["warnings"])
 
 
-@pytest.mark.parametrize("asked", ["auto", 3])
-def test_the_refiner_setting_reaches_moge(fakes, monkeypatch, asked) -> None:
+def test_only_the_metres_are_asked_for_at_the_small_size(fakes, monkeypatch) -> None:
     fakes(metric=False)
-    real, seen = MoGe3Pass.depth_at, []
+    real, seen = DA3MetricPass.depth_at, []
 
     def depth_at(self, reader, frame_range, frames):
-        seen.append(self.params["refine_steps"])
+        seen.append(self.params["input_long_edge"])
         return real(self, reader, frame_range, frames)
 
-    monkeypatch.setattr(MoGe3Pass, "depth_at", depth_at)
-    params = {} if asked == "auto" else {"refine_steps": asked}
-    sm.SteadyMetricDepthPass({"ref_every": 4, **params}).run_shot(_Reader(), (1, N))
-    assert seen == [asked]
+    monkeypatch.setattr(DA3MetricPass, "depth_at", depth_at)
+    sm.SteadyMetricDepthPass({"ref_every": 4}).run_shot(_Reader(), (1, N))
+    assert seen == [REFERENCE_EDGE]
+
+
+def test_the_default_depth_is_free_for_paid_work_and_never_loads_moge(fakes, monkeypatch) -> None:
+    from live_action_aov.passes.normals.moge3 import MoGe3Pass
+
+    def no(*_a, **_k):
+        raise AssertionError("MoGe-3 is not part of the default depth")
+
+    fakes(metric=False)
+    monkeypatch.setattr(MoGe3Pass, "_load_model", no)
+    p = sm.SteadyMetricDepthPass({"ref_every": 4})
+    p.run_shot(_Reader(), (1, N))
+    lic = p.declared_license()
+    assert lic.level == "free" and "MoGe" not in lic.notes

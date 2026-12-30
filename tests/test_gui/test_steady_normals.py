@@ -53,9 +53,28 @@ def test_the_job_steadies_only_the_per_frame_normals() -> None:
         "stabilise_channels": ["N.x", "N.y", "N.z"],
     }
     assert on["flow"] == off["flow"]
+    v2 = ["marigold_v2_normals", "flow"]
+    assert "stabilise" not in _params(v2, False)["marigold_v2_normals"]
+    assert _params(v2, True)["marigold_v2_normals"]["stabilise"] == "blend"
     # Not MoGe-3's depth when the normals come from somewhere else.
     models = ["moge3_depth", "normalcrafter", "flow"]
     assert _params(models, True) == _params(models, False)
+
+
+def test_a_card_that_cannot_make_the_normals_says_so(
+    window: main_window.MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from live_action_aov.passes.intrinsic import marigold_v2
+
+    panel, note = window._inspector, window._inspector._no_normals_note
+    monkeypatch.setattr(marigold_v2, "_card_gb", lambda: (11.0, 12.0))
+    window._registry.add(_shot())
+    panel.refresh_pass_setup()
+    assert not note.isHidden() and "no normals" in note.text() and "12 GB" in note.text()
+    assert panel._setup_markers["marigold_v2_normals"].text() == "card too small"
+    panel._recommended_btn.click()
+    models = window._registry.shots()[0].enabled_models
+    assert "video_depth_steady" in models and not [m for m in models if "normals" in m]
 
 
 def test_the_box_follows_the_normals_and_turns_motion_on(window: main_window.MainWindow) -> None:

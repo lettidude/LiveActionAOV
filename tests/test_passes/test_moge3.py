@@ -76,12 +76,10 @@ class _Reader:
 
 
 def test_licence_says_the_weights_are_non_commercial() -> None:
-    """Microsoft's terms since 2026-12-11, on every pass that writes MoGe-3's data."""
-    from live_action_aov.passes.depth.steady_metric import SteadyMetricDepthPass
-
-    for cls in (moge3.MoGe3Pass, SteadyMetricDepthPass):
-        lic = cls.declared_license()
-        assert "CC-BY-NC-SA-4.0" in lic.spdx and lic.commercial_use is False
+    """Microsoft's terms since 2026-12-11. No other pass loads MoGe-3, so no
+    other pass carries them (tests/test_passes/test_da3_metric.py)."""
+    lic = moge3.MoGe3Pass.declared_license()
+    assert "CC-BY-NC-SA-4.0" in lic.spdx and lic.commercial_use is False
 
 
 def test_sample_frames_spread_over_shot() -> None:
@@ -134,7 +132,7 @@ def test_run_shot_fixes_one_fov_and_stabilises_scale() -> None:
     # 3 FOV-estimation calls without a FOV, then every frame with the median.
     assert model.calls[:3] == [None, None, None]
     assert all(c == pytest.approx(50.0) for c in model.calls[3:]) and len(model.calls) == 13
-    assert "MoGe median" in p.fov_source
+    assert "MoGe-3 median" in p.fov_source
     zs = [float(np.median(out[f][CH_Z][out[f][CH_DEPTH_CONFIDENCE] > 0])) for f in range(1, 11)]
     raws = [float(out[f][CH_Z_RAW][5, 5]) for f in range(1, 11)]
     assert np.ptp(zs) < np.ptp(raws) / 3

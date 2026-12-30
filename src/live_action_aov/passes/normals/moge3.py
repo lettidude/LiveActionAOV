@@ -124,6 +124,10 @@ def slow_refiner(device: Any) -> bool:
 class MoGe3Pass(UtilityPass):
     name = "moge3"
     version = "0.1.0"
+    #: What the messages call the depth model, and what estimates the lens. The shot-level
+    #: part of this class also runs other models (`passes.depth.da3_metric`).
+    label = "MoGe-3"
+    lens_label = "MoGe-3"
     license = License(
         spdx="CC-BY-NC-SA-4.0",
         commercial_use=False,
@@ -268,7 +272,7 @@ class MoGe3Pass(UtilityPass):
         import torch
 
         if frames.ndim != 4 or frames.shape[0] != 1 or frames.shape[-1] != 3:
-            raise ValueError(f"MoGe3Pass preprocess expects (1, H, W, 3), got {frames.shape}")
+            raise ValueError(f"{self.name} preprocess expects (1, H, W, 3), got {frames.shape}")
         self._load_model()
         img = np.ascontiguousarray(np.clip(frames[0], 0.0, 1.0), dtype=np.float32)
         return torch.from_numpy(img).permute(2, 0, 1).to(self._device)
@@ -397,7 +401,7 @@ class MoGe3Pass(UtilityPass):
         if measured < float(self.params["static_min_share"]):
             self._report["scale_ref"] = "frame"
             self._warnings.append(
-                "MoGe-3: scale not stabilised on the static background (too little of it: "
+                f"{self.label}: scale not stabilised on the static background (too little of it: "
                 "most of the frame moves or is masked); the frame-median scale is used"
             )
             return old
@@ -438,7 +442,7 @@ class MoGe3Pass(UtilityPass):
         self.letterbox = box
         x0, y0, cw, ch = box
         if box != (0, 0, w, h):
-            _log.info("MoGe-3: letterbox cropped to %dx%d at (%d, %d)", cw, ch, x0, y0)
+            _log.info("%s: letterbox cropped to %dx%d at (%d, %d)", self.label, cw, ch, x0, y0)
 
         def run(img: np.ndarray, fov: float | None) -> dict[str, Any]:
             r = self.infer(self.preprocess(img[None, y0 : y0 + ch, x0 : x0 + cw]), fov)
@@ -449,7 +453,7 @@ class MoGe3Pass(UtilityPass):
         )
         fx = cw / (2.0 * math.tan(math.radians(fov) / 2.0))
         self._intrinsics = (fx / w, fx / h, (x0 + cw / 2.0) / w, (y0 + ch / 2.0) / h)
-        _log.info("MoGe-3: horizontal FOV %.2f deg (%s)", fov, self.fov_source)
+        _log.info("%s: horizontal FOV %.2f deg (%s)", self.label, fov, self.fov_source)
         return sample_imgs, lambda img: run(img, fov)
 
     def depth_at(
@@ -535,13 +539,15 @@ class MoGe3Pass(UtilityPass):
         refused = camera_refused(self._camera_solve) if trust != "any" else ""
         raw = _raw_camera_fov(self._camera_solve)
         fovs = [e["fov_x"] for e in estimates.values()]
-        self.fov_source = f"MoGe median of {len(fovs)} frames ({min(fovs):.1f}-{max(fovs):.1f})"
+        self.fov_source = (
+            f"{self.lens_label} median of {len(fovs)} frames ({min(fovs):.1f}-{max(fovs):.1f})"
+        )
         if not refused and raw is not None:
             # Neither FAILED nor nodal, yet refused: the lens itself is impossible.
             self.fov_source += "; camera track ignored (no real lens)"
             msg = (
-                f"MoGe-3: the camera track's lens (horizontal FOV {raw:.1f} deg) is not a real "
-                "lens - ignored, MoGe-3 estimates the FOV itself"
+                f"{self.label}: the camera track's lens (horizontal FOV {raw:.1f} deg) is not a "
+                f"real lens - ignored, {self.lens_label} estimates the FOV"
             )
             _log.warning(msg)
             if msg not in self._warnings:
@@ -549,8 +555,8 @@ class MoGe3Pass(UtilityPass):
         if refused:
             self.fov_source += f"; camera track ignored ({refused})"
             msg = (
-                f"MoGe-3: the camera track is {refused}, so its lens is not used; "
-                "MoGe-3 estimates the FOV itself"
+                f"{self.label}: the camera track is {refused}, so its lens is not used; "
+                f"{self.lens_label} estimates the FOV"
             )
             _log.warning(msg)
             if msg not in self._warnings:

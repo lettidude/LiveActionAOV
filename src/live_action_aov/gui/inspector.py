@@ -73,6 +73,7 @@ from live_action_aov.gui.pass_catalog import (
     STEADY_NORMALS,
     ModelEntry,
     find_entry,
+    normals_unavailable,
     recommended_models,
     shown_as,
 )
@@ -627,8 +628,8 @@ class InspectorPanel(QWidget):
         self._pnp_check.setToolTip(
             "Fast handheld action often gives COLMAP no usable parallax, and the camera "
             "moves too much for the rotation-only fallback. Then the camera is solved "
-            "from MoGe-3 depth of the middle frame plus tracked corners. Scale is "
-            "MoGe-3's metric estimate. Camera track only."
+            "from the metric depth of the middle frame (Depth Anything 3) plus tracked "
+            "corners. Its scale is an estimate. Camera track only."
         )
         self._pnp_check.toggled.connect(self._on_pnp_toggled)
 
@@ -705,9 +706,9 @@ class InspectorPanel(QWidget):
         )
         self._recommended_btn = QPushButton("Use the recommended set")
         self._recommended_btn.setToolTip(
-            "Matte (SAM + default engine), Cryptomatte, steadier depth in metres, MoGe-3 "
-            "normals, RAFT motion, camera + point cloud + 3D background "
-            "(camera only when gsplat is not installed)."
+            "Matte (SAM + default engine), Cryptomatte, steadier depth in metres, Marigold V2 "
+            "normals (only where they are installed and the card is big enough), RAFT motion, "
+            "camera + point cloud + 3D background (camera only when gsplat is not installed)."
         )
         self._recommended_btn.clicked.connect(self._on_recommended_clicked)
         passes_hint.setStyleSheet("color: #999; font-size: 9pt;")
@@ -1794,7 +1795,7 @@ class InspectorPanel(QWidget):
             found = [pass_readiness(p) for p in entry.expansion] if entry is not None else []
             bad = [r for r in found if r.state == "missing"]
             late = [r for r in found if r.state == "download"]
-            marker.setText("not installed" if bad else "not downloaded" if late else "")
+            marker.setText(bad[0].mark if bad else "not downloaded" if late else "")
             # One mark per row, or the tab gets wider than the panel: while a
             # pass is not ready its "licence OK" moves to the tooltip.
             # "research only" stays, shorter.
@@ -1810,6 +1811,11 @@ class InspectorPanel(QWidget):
                 f"color: {'#e0a040' if bad else '#8f9196'}; font-size: 8pt; padding-right: 4px;"
             )
             marker.setVisible(bool(bad or late))
+        why = normals_unavailable()
+        self._no_normals_note.setText(
+            f"The recommended set has no normals on this machine. {why}" if why else ""
+        )
+        self._no_normals_note.setVisible(bool(why))
 
     def refresh_engine_note(self) -> None:
         self._update_preview_refiner_note()
@@ -2118,6 +2124,11 @@ class InspectorPanel(QWidget):
         row_layout = QVBoxLayout(row)
         row_layout.setContentsMargins(16, 8, 0, 0)
         row_layout.setSpacing(4)
+        self._no_normals_note = QLabel()
+        self._no_normals_note.setStyleSheet("color: #e0a040; font-size: 8pt;")
+        self._no_normals_note.setWordWrap(True)
+        self._no_normals_note.setVisible(False)
+        row_layout.addWidget(self._no_normals_note)
         row_layout.addWidget(self._steady_normals_check)
         row_layout.addWidget(self._steady_normals_note)
         layout.addWidget(row)

@@ -87,6 +87,7 @@ _MAIN_NAMES = {
 }
 #: Doubles and measures, at the end of the list.
 _LAST_NAMES = {
+    "da3.Z": "DA3 depth",
     "moge.Z": "MoGe depth",
     "Z_raw": "depth raw",
     "depth.confidence": "depth confidence",

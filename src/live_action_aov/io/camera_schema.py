@@ -268,7 +268,7 @@ class CameraSolve(BaseModel):
     # so a camera written without it is unchanged.
     world: WorldFrame | None = None
     # The lens range the solver judged this camera with (None = check off),
-    # so a pass that takes its focal (MoGe-3) agrees with it. Not written to
+    # so a pass that takes its focal (the metric depth) agrees with it. Not written to
     # the JSON: a solve read back from disk gets the default range.
     _lens_fov_x_deg_range: tuple[float, float] | None = PrivateAttr(default=PLAUSIBLE_FOV_X_DEG)
 

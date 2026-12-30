@@ -41,13 +41,13 @@ from live_action_aov.passes.camera.pycolmap_track import (
 
 
 @pytest.fixture(autouse=True)
-def _no_moge(monkeypatch: pytest.MonkeyPatch) -> None:
+def _no_depth_model(monkeypatch: pytest.MonkeyPatch) -> None:
     """These tests cover COLMAP and the nodal fallback: the depth-anchored
     PnP fallback (tests/test_passes/test_camera_pnp.py) behaves as it does
-    without MoGe-3 installed, instead of loading the real model."""
+    without its models installed, instead of loading the real model."""
 
     def unavailable(self: Any, img: np.ndarray) -> tuple[np.ndarray, float]:
-        raise RuntimeError("MoGe-3 not used in these tests")
+        raise RuntimeError("no depth model in these tests")
 
     monkeypatch.setattr(PyColmapCameraPass, "_anchor_depth", unavailable)
 
@@ -809,7 +809,7 @@ def _tiny_focal_rec(names: list[str]) -> _Rec:
 
 def test_partial_solve_with_an_impossible_lens_is_not_handed_on(monkeypatch: pytest.MonkeyPatch):
     """A partial SfM solve with an absurd focal: PnP must not take its FOV
-    (it falls back to MoGe-3's own estimate)."""
+    (it falls back to LiteCalib's estimate)."""
     pytest.importorskip("pycolmap")
     seen: dict[str, Any] = {}
 
@@ -891,9 +891,9 @@ def test_plausible_lens_bounds():
     assert plausible_fov_x(178.0, None)  # bound off
 
 
-def test_moge3_follows_the_camera_pass_lens_range(monkeypatch: pytest.MonkeyPatch):
+def test_the_metric_depth_follows_the_camera_pass_lens_range(monkeypatch: pytest.MonkeyPatch):
     """With the camera's lens check off, the camera it hands on keeps its lens
-    downstream too: MoGe-3 takes the same FOV the camera was written with."""
+    downstream too: the metric depth takes the same FOV the camera was written with."""
     pytest.importorskip("pycolmap")
     from live_action_aov.passes.normals.moge3 import camera_fov
 

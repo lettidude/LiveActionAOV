@@ -102,7 +102,7 @@ def _full_run(tmp_path: Path) -> Path:
     run = tmp_path / "v001"
     groups: dict[str, dict[str, float]] = {
         "ao": {"ao.a": 0.8},
-        "depth": {"Z": 7.0, "Z_raw": 7.0, "depth.confidence": 1.0, "moge.Z": 8.0},
+        "depth": {"Z": 7.0, "Z_raw": 7.0, "depth.confidence": 1.0, "da3.Z": 8.0, "moge.Z": 8.0},
         "flow": {
             **{f"{n}.{a}": 1.0 for n in ("back", "motion") for a in "xy"},
             **{f"{n}.{a}": 1.0 for n in ("backward", "forward") for a in "uv"},
@@ -124,13 +124,14 @@ def test_plain_names_with_doubles_and_confidence_last(tmp_path: Path) -> None:
     names = [layer.name for layer in layers]
     main = ["depth", "normals", "position", "motion", "motion back"]
     main += ["matte", "foreground", "mask.person", "ao"]
-    last = ["MoGe depth", "depth raw", "depth confidence", "normals confidence"]
+    last = ["DA3 depth", "MoGe depth", "depth raw", "depth confidence", "normals confidence"]
     last += ["motion confidence", "motion occlusion", "motion for Nuke", "motion back for Nuke"]
     assert names == main + last
     by_name = {layer.name: layer.channels for layer in layers}
     assert by_name["depth"] == ["Z"]
     assert by_name["depth confidence"] == ["depth.confidence"]
-    assert by_name["MoGe depth"] == ["moge.Z"]
+    assert by_name["DA3 depth"] == ["da3.Z"]
+    assert by_name["MoGe depth"] == ["moge.Z"]  # runs made before 0.13.1
     assert by_name["motion for Nuke"] == ["forward.u", "forward.v"]
 
 

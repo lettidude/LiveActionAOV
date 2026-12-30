@@ -3,7 +3,7 @@
 # Developed with Claude (Anthropic)
 # License: BUSL-1.1 (see LICENSE)
 
-"""Marigold V2 bridge passes — albedo and see-through depth via an EXTERNAL
+"""Marigold V2 bridge passes — normals, albedo and see-through depth via an EXTERNAL
 environment (huawei-bayerlab/marigold-v2, Apache-2.0, ToG/SIGGRAPH Asia 2026).
 
 Why a bridge and not an in-process model
@@ -29,11 +29,14 @@ Point the pass at it with params `repo_dir` / `env_python` (defaults below).
 Single-image model: NO temporal modelling. It is single-step (no stochastic
 multi-step sampling, so the v1 noise-flicker mechanism is gone) but frame
 coherence is whatever the per-image prediction gives — validated on real
-plates before this pass ships as a default option. Heavy: ~17 GB VRAM at
-1024², ~29 GB at 2048² — `inference_long_edge` caps the working size and
-the prediction is resized back to the plate.
+plates before this pass ships as a default option. Heavy: see `_NEED_GB` —
+`inference_long_edge` caps the working size and the prediction is resized
+back to the plate. The free memory of the card is checked before anything
+starts: a load that does not fit fails only after minutes.
 
-Two products:
+Three products:
+- `marigold_v2_normals`: camera-space normals per frame -> N.x/y/z, OpenGL
+  axes like the other normals. "Steady normals" works on them.
 - `marigold_v2_albedo`: linear-RGB albedo (lighting removed) -> albedo.rgb.
 - `marigold_v2_depth_seethrough`: "layered" affine-invariant log depth that
   sees THROUGH glass/water (the checkpoint trained on LayeredDepth) ->
@@ -50,7 +53,7 @@ from typing import Any
 
 import numpy as np
 
-from live_action_aov.core import child
+from live_action_aov.core import cancel, child
 from live_action_aov.core.pass_base import (
     ChannelSpec,
     DeviceSupport,
@@ -65,6 +68,9 @@ from live_action_aov.io.channels import (
     CH_ALBEDO_B,
     CH_ALBEDO_G,
     CH_ALBEDO_R,
+    CH_N_X,
+    CH_N_Y,
+    CH_N_Z,
     CH_Z,
     CH_Z_RAW,
 )
@@ -72,6 +78,30 @@ from live_action_aov.io.channels import (
 _log = logging.getLogger(__name__)
 
 _DEFAULT_REPO = Path(os.environ.get("LAAOV_MARIGOLD_V2_DIR", "A:/AI/marigold-v2"))
+
+#: Free memory (GB) one picture needs on the card, by working long edge.
+_NEED_GB: tuple[tuple[int, float], ...] = ((1024, 19.5), (2048, 27.0))
+#: The card the normals are offered on: the 24 GB class (one reports a little less).
+MIN_CARD_GB = 22.0
+
+
+def need_gb(long_edge: int) -> float:
+    """Free card memory a run at `long_edge` needs."""
+    return next((gb for edge, gb in _NEED_GB if long_edge <= edge), _NEED_GB[-1][1])
+
+
+def _card_gb() -> tuple[float, float] | None:
+    """(free, total) memory of the NVIDIA card in GB, None without one."""
+    try:
+        import torch
+
+        if not torch.cuda.is_available():
+            return None
+        torch.cuda.empty_cache()  # what this process still caches is free for the child
+        free, total = torch.cuda.mem_get_info()
+        return free / 2**30, total / 2**30
+    except Exception:
+        return None
 
 
 def _default_env_python(repo: Path) -> Path:
@@ -122,6 +152,7 @@ class _MarigoldV2BridgeBase(UtilityPass):
     #: Subclass contract.
     modality: str = ""  # "albedo" | "depth" | "normals"
     checkpoint_subdir: str = ""  # "" = infer.py's default for the modality
+    own_weights: str = ""  # its folder under Marigold-V2, asked for in `missing_setup`
 
     DEFAULT_PARAMS: dict[str, Any] = {
         "repo_dir": str(_DEFAULT_REPO),
@@ -158,8 +189,10 @@ class _MarigoldV2BridgeBase(UtilityPass):
         infer = repo / "scripts" / "infer.py"
         missing = [str(x) for x in (infer, py) if not x.is_file()]
         qwen = repo / "assets" / "checkpoints" / "Qwen-Image-Edit-2509"
-        if not qwen.is_dir():
-            missing.append(str(qwen))
+        weights = [qwen]
+        if self.own_weights:
+            weights.append(repo / "assets" / "checkpoints" / "Marigold-V2" / self.own_weights)
+        missing += [str(d) for d in weights if not d.is_dir()]
         return missing
 
     @classmethod
@@ -167,7 +200,10 @@ class _MarigoldV2BridgeBase(UtilityPass):
         missing = cls(params)._missing_files()
         if not missing:
             return ""
-        return "Marigold V2 runs in its own environment, and it is not here: " + ", ".join(missing)
+        return (
+            "Marigold V2 runs in its own environment, with 43 GB of models (docs/passes.md has "
+            "the steps), and it is not here: " + ", ".join(missing)
+        )
 
     def _check_env(self) -> None:
         missing = self._missing_files()
@@ -180,8 +216,22 @@ class _MarigoldV2BridgeBase(UtilityPass):
                 "and point params.repo_dir / env_python at it."
             )
 
+    def _check_memory(self) -> None:
+        """Stop now, with what to do, when the card has too little free memory."""
+        card = _card_gb()
+        if card is None:
+            return
+        need = need_gb(int(self.params["inference_long_edge"]))
+        if card[0] < need:
+            raise RuntimeError(
+                f"Marigold V2 needs about {need:.0f} GB of free memory on the card, and "
+                f"{card[0]:.0f} of {card[1]:.0f} GB are free. Close what else uses the card "
+                "(ComfyUI, Nuke, another run) and run this pass again, or leave it out."
+            )
+
     def _load_model(self) -> None:
         self._check_env()
+        self._check_memory()
         self._model = object()
 
     # ------------------------------------------------------------------
@@ -296,6 +346,140 @@ class _MarigoldV2BridgeBase(UtilityPass):
         return {}
 
 
+class MarigoldV2NormalsPass(_MarigoldV2BridgeBase):
+    """Normals per frame. The picture goes over at its own size and the model
+    resizes it; letterbox bars are left out, and sky (from the metric depth
+    model) and bars get (0, 0, 1), as in every other normals pass."""
+
+    name = "marigold_v2_normals"
+    pass_type = PassType.GEOMETRIC
+    modality = "normals"
+    own_weights = "normals"
+
+    produces_channels = [
+        ChannelSpec(name=CH_N_X, description="Camera-space normal x (OpenGL), unit-length"),
+        ChannelSpec(name=CH_N_Y, description="Camera-space normal y (OpenGL)"),
+        ChannelSpec(name=CH_N_Z, description="Camera-space normal z (OpenGL)"),
+    ]
+    smoothable_channels = [CH_N_X, CH_N_Y, CH_N_Z]
+
+    DEFAULT_PARAMS: dict[str, Any] = {
+        **_MarigoldV2BridgeBase.DEFAULT_PARAMS,
+        "crop_letterbox": True,
+        "sky_mask": True,  # off = the model's own normals in the sky
+        "smooth": "auto",
+    }
+
+    @classmethod
+    def card_too_small(cls) -> str:
+        """Why the card can never run it, "" when it can."""
+        card = _card_gb()
+        if card is None:
+            return "Marigold V2 normals need an NVIDIA card with 24 GB of memory."
+        if card[1] < MIN_CARD_GB:
+            return (
+                "Marigold V2 normals need a card with 24 GB of memory; this one has "
+                f"{card[1]:.0f} GB."
+            )
+        return ""
+
+    @classmethod
+    def missing_setup(cls, params: dict[str, Any] | None = None) -> str:
+        # The card first: on a small one, installing it would not help.
+        return cls.card_too_small() or super().missing_setup(params)
+
+    def run_shot(
+        self, reader: Any, frame_range: tuple[int, int]
+    ) -> dict[int, dict[str, np.ndarray]]:
+        import cv2
+
+        from live_action_aov.passes.normals.moge3 import letterbox_box, sample_frames
+
+        self._load_model()
+        frames = list(range(frame_range[0], frame_range[1] + 1))
+        samples = [
+            np.asarray(reader.read_frame(f)[0], dtype=np.float32)[..., :3]
+            for f in sample_frames(frames, 8)
+        ]
+        h, w = samples[0].shape[:2]
+        box = letterbox_box(samples) if self.params["crop_letterbox"] else (0, 0, w, h)
+        del samples
+        x0, y0, cw, ch = box
+        self._size = working_size(cw, ch, int(self.params["inference_long_edge"]))
+        work = make_work_dir(f"laaov_{self.name}_")
+        in_dir, out_dir = work / "in", work / "out"
+        in_dir.mkdir()
+        try:
+            for f in frames:
+                cancel.stop_point()
+                rgb = np.asarray(reader.read_frame(f)[0], dtype=np.float32)[..., :3]
+                rgb = np.clip(rgb[y0 : y0 + ch, x0 : x0 + cw], 0.0, 1.0)
+                u8 = (rgb * 255.0 + 0.5).astype(np.uint8)
+                cv2.imwrite(str(in_dir / f"f{f:08d}.png"), cv2.cvtColor(u8, cv2.COLOR_RGB2BGR))
+            self._run_infer(in_dir, out_dir)
+            out = self._collect(out_dir, frames[0], frames[-1], (ch, cw))
+        finally:
+            if bool(self.params.get("keep_temp")):
+                _log.warning("%s: exchange dir kept (contains plate frames): %s", self.name, work)
+            else:
+                shutil.rmtree(work, ignore_errors=True)
+        sky = self._sky(reader, frames, box) if self.params["sky_mask"] else {}
+        flat = (0.0, 0.0, 1.0)
+        for f, chans in out.items():
+            for name, value in zip((CH_N_X, CH_N_Y, CH_N_Z), flat, strict=True):
+                n = chans[name]
+                if f in sky:
+                    n[sky[f]] = value
+                if box != (0, 0, w, h):
+                    full = np.full((h, w), value, np.float32)
+                    full[y0 : y0 + ch, x0 : x0 + cw] = n
+                    chans[name] = full
+        return out
+
+    def _infer_command(self, in_dir: Path, out_dir: Path) -> list[str]:
+        w, h = self._size
+        return [*super()._infer_command(in_dir, out_dir), "--width", str(w), "--height", str(h)]
+
+    def _sky(
+        self, reader: Any, frames: list[int], box: tuple[int, int, int, int]
+    ) -> dict[int, np.ndarray]:
+        """Where there is no surface, per frame: Depth Anything 3's sky. Runs
+        after Marigold's own process has given the card back."""
+        from live_action_aov.passes.depth.da3_metric import REFERENCE_EDGE, DA3MetricPass
+
+        x0, y0, cw, ch = box
+        da3 = DA3MetricPass({"input_long_edge": REFERENCE_EDGE})
+        out = {}
+        try:
+            for f in frames:
+                cancel.stop_point()
+                img = np.asarray(reader.read_frame(f)[0], dtype=np.float32)[..., :3]
+                # The sky does not depend on the lens: any FOV will do.
+                r = da3.infer(da3.preprocess(img[None, y0 : y0 + ch, x0 : x0 + cw]), 60.0)
+                out[f] = ~r["mask"]
+        finally:
+            da3.unload()
+        return out
+
+    def _to_channels(self, arr: np.ndarray, w: int, h: int) -> dict[str, np.ndarray]:
+        # infer.py saves [3, H, W], x right, y up, z towards the camera.
+        if arr.ndim == 3 and arr.shape[0] == 3:
+            arr = np.transpose(arr, (1, 2, 0))
+        n = arr.astype(np.float32)
+        if n.shape[:2] != (h, w):
+            n = _resize(n, w, h, area=False)
+        n = n / np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-6)
+        n = np.clip(n, -1.0, 1.0).astype(np.float32)
+        return {CH_N_X: n[..., 0].copy(), CH_N_Y: n[..., 1].copy(), CH_N_Z: n[..., 2].copy()}
+
+
+def working_size(w: int, h: int, long_edge: int) -> tuple[int, int]:
+    """(w, h) the normals are made at: the long edge at most `long_edge`, both
+    sides the NEAREST multiple of 16, so the picture is squeezed the least."""
+    s = min(1.0, long_edge / max(w, h))
+    return max(16, round(w * s / 16) * 16), max(16, round(h * s / 16) * 16)
+
+
 class MarigoldV2AlbedoPass(_MarigoldV2BridgeBase):
     name = "marigold_v2_albedo"
     pass_type = PassType.RADIOMETRIC
@@ -385,4 +569,4 @@ class MarigoldV2SeeThroughDepthPass(_MarigoldV2BridgeBase):
         return out
 
 
-__all__ = ["MarigoldV2AlbedoPass", "MarigoldV2SeeThroughDepthPass"]
+__all__ = ["MarigoldV2AlbedoPass", "MarigoldV2NormalsPass", "MarigoldV2SeeThroughDepthPass"]

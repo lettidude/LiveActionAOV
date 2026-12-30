@@ -71,16 +71,23 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
         ),
     ],
     "Depth": [
-        # VDA Small's steadiness, fitted to MoGe-3's metres: Z in metres that
-        # does not move frame to frame, P from it with MoGe-3's FOV.
+        # VDA Small's steadiness, fitted to Depth Anything 3's metres: Z in
+        # metres that does not move frame to frame, P from it with the same FOV.
         ModelEntry(
             "video_depth_steady",
             "Video Depth Anything - steadier, softer",
-            "Apache-2.0 / CC-BY-NC-SA-4.0",
-            False,
+            "Apache-2.0",
+            True,
             ("video_depth_steady",),
             option="Real metres (off: near / far only, no unit)",
             option_off="video_depth_anything",
+        ),
+        ModelEntry(
+            "da3_metric",
+            "Depth Anything 3 - metres, sharp, per frame",
+            "Apache-2.0",
+            True,
+            ("da3_metric",),
         ),
         ModelEntry(
             "depth_anything_v2",
@@ -143,10 +150,15 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
         ),
     ],
     "Normals": [
+        # The same external install as the albedo.
         ModelEntry(
-            "moge3_normals", "MoGe-3 - sharp, per frame", "CC-BY-NC-SA-4.0", False, ("moge3",)
+            "marigold_v2_normals",
+            "Marigold V2 - sharp, per frame",
+            "Apache-2.0",
+            True,
+            ("marigold_v2_normals",),
+            note="Heavy: a 24 GB card, and its own install (43 GB of models).",
         ),
-        ModelEntry("dsine", "DSINE", "LicenseRef-DSINE-Imperial-NC", False, ("dsine",)),
         ModelEntry(
             "normalcrafter",
             "NormalCrafter - steady, whole clip",
@@ -156,6 +168,10 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
             note="Wants a big card (32 GB class); not tested on smaller ones.",
             terms=STABILITY,
         ),
+        ModelEntry(
+            "moge3_normals", "MoGe-3 - sharp, per frame", "CC-BY-NC-SA-4.0", False, ("moge3",)
+        ),
+        ModelEntry("dsine", "DSINE", "LicenseRef-DSINE-Imperial-NC", False, ("dsine",)),
     ],
     "Matte": [
         # ONE switch (field feedback: five engine combos were confusing).
@@ -283,7 +299,11 @@ PASS_CATALOG: dict[str, list[ModelEntry]] = {
 
 #: Normals that "Steady normals" works on: the per-frame ones (NormalCrafter
 #: already looks at the whole clip). Catalog key -> plugin.
-STEADY_NORMALS = {"moge3_normals": "moge3", "dsine": "dsine"}
+STEADY_NORMALS = {
+    "marigold_v2_normals": "marigold_v2_normals",
+    "moge3_normals": "moge3",
+    "dsine": "dsine",
+}
 
 
 def find_entry(key: str) -> ModelEntry | None:
@@ -334,6 +354,8 @@ _PLUGIN_LABEL = {
     "splat_gsplat": "Gaussian splat (background)",
     "video_depth_steady": "Video Depth Anything (metres)",
     "video_depth_anything": "Video Depth Anything (relative)",
+    "da3_metric": "Depth Anything 3 (metres)",
+    "marigold_v2_normals": "Marigold V2 normals",
 }
 
 
@@ -360,18 +382,27 @@ def has_noncommercial(keys: list[str]) -> list[ModelEntry]:
     return out
 
 
+def normals_unavailable() -> str:
+    """Why this machine cannot make the recommended normals, for the artist;
+    "" = it can."""
+    from live_action_aov.passes.intrinsic.marigold_v2 import MarigoldV2NormalsPass
+
+    return MarigoldV2NormalsPass.missing_setup()
+
+
 def recommended_models(steady_depth: bool = True) -> list[str]:
-    """The set we run daily: mattes + Cryptomatte, steady depth in metres,
-    MoGe-3 normals, RAFT motion, camera track with the Gaussian splat
-    background. `steady_depth=False` gives the previous set (MoGe-3 depth,
-    per frame). Falls back to the camera alone when gsplat is not installed
+    """The recommended set: mattes + Cryptomatte, steady depth in metres,
+    Marigold V2 normals where they can run (else none, see
+    `normals_unavailable`), RAFT motion, camera track with the Gaussian splat
+    background. `steady_depth=False` takes the sharp depth, per frame. Falls back to the camera alone when gsplat is not installed
     (it needs a compiled wheel), so the click never selects a pass that
     cannot run."""
     import importlib.util
 
     camera = "splat_gsplat" if importlib.util.find_spec("gsplat") else "camera_pycolmap"
-    depth = "video_depth_steady" if steady_depth else "moge3_depth"
-    return ["sam3_matte_on", "cryptomatte", depth, "moge3_normals", "flow", camera]
+    depth = "video_depth_steady" if steady_depth else "da3_metric"
+    normals = [] if normals_unavailable() else ["marigold_v2_normals"]
+    return ["sam3_matte_on", "cryptomatte", depth, *normals, "flow", camera]
 
 
 __all__ = [
@@ -381,6 +412,7 @@ __all__ = [
     "expand_models",
     "find_entry",
     "has_noncommercial",
+    "normals_unavailable",
     "pass_label",
     "recommended_models",
     "shown_as",

@@ -28,7 +28,7 @@ Outputs (spec §5.1, channels.py):
 - `Z_raw` — raw model output, un-normalised.
 With `metric: True` the separate metric Small weights (Apache-2.0) run
 instead and `Z` is depth in metres as the model gives it (no normalisation).
-The `video_depth_steady` pass fits either output to MoGe-3's metres.
+The `video_depth_steady` pass fits either output to Depth Anything 3's metres.
 
 Temporal: VIDEO_CLIP. VideoDepthAnything.infer_video_depth handles its own
 sliding-window inference (INFER_LEN=32 frames with OVERLAP=10, keyframe-
