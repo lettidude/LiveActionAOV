@@ -184,7 +184,9 @@ uv run liveaov --help   # the command line
 uv run liveaov doctor   # what this machine can run, and the settings to use
 ```
 
-**One thing to do before the first run:** SAM 3 is a gated model on Hugging Face (Meta's terms, not ours). Accept the terms at [huggingface.co/facebook/sam3](https://huggingface.co/facebook/sam3), create a token of the type "Read" at [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens), then double-click `login.bat` in the `LiveActionAOV` folder (Linux: `uv run liveaov login`) and paste it. Being logged in in the browser is not enough: this program needs its own login. The last line says whether SAM 3 is open for your account. Every other model downloads on its own the first time a pass needs it, then runs offline.
+**One thing to do before the first run:** SAM 3 is a gated model on Hugging Face (Meta's terms, not ours). Accept the terms at [huggingface.co/facebook/sam3](https://huggingface.co/facebook/sam3), create a token of the type "Read" at [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens), then double-click `login.bat` in the `LiveActionAOV` folder (Linux: `uv run liveaov login`) and paste it. Being logged in in the browser is not enough: this program needs its own login. The last line says whether SAM 3 is open for your account. Every other model except MoGe-3 (next note) downloads on its own the first time a pass needs it, then runs offline.
+
+**New install? Download MoGe-3 before the first run too:** in the app, *Models > Models...*, pick MoGe-3 and download it (or `uv run liveaov models download moge3_vitl`). Microsoft moved the file on 11 December, so version 0.13.0 can't fetch it by itself during a run. If you already got a 404 error for it, [here is the way out](docs/install.md#moge-3-on-a-new-install). Installs that already have the model keep working. Its [licence changed too](#moge-3-changed-its-licence).
 
 <details>
 <summary>A 24 GB card or bigger, settings for your machine, updates, studios without internet</summary>

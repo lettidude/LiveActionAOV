@@ -68,6 +68,24 @@ stored once. Total size depends on which passes you use:
 `liveaov models list` shows every model file with its size, licence and
 whether it is on this machine; the GUI shows the same in *Models > Models...*.
 
+### MoGe-3 on a new install
+
+Microsoft moved the MoGe-3 file on 11 December 2026. Version 0.13.0 can't
+fetch it by itself any more: a run with the default depth or normals,
+`liveaov prefetch` and *Models > Download all models* stop on it with a 404
+error. Machines that already have the model keep working.
+
+- **Before the first run:** open *Models > Models...* and download MoGe-3
+  there, or run `uv run liveaov models download moge3_vitl`.
+- **Already got the 404 error?** Close the app, delete the folder
+  `models--Ruicheng--moge-3-vitl` in your Hugging Face cache (the place is
+  just below), then download MoGe-3 as above. Without deleting it first, the
+  error comes back.
+
+Its licence changed too: [read this before paid work](../README.md#moge-3-changed-its-licence).
+
+### Where the cache is
+
 **Default location is your user profile on C:** —
 `%USERPROFILE%\.cache\huggingface\hub` (Hugging Face) and
 `%USERPROFILE%\.cache\torch\hub` (torch.hub); `~/.cache/...` on Linux/macOS.
@@ -481,6 +499,7 @@ already on disk**. Two mitigations:
   once, then run offline:
 
   ```bash
+  liveaov models download moge3_vitl   # 0.13.0: this one first, see above
   liveaov prefetch                 # download every default model (CPU-only,
                                    # no VRAM) — incl. secondary repos like
                                    # NormalCrafter/DepthCrafter -> SVD
