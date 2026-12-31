@@ -215,7 +215,8 @@ class WorldFrame(BaseModel):
     camera looking down -Z there. `from_solve_4x4` maps a raw-solve point
     (column vector, homogeneous) into this world, so the raw solve and the
     COLMAP model next to the camera stay usable. Every part says where it
-    came from and how far to trust it (GOOD / WEAK / LOW, or LOCKED / ASSUMED)."""
+    came from and how far to trust it (GOOD / WEAK / LOW, or LOCKED / ASSUMED),
+    never more than the camera itself (`quality.verdict`)."""
 
     model_config = ConfigDict(extra="forbid")
 

@@ -657,6 +657,10 @@ class PyColmapCameraPass(UtilityPass):
                 "camera_height_m": round(w.camera_height_m, 3),
                 "ref_frame": w.ref_frame,
             }
+            from live_action_aov.passes.camera.world_frame import camera_limit
+
+            if why := camera_limit(s)[1]:
+                out["world"]["note"] = why
             if w.people is not None:
                 out["world"]["people"] = dict(w.people)
         elif self._world_skipped:
@@ -679,6 +683,7 @@ class PyColmapCameraPass(UtilityPass):
         from live_action_aov.passes.camera.world_frame import (
             PERSON_MODES,
             apply_world,
+            camera_limit,
             compute_world,
         )
 
@@ -714,7 +719,7 @@ class PyColmapCameraPass(UtilityPass):
         w = res.block
         _log.info(
             "Camera world: %s - scale %.4f m per solve unit (%s, %s, spread %s over %d frames); "
-            "up from the %s (%s); ground: %s (%s); camera %.2f m above the ground at frame %d",
+            "up from the %s (%s); ground: %s (%s); camera %.2f m above the ground at frame %d%s",
             w.confidence,
             w.scale_m_per_solve_unit,
             w.scale_source,
@@ -727,6 +732,7 @@ class PyColmapCameraPass(UtilityPass):
             w.ground_confidence,
             w.camera_height_m,
             w.ref_frame,
+            f". {why}" if (why := camera_limit(self._solve)[1]) else "",
         )
         if w.people is not None:
             pp = w.people

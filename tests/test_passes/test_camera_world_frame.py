@@ -144,6 +144,7 @@ def _make(
             per_frame_reprojection_error_px={e.frame: 0.5 for e in ext},
             registered_frame_count=len(ext),
             total_frame_count=len(ext),
+            verdict="GOOD",
         ),
     )
     return solve, samples
@@ -256,6 +257,75 @@ def test_nuke_label_names_the_world() -> None:
     assert "World (GOOD): m, Y up, ground Y=0 (floor plane)" in render_nuke_camera_script(
         apply_world(solve, res)
     )
+
+
+_LINES = ("scale_confidence", "up_confidence", "ground_confidence", "confidence")
+
+
+@pytest.mark.parametrize(
+    ("verdict", "labels", "why"),
+    [
+        ("GOOD", ("GOOD", "GOOD", "GOOD", "GOOD"), ""),
+        ("WEAK", ("WEAK", "WEAK", "WEAK", "WEAK"), "only WEAK"),
+        ("FAILED", ("LOW", "LOW", "LOW", "LOW"), "do not trust these metres"),
+        ("", ("WEAK", "WEAK", "WEAK", "WEAK"), "was not checked"),
+    ],
+)
+@pytest.mark.parametrize("typed", [None, 2.5])
+def test_world_is_never_more_trusted_than_the_camera(
+    verdict: str, labels: tuple[str, ...], why: str, typed: float | None
+) -> None:
+    solve, samples = _make(tilt=0.0)
+    samples = samples[::2]  # labels only: a few frames are enough
+    good = compute_world(solve, samples, scale_override=typed)
+    solve.quality.verdict = verdict
+    res = compute_world(solve, samples, scale_override=typed)
+    assert good is not None and res is not None
+    scale = "LOCKED" if typed else labels[0]  # a typed scale stays the artist's
+    assert tuple(getattr(res.block, k) for k in _LINES) == (scale, *labels[1:])
+    # Only the labels move: same matrix, same numbers, bit for bit.
+    np.testing.assert_array_equal(res.matrix, good.matrix)
+    drop = {*_LINES, "notes"}
+    assert res.block.model_dump(exclude=drop) == good.block.model_dump(exclude=drop)
+    out = apply_world(solve, res)
+    text = render_nuke_camera_script(out)
+    if why:
+        assert why in res.block.notes[0] and why in out.conventions.unit_note and why in text
+    else:
+        assert res.block == good.block and "The camera solve" not in text
+
+
+def test_a_weak_world_stays_as_low_as_it_was() -> None:
+    no_floor = [p for p in ROOM if p[0][1] != 1.0]
+    solve, samples = _make(room=no_floor, tilt=12.0)
+    solve.quality.verdict = "WEAK"
+    res = compute_world(solve, samples[::2])
+    assert res is not None
+    assert res.block.ground_confidence == "ASSUMED" and res.block.confidence == "LOW"
+
+
+def test_log_and_run_report_follow_the_camera(caplog: pytest.LogCaptureFixture) -> None:
+    from live_action_aov.passes.camera.pycolmap_track import PyColmapCameraPass
+
+    def run(verdict: str) -> tuple[dict, str]:
+        solve, samples = _make(tilt=0.0)
+        samples = samples[::2]
+        solve.quality.verdict = verdict
+        p = PyColmapCameraPass({"world_frame": "auto"})
+        p._solve = solve
+        p._world_samples = lambda *a, **k: samples  # type: ignore[method-assign]
+        caplog.clear()
+        with caplog.at_level("INFO"):
+            p._apply_world_frame(None)
+        return p.report_fields()["summary"]["world"], caplog.text
+
+    world, log = run("FAILED")
+    assert world["confidence"] == "LOW" and "do not trust these metres" in world["note"]
+    assert not any("(GOOD)" in str(world[k]) for k in ("scale", "up", "ground"))
+    assert "Camera world: LOW" in log and "do not trust these metres" in log
+    world, log = run("GOOD")
+    assert world["confidence"] == "GOOD" and "note" not in world
+    assert "Camera world: GOOD" in log and "The camera solve" not in log
 
 
 PERSON = [(0.0, -4.0, 0.45, 1.8)]  # 1.8 m tall, 6 m in front of the cameras

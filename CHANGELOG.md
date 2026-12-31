@@ -26,6 +26,8 @@ Microsoft made its weights non-commercial on 11 December 2026, so the default se
 
 ### Fixed
 - The EXRs and the camera say which model made the metres and the lens.
+- **Camera in a real-world frame:** the scale and the ground no longer read GOOD when the camera itself is WEAK,
+  FAILED or was not checked, and one line says why. The camera and its numbers do not change.
 - In the Models window, a download repairs what a failed first run left behind.
 
 ## [0.13.0] — 2026-12-29

@@ -62,6 +62,17 @@ PERSON_MODES = ("off", "check", "ground")
 PERSON_OCCLUDER_FRAC = 0.85
 PERSON_HEIGHT_RANGE_M = (1.0, 2.4)
 _RANK = {"LOCKED": 0, "GOOD": 0, "WEAK": 1, "LOW": 2, "ASSUMED": 2}
+#: The world is measured through the camera, so it is never more trusted than
+#: the camera's own verdict: the best label it can carry, and why.
+_CAMERA_LIMIT = {
+    "GOOD": ("GOOD", ""),
+    "WEAK": ("WEAK", "The camera solve is only WEAK: check these metres before you use them."),
+    "FAILED": ("LOW", "The camera solve failed: do not trust these metres."),
+}
+_CAMERA_UNCHECKED = (
+    "WEAK",
+    "The camera solve was not checked: check these metres before you use them.",
+)
 
 
 @dataclass
@@ -459,6 +470,20 @@ def _grade(value: float | None, good: float, weak: float) -> str:
     return "GOOD" if value <= good else "WEAK" if value <= weak else "LOW"
 
 
+def camera_limit(solve: CameraSolve) -> tuple[str, str]:
+    """The best confidence a world on this camera can carry, and one sentence
+    why ("" for a GOOD camera). A camera nobody checked is treated as WEAK."""
+    return _CAMERA_LIMIT.get(str(solve.quality.verdict or ""), _CAMERA_UNCHECKED)
+
+
+def _limited(label: str, best: str) -> str:
+    """`label`, never above `best`. LOCKED (typed by the artist) and ASSUMED
+    say where a part comes from: they stay."""
+    if label in ("LOCKED", "ASSUMED"):
+        return label
+    return max(label, best, key=lambda c: _RANK.get(c, 2))
+
+
 def compute_world(
     solve: CameraSolve,
     samples: list[DepthSample],
@@ -616,7 +641,14 @@ def compute_world(
                 f"(needs {PERSON_MIN_MEASURES})"
             )
 
-    worst = max((scale_conf, up_conf, ground_conf), key=lambda c: _RANK.get(c, 2))
+    # Labels only: the numbers and the matrix above do not depend on the verdict.
+    best, why = camera_limit(solve)
+    scale_conf, up_conf, ground_conf = (
+        _limited(c, best) for c in (scale_conf, up_conf, ground_conf)
+    )
+    if why:
+        notes.insert(0, why)
+    worst = max((scale_conf, up_conf, ground_conf, best), key=lambda c: _RANK.get(c, 2))
     overall = "GOOD" if _RANK.get(worst, 2) == 0 else "WEAK" if _RANK[worst] == 1 else "LOW"
     block = WorldFrame(
         units=units,
@@ -661,12 +693,14 @@ def apply_world(solve: CameraSolve, result: WorldResult) -> CameraSolve:
     for p in out.points:
         p.xyz = tuple((lin @ np.asarray(p.xyz, np.float64) + m[:3, 3]).tolist())
     b = result.block
+    why = camera_limit(solve)[1]
     out.schema_version = "1.1"
     out.conventions.units = "metres" if b.units == "m" else "centimetres"
     out.conventions.unit_note = (
         f"World: Y up, ground at Y = 0 ({b.ground_source}), origin under the camera at frame "
         f"{b.ref_frame}, looking down -Z there. Scale from {b.scale_source} "
-        f"({b.scale_confidence}); overall {b.confidence}. An estimate, not a survey."
+        f"({b.scale_confidence}); overall {b.confidence}. {why + ' ' if why else ''}"
+        "An estimate, not a survey."
     )
     out.world = b
     return out
@@ -679,6 +713,7 @@ __all__ = [
     "WorldResult",
     "angle_deg",
     "apply_world",
+    "camera_limit",
     "compute_world",
     "horizontal_planes",
     "lift_static",
